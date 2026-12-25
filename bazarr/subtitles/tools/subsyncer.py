@@ -23,6 +23,7 @@ from radarr.history import history_log_movie
 from sonarr.history import history_log
 from subtitles.processing import ProcessSubtitlesResult
 from subtitles.tools import alass_ffprobe_shim
+from subtitles.tools.alass_analysis import analyze_alass_output
 from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
@@ -903,6 +904,8 @@ class SubSyncer:
                 check=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=1800,
                 env=self._alass_environment() if engine == "alass" else None,
             )
@@ -913,11 +916,30 @@ class SubSyncer:
             raise RuntimeError(
                 f"{engine} exited with code {exc.returncode}: {details}"
             ) from exc
-        return {
+        raw_result = {
             "stdout": completed.stdout,
             "stderr": completed.stderr,
             "returncode": completed.returncode,
         }
+        if engine == "alass":
+            metrics = analyze_alass_output(
+                self.srtin,
+                output_path,
+                stdout=completed.stdout or "",
+                stderr=completed.stderr or "",
+                no_fix_framerate=bool(no_fix_framerate),
+            )
+            if metrics:
+                logging.debug(
+                    "BAZARR alass measured %s: offset=%s, scale=%s, p90=%s, clamped=%s",
+                    self.srtin,
+                    metrics.get("offset_seconds"),
+                    metrics.get("framerate_scale_factor"),
+                    metrics.get("p90_offset_seconds"),
+                    metrics.get("clamped_to_zero_count"),
+                )
+                raw_result.update(metrics)
+        return raw_result
 
     def _alass_environment(self):
         """Environment for alass, pointing its ffprobe at our shim.

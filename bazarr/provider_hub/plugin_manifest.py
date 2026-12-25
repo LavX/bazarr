@@ -96,7 +96,15 @@ RUNTIME_COMBINATIONS = frozenset(
     }
 )
 PERMISSIONS = frozenset(
-    {"network", "media_read", "data_dir", "binaries", "docker", "interactive_login"}
+    {
+        "network",
+        "media_read",
+        "media_write",
+        "data_dir",
+        "binaries",
+        "docker",
+        "interactive_login",
+    }
 )
 # The keys a login declares, and the sign-in flows it may name: a device code the user enters on
 # another device, or a paste code the user copies back.

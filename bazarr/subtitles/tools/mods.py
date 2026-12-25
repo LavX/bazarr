@@ -19,6 +19,7 @@ from utilities.security_guards import subtitle_path_within_area
 from media_servers.events import publication_callback
 from subtitles.tools.subsync_engines import (
     _report_subtitle_publication,
+    apply_mode_best_effort,
     subtitle_mutation,
     subtitle_write_locks,
 )
@@ -217,7 +218,7 @@ def apply_subtitle_mods(
         else None
     )
     if chmod and os.path.exists(output_path):
-        os.chmod(output_path, chmod)
+        apply_mode_best_effort(output_path, chmod)
 
     # re-index subtitles so Bazarr's DB picks up the changes
     from subtitles.indexer.series import store_subtitles

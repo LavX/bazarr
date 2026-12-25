@@ -10,6 +10,7 @@ import time
 from .mods import EMPTY_TAG_PROCESSOR
 from .mods.hearing_impaired import is_bracketed_cue, spanning_lyric_entry
 from .markup import LINE_BREAK, unwrap_entry, visible_style_text
+from .subrip_cues import split_leading_overrides
 from .exc import EmptyEntryError
 from .registry import registry
 from subzero.language import Language
@@ -25,6 +26,10 @@ CASE_DETECTION_PROCESSORS = (
     "HI_before_colon_noncaps",
     "HI_brackets",
 )
+
+
+_SSA_STYLE_TAG_START = re.compile(r"^\{\\[iusb][01]\}")
+_SSA_STYLE_TAG_END = re.compile(r"\{\\[iusb][01]\}$")
 
 
 class SubtitleModifications(object):
@@ -308,10 +313,14 @@ class SubtitleModifications(object):
             # Markup layer (Remove HI runs only): the rules see the plain text of a cue whose
             # markup is simple, and each surviving line gets its own tags back.
             wrapped = None
+            leading_overrides = ""
             if remove_hi:
                 wrapped = unwrap_entry(t)
                 if wrapped is not None:
                     t = wrapped.plain.strip()
+            if wrapped is None:
+                leading_overrides, t = split_leading_overrides(t)
+                t = t.strip()
             if not t:
                 if self.debug:
                     logger.debug(u"Skipping empty line: %s", index)
@@ -345,14 +354,14 @@ class SubtitleModifications(object):
                 if not line:
                     continue
 
-                # clean {\X0} tags before processing
+                # clean {\X0} / {\X1} style tags before processing
                 # fixme: handle nested tags?
                 start_tag = u""
                 end_tag = u""
-                if line.startswith(self.font_style_tag_start):
+                if _SSA_STYLE_TAG_START.match(line):
                     start_tag = line[:5]
                     line = line[5:]
-                if line[-5:-3] == self.font_style_tag_start:
+                if _SSA_STYLE_TAG_END.search(line):
                     end_tag = line[-5:]
                     line = line[:-5]
 
@@ -446,6 +455,8 @@ class SubtitleModifications(object):
 
             if wrapped is not None:
                 lines = wrapped.rewrap(lines, origins)
+            elif leading_overrides and lines:
+                lines[0] = leading_overrides + lines[0]
             new_text = r"\N".join(lines)
 
             # cheap man's approach to avoid open tags

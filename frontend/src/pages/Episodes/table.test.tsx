@@ -139,7 +139,7 @@ describe("Episodes Detail Table, subtitle scores", () => {
       ...overrides,
     });
 
-  it.each([0, 4, 6])(
+  it.each([0, 4])(
     "clears an older download score after a newer action %s",
     async (action) => {
       setupApiMocks();
@@ -148,7 +148,7 @@ describe("Episodes Detail Table, subtitle scores", () => {
           episodes={[makeEpisode([file])]}
           history={[
             fileHistory({ history_id: 1 }),
-            // Even a scored upload/translation must clear the download score.
+            // Even a scored upload must clear the download score when localScore is 0.
             fileHistory({ action, history_id: 2 }),
           ]}
         />,
@@ -157,6 +157,35 @@ describe("Episodes Detail Table, subtitle scores", () => {
       expect(badge).toHaveTextContent(/^en$/i);
     },
   );
+
+  it("shows a translated file's own score, replacing an older download's", async () => {
+    setupApiMocks();
+    customRender(
+      <TableHarness
+        episodes={[makeEpisode([file])]}
+        history={[
+          fileHistory({ history_id: 1, score: "98.0%" }),
+          fileHistory({ action: 6, history_id: 2, score: "50.0%" }),
+        ]}
+      />,
+    );
+    expect(await findScoredBadge(/^en 50%$/i)).toBeInTheDocument();
+  });
+
+  it("clears an older download score after an unscored translation", async () => {
+    setupApiMocks();
+    customRender(
+      <TableHarness
+        episodes={[makeEpisode([file])]}
+        history={[
+          fileHistory({ history_id: 1, score: "98.0%" }),
+          fileHistory({ action: 6, history_id: 2, score: undefined }),
+        ]}
+      />,
+    );
+    const badge = await screen.findByTitle("File: Show S01E01.en.srt");
+    expect(badge).toHaveTextContent(/^en$/i);
+  });
 
   it("shows an extracted file's own score, not an older download's of the same name", async () => {
     setupApiMocks();
@@ -695,15 +724,26 @@ describe("Episodes Detail Table, manual and local scores", () => {
     expect(await findScoredBadge(/^en 65%$/i)).toBeInTheDocument();
   });
 
-  it("does not score a translation at the local score", async () => {
+  it("does not score an unscored translation at the local score", async () => {
     withLocalScore(65);
     customRender(
       <TableHarness
         episodes={[makeEpisode([file])]}
-        history={[fileHistory({ action: 6, history_id: 2 })]}
+        history={[fileHistory({ action: 6, history_id: 2, score: undefined })]}
       />,
     );
     const badge = await screen.findByTitle("File: Show S01E01.en.srt");
     expect(badge).not.toHaveTextContent("%");
+  });
+
+  it("shows a translation's own score instead of the local score", async () => {
+    withLocalScore(65);
+    customRender(
+      <TableHarness
+        episodes={[makeEpisode([file])]}
+        history={[fileHistory({ action: 6, history_id: 2, score: "50.0%" })]}
+      />,
+    );
+    expect(await findScoredBadge(/^en 50%$/i)).toBeInTheDocument();
   });
 });

@@ -500,6 +500,7 @@ jobs:
             tests/bazarr/test_provider_hub_closure.py \
             tests/bazarr/test_provider_hub_revocation.py \
             tests/bazarr/test_provider_hub_consent.py \
+            tests/bazarr/test_media_write_capability.py \
             tests/bazarr/test_provider_hub_dev_source.py \
             tests/bazarr/test_provider_hub_releases.py \
             tests/bazarr/test_provider_hub_detach.py \
@@ -533,12 +534,15 @@ jobs:
             tests/bazarr/test_subsync_engines.py \
             tests/bazarr/test_autosubsync_diagnostics.py \
             tests/bazarr/test_alass_ffprobe_shim.py \
+            tests/bazarr/test_alass_guard.py \
             tests/bazarr/test_old_cpu_startup.py \
             tests/bazarr/test_sync_offset_acceptance.py \
             tests/bazarr/test_sync_instance_overrides.py \
             tests/bazarr/test_sync_outcome_reporting.py \
             tests/bazarr/test_subzero_keep_lyrics.py \
             tests/bazarr/test_subzero_hearing_impaired.py \
+            tests/bazarr/test_subrip_cues.py \
+            tests/bazarr/test_wanted_indexer_language_matching.py \
             tests/bazarr/test_release_type_mismatch.py \
             tests/bazarr/test_archive_extraction.py \
             tests/bazarr/test_security_guards.py \
@@ -579,6 +583,7 @@ jobs:
             tests/subliminal_patch/test_provider_pool.py \
             tests/subliminal_patch/test_mods.py \
             tests/subliminal_patch/test_mods_keep_lyrics.py \
+            tests/subliminal_patch/test_srt_markup_mods.py \
             tests/subliminal_patch/test_video.py \
             -v --tb=short
 
@@ -719,6 +724,7 @@ jobs:
             tests/bazarr/test_translate_job_media_name.py \
             tests/bazarr/test_translate_surface_refusals.py \
             tests/bazarr/test_translator_auth.py \
+            tests/bazarr/test_translation_encoding_and_score.py \
             tests/bazarr/test_translation_history_api.py \
             tests/bazarr/test_translator_sidecar_errors.py \
             tests/bazarr/test_upgrade_embedded_history.py \

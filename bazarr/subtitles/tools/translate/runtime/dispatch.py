@@ -31,6 +31,7 @@ worker of the tests and a real plugin.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -78,6 +79,18 @@ POLL_SECONDS = 0.5
 
 # A job that the old Translator page's engines served with no way to say why now says why.
 HISTORY_STATUS_FOR_ERROR = {fail.CANCELLED: "cancelled"}
+
+_PUBLISH_ATTEMPT_RE = re.compile(r"\(attempt (\d+) of \d+\)")
+
+
+def _previous_publish_attempts(row) -> int:
+    """Count prior consecutive publish_failed attempts recorded on this job."""
+    if row is None or row.error_class != fail.PUBLISH_FAILED:
+        return 0
+    match = _PUBLISH_ATTEMPT_RE.search(row.error_message or "")
+    if match is not None:
+        return int(match.group(1))
+    return 1
 
 
 # ------------------------------------------------------------------------------------------ what comes in
@@ -959,21 +972,56 @@ class Dispatcher:
                     fail.MESSAGES[fail.DESTINATION_CHANGED],
                 )
             return "failed"
-        error_class = (
-            fail.SOURCE_CHANGED
-            if isinstance(error, SubtitleSourceChanged)
-            else fail.PUBLISH_FAILED
-        )
+        if isinstance(error, SubtitleSourceChanged):
+            self._await_retry(
+                jobs,
+                history,
+                state,
+                fail.SOURCE_CHANGED,
+                fail.MESSAGES[fail.SOURCE_CHANGED],
+                retry_at=self.clock() + timedelta(seconds=DEFAULT_RETRY_SECONDS),
+                detail=type(error).__name__,
+            )
+            return fail.SOURCE_CHANGED
+        detail = fail.publish_failed_detail(error)
+        if isinstance(error, Exception):
+            if fail.is_permanent_publish_error(error):
+                message = fail.publish_failed_permanent_message(error)
+                if jobs.fail(
+                    state.job_id, fail.PUBLISH_FAILED, message, owner=state.owner
+                ):
+                    self._finish_history(
+                        history, state, "failed", fail.PUBLISH_FAILED, detail
+                    )
+                return "failed"
+            attempt = _previous_publish_attempts(jobs.get(state.job_id)) + 1
+            if attempt >= fail.MAX_PUBLISH_ATTEMPTS:
+                message = fail.publish_failed_exhausted_message(
+                    fail.MAX_PUBLISH_ATTEMPTS
+                )
+                if jobs.fail(
+                    state.job_id, fail.PUBLISH_FAILED, message, owner=state.owner
+                ):
+                    self._finish_history(
+                        history, state, "failed", fail.PUBLISH_FAILED, detail
+                    )
+                return "failed"
+            message = (
+                f"{fail.MESSAGES[fail.PUBLISH_FAILED]} "
+                f"(attempt {attempt} of {fail.MAX_PUBLISH_ATTEMPTS})"
+            )
+        else:
+            message = fail.MESSAGES[fail.PUBLISH_FAILED]
         self._await_retry(
             jobs,
             history,
             state,
-            error_class,
-            fail.MESSAGES[error_class],
+            fail.PUBLISH_FAILED,
+            message,
             retry_at=self.clock() + timedelta(seconds=DEFAULT_RETRY_SECONDS),
-            detail=type(error).__name__,
+            detail=detail,
         )
-        return error_class
+        return fail.PUBLISH_FAILED
 
     def _await_retry(
         self, jobs, history, state, error_class, message, *, retry_at=None, detail=None

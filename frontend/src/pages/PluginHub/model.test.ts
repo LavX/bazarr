@@ -1,6 +1,7 @@
 /* eslint-disable camelcase -- transport names. */
 import { describe, expect, it } from "vitest";
 import "@/tests";
+import { permissionLabel } from "@/components/plugin-consent/format";
 import {
   catalog,
   communitySource,
@@ -37,6 +38,15 @@ describe("PluginHub sandbox model helpers", () => {
     );
     expect(permissionMark("media_read", enforcedSandbox, null)).toBe(
       "enforced",
+    );
+    expect(permissionMark("media_write", enforcedSandbox, "python")).toBe(
+      "enforced",
+    );
+    expect(permissionMark("media_write", enforcedSandbox, "oci")).toBe(
+      "declared",
+    );
+    expect(permissionLabel("media_write")).toBe(
+      "Modify or replace media files in the target media folder",
     );
     expect(permissionMark("network", enforcedSandbox, "oci")).toBe("declared");
     expect(permissionMark("data_dir", enforcedSandbox, "archive")).toBe(

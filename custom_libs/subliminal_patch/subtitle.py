@@ -12,6 +12,7 @@ import pysubs2
 from bs4 import UnicodeDammit
 from copy import deepcopy
 from subzero.modification import SubtitleModifications
+from subzero.modification.subrip_cues import to_subrip
 from subzero.language import Language
 from subliminal import Subtitle as Subtitle_
 from subliminal.subtitle import SubtitleCategory
@@ -472,7 +473,12 @@ class Subtitle(Subtitle_):
                 subs = pysubs2.SSAFile.from_string(text, fps=sub_fps)
 
             if not self.use_original_format:
-                self.content = subs.to_string(format_="srt").encode(encoding=self.get_encoding())
+                serialized = (
+                    to_subrip(subs)
+                    if subs.format == "srt"
+                    else subs.to_string(format_="srt")
+                )
+                self.content = serialized.encode(encoding=self.get_encoding())
             else:
                 self.content = subs.to_string(format_=self.format)
         except Exception:
@@ -496,8 +502,14 @@ class Subtitle(Subtitle_):
             submods.modify(*self.mods)
             self.mods = submods.mods_used
 
-            content = fix_text(submods.f.to_string(format_=format),
-                               **ftfy_defaults).encode(encoding=self.get_encoding())
+            serialized = (
+                to_subrip(submods.f)
+                if format == "srt" and submods.f.format == "srt"
+                else submods.f.to_string(format_=format)
+            )
+            content = fix_text(serialized, **ftfy_defaults).encode(
+                encoding=self.get_encoding()
+            )
             submods.f = None
             del submods
             return content

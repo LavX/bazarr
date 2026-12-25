@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from . import capabilities as hub_caps
 from . import contributions, plugin_host
@@ -59,7 +59,7 @@ BACKUP_MAX_FILES = 200
 BACKUP_MAX_BYTES = 50 * 1024 * 1024
 ALLOWED_SELF_JOB_OPS = frozenset({"run", "on_task", "on_event", "process"})
 ALLOWED_FORMATS = frozenset({"srt", "ass", "ssa", "vtt"})
-_MUTATING_SUBTITLE_OPS = frozenset({"write", "save", "delete", "modify"})
+_MUTATING_SUBTITLE_OPS = frozenset({"write", "save", "delete", "modify", "reindex"})
 _OWNERSHIP_TARGET_KEYS = frozenset(
     {"media_type", "id", "arr_instance_id", "arr_instance_key"}
 )
@@ -1649,6 +1649,233 @@ def _write_subtitle_atomically(
     return destination, new_ver
 
 
+def _subtitle_extensions() -> frozenset[str]:
+    from subliminal.subtitle import SUBTITLE_EXTENSIONS
+
+    return frozenset(ext.lower() for ext in SUBTITLE_EXTENSIONS) | {".idx", ".sup"}
+
+
+def _caller_has_permission(
+    caller_id: str,
+    permission: str,
+    caller_permissions: Iterable[str] | None = None,
+) -> bool:
+    if caller_permissions is not None:
+        return permission in caller_permissions
+    if not caller_id:
+        return False
+    row = plugin_host.installation(caller_id)
+    if not is_installation_active_and_enabled(caller_id, row):
+        return False
+    manifest = row.get("manifest") if isinstance(row, Mapping) else None
+    return plugin_host.manifest_has_permission(manifest, permission)
+
+
+def _validate_media_write_video_path(video_path: str | None) -> str | None:
+    if not isinstance(video_path, str):
+        return None
+    cleaned = video_path.strip()
+    if (
+        not cleaned
+        or "\x00" in cleaned
+        or not os.path.isabs(cleaned)
+        or ".." in re.split(r"[\\/]", cleaned)
+    ):
+        return None
+    try:
+        st = os.lstat(cleaned)
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None
+    return cleaned
+
+
+def _has_symlink_below(base_dir: str, candidate: str) -> bool:
+    try:
+        rel = Path(candidate).relative_to(base_dir)
+    except ValueError:
+        return True
+    cur = Path(base_dir)
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def _validate_sidecar_subtitle_path(rt: ResolvedTarget, candidate_path: str) -> str:
+    """Validate that ``candidate_path`` is a regular sidecar subtitle inside ``dirname(rt.video_path)``."""
+    if not isinstance(candidate_path, str) or not candidate_path.strip():
+        raise _err("invalid", "Subtitle path must be a non-empty string.")
+    if (
+        "\x00" in candidate_path
+        or not os.path.isabs(candidate_path)
+        or ".." in re.split(r"[\\/]", candidate_path)
+    ):
+        raise _err("denied", "Subtitle path is invalid.")
+    if not rt.video_path or not os.path.isfile(rt.video_path):
+        raise _err("not_found", "Target video file does not exist.")
+    try:
+        st = os.lstat(candidate_path)
+    except FileNotFoundError:
+        raise _err("not_found", "Subtitle file does not exist.") from None
+    except OSError:
+        raise _err("denied", "Subtitle file could not be accessed.") from None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise _err("denied", "Subtitle path must be a regular non-symlink file.")
+
+    real_video = os.path.realpath(rt.video_path)
+    real_sub = os.path.realpath(candidate_path)
+    lexical_media_dir = os.path.normpath(
+        os.path.abspath(os.path.dirname(os.path.abspath(rt.video_path)))
+    )
+    real_media_dir = os.path.realpath(lexical_media_dir)
+    if real_sub == real_video:
+        raise _err("denied", "Refusing to delete the target video file.")
+    try:
+        if os.path.samefile(candidate_path, rt.video_path):
+            raise _err("denied", "Refusing to delete the target video file.")
+    except OSError:
+        raise _err("denied", "Target media file could not be verified.") from None
+    try:
+        common = os.path.commonpath([real_media_dir, real_sub])
+    except ValueError:
+        common = ""
+    if common != real_media_dir or real_sub == real_media_dir:
+        raise _err("denied", "Subtitle path is outside the target media directory.")
+
+    cand_lex = os.path.normpath(os.path.abspath(candidate_path))
+    if not (
+        (
+            cand_lex.startswith(lexical_media_dir.rstrip(os.sep) + os.sep)
+            and not _has_symlink_below(lexical_media_dir, cand_lex)
+        )
+        or (
+            cand_lex.startswith(real_media_dir.rstrip(os.sep) + os.sep)
+            and not _has_symlink_below(real_media_dir, cand_lex)
+        )
+    ):
+        raise _err(
+            "denied", "Subtitle path traverses a symlink inside the media directory."
+        )
+
+    ext = os.path.splitext(real_sub)[1].lower()
+    if ext not in _subtitle_extensions():
+        raise _err(
+            "denied",
+            f"Refusing to delete non-subtitle file extension '{ext or '(none)'}'.",
+        )
+    return candidate_path
+
+
+def _resolve_media_write_paths(
+    rt: ResolvedTarget,
+    *,
+    host_subtitle_path: str | None = None,
+    subtitle_ref: Any = None,
+) -> tuple[str | None, str | None, list[str]]:
+    """Return ``(video_path, subtitle_path, extra_read_files)`` for a host-resolved target."""
+    valid_video = _validate_media_write_video_path(rt.video_path)
+    if valid_video is None:
+        return None, None, []
+
+    valid_exts = _subtitle_extensions()
+
+    def _check_sub_candidate(path: str | None) -> str | None:
+        if not isinstance(path, str):
+            return None
+        cleaned = path.strip()
+        if (
+            not cleaned
+            or "\x00" in cleaned
+            or not os.path.isabs(cleaned)
+            or ".." in re.split(r"[\\/]", cleaned)
+        ):
+            return None
+        try:
+            st = os.lstat(cleaned)
+        except OSError:
+            return None
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            if os.path.samefile(cleaned, valid_video):
+                return None
+        except OSError:
+            return None
+        if os.path.splitext(cleaned)[1].lower() not in valid_exts:
+            return None
+        return cleaned
+
+    sub_path = _check_sub_candidate(host_subtitle_path)
+    if sub_path is None and isinstance(subtitle_ref, Mapping):
+        try:
+            _desc, mapped = _find_indexed_subtitle(rt, subtitle_ref)
+        except HostCallError:
+            mapped = None
+        sub_path = _check_sub_candidate(mapped)
+
+    extra_reads: list[str] = []
+    if sub_path is not None:
+        real_media_dir = os.path.realpath(os.path.dirname(os.path.abspath(valid_video)))
+        real_sub = os.path.realpath(sub_path)
+        try:
+            inside = os.path.commonpath([real_media_dir, real_sub]) == real_media_dir
+        except ValueError:
+            inside = False
+        if not inside:
+            extra_reads.append(sub_path)
+    return valid_video, sub_path, extra_reads
+
+
+def _reindex_media_target(rt: ResolvedTarget) -> None:
+    """Re-scan Bazarr's subtitle index for ``rt`` with fresh embedded track probing."""
+    from app.event_handler import event_stream
+
+    if rt.media_type == "source":
+        from media_sources.indexer import index_and_notify_item
+
+        if rt.source_context is None:
+            raise _err("not_found", "Source context could not be resolved.")
+        index_and_notify_item(rt.source_context)
+        return
+    if rt.media_type == "sports":
+        from subtitles.indexer.sports import store_subtitles_sports
+
+        store_subtitles_sports(rt.item_id, rt.arr_instance_id, use_cache=False)
+        with contextlib.suppress(Exception):
+            event_stream(type="sports", action="update", payload=rt.item_id)
+        return
+    if rt.media_type == "episode":
+        from subtitles.indexer.series import store_subtitles
+
+        store_subtitles(
+            rt.db_path,
+            rt.video_path,
+            use_cache=False,
+            arr_instance_id=rt.arr_instance_id,
+        )
+        with contextlib.suppress(Exception):
+            if rt.series_id is not None:
+                event_stream(type="series", payload=rt.series_id)
+            event_stream(type="episode", payload=rt.item_id)
+        return
+    if rt.media_type == "movie":
+        from subtitles.indexer.movies import store_subtitles_movie
+
+        store_subtitles_movie(
+            rt.db_path,
+            rt.video_path,
+            use_cache=False,
+            arr_instance_id=rt.arr_instance_id,
+        )
+        with contextlib.suppress(Exception):
+            event_stream(type="movie", payload=rt.item_id)
+        return
+    raise _err("invalid", f"Unsupported media_type '{rt.media_type}'.")
+
+
 def host_subtitles_call(
     payload: Any,
     timeout: float,
@@ -1656,6 +1883,7 @@ def host_subtitles_call(
     *,
     allowed: Callable[[], bool] | None = None,
     caller_id: str = "plugin",
+    caller_permissions: Iterable[str] | None = None,
     call_temp_dir: Any = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     job_id: int | None = None,
@@ -2127,6 +2355,96 @@ def host_subtitles_call(
             else 0.0,
         }
 
+    if op == "delete":
+        if not _caller_has_permission(caller_id, "media_write", caller_permissions):
+            raise _err(
+                "denied",
+                "Deleting subtitles requires the media_write permission.",
+            )
+        expected_ver = payload.get("expected_file_version")
+        if expected_ver is not None and not isinstance(expected_ver, str):
+            raise _err("invalid", "expected_file_version must be a string.")
+        sub_ref = payload.get("subtitle_ref")
+        raw_sub_path = payload.get("subtitle_path")
+        if raw_sub_path is not None and not isinstance(raw_sub_path, str):
+            raise _err("invalid", "subtitle_path must be a string.")
+
+        if sub_ref is not None:
+            desc, mapped = _find_indexed_subtitle(rt, sub_ref)
+            if raw_sub_path is not None:
+                validated_override = _validate_sidecar_subtitle_path(rt, raw_sub_path)
+                if os.path.realpath(validated_override) != os.path.realpath(mapped):
+                    raise _err("denied", "subtitle_path does not match subtitle_ref.")
+            target_sub = _validate_sidecar_subtitle_path(rt, mapped)
+            if expected_ver is None and isinstance(sub_ref, Mapping):
+                ref_ver = sub_ref.get("file_version")
+                if ref_ver is not None:
+                    if not isinstance(ref_ver, str):
+                        raise _err(
+                            "invalid", "subtitle_ref.file_version must be a string."
+                        )
+                    expected_ver = ref_ver
+        elif raw_sub_path is not None:
+            target_sub = _validate_sidecar_subtitle_path(rt, raw_sub_path)
+            real_target_sub = os.path.realpath(target_sub)
+            desc = None
+            for cand_desc, cand_mapped in _subtitle_entries(rt):
+                if cand_desc["embedded"] or not cand_mapped:
+                    continue
+                if os.path.realpath(cand_mapped) == real_target_sub:
+                    desc = cand_desc
+                    break
+            if desc is None:
+                raise _err(
+                    "not_found", "Matching indexed external subtitle was not found."
+                )
+        else:
+            raise _err("invalid", "subtitle_ref is required.")
+
+        from subtitles.tools.delete import _delete_subtitle_file
+        from subtitles.tools.subsync_engines import regular_subtitle_version
+
+        def _revalidate_delete() -> None:
+            if os.path.islink(target_sub):
+                raise _err("denied", "Refusing to delete symlinked subtitle path.")
+            try:
+                if os.path.samefile(target_sub, rt.video_path):
+                    raise _err("denied", "Refusing to delete the target video file.")
+            except FileNotFoundError:
+                raise _err("not_found", "Subtitle file does not exist.") from None
+            if expected_ver is not None:
+                actual = _serialize_version(regular_subtitle_version(target_sub))
+                if actual != expected_ver:
+                    raise _err("conflict", "Subtitle file changed before delete.")
+
+        ownership_index = None
+        if rt.media_type == "source":
+            from media_sources.indexer import SourcePublicationOwnerIndex
+
+            ownership_index = SourcePublicationOwnerIndex()
+
+        removed = _delete_subtitle_file(
+            rt.video_path,
+            target_sub,
+            revalidate=_revalidate_delete,
+            ownership_index=ownership_index,
+        )
+        if not removed:
+            raise _err("failed", "Subtitle file could not be deleted.")
+        if bool(payload.get("reindex", True)):
+            _reindex_media_target(rt)
+        return {
+            "deleted": True,
+            "language": desc["language"],
+            "hi": desc["hi"],
+            "forced": desc["forced"],
+            "format": desc["format"],
+        }
+
+    if op == "reindex":
+        _reindex_media_target(rt)
+        return {"ok": True, "reindexed": True}
+
     raise _err("unsupported", "Unsupported host.subtitles.v1 operation.")
 
 
@@ -2342,8 +2660,11 @@ def host_plugins_call(
             )
         req = payload.get("request")
         req_dict = dict(req) if isinstance(req, Mapping) else {}
-        if "video_path" in req_dict:
-            raise _err("invalid", "Caller may not pass video_path across plugins.")
+        if "video_path" in req_dict or "subtitle_path" in req_dict:
+            raise _err(
+                "invalid",
+                "Caller may not pass video_path or subtitle_path across plugins.",
+            )
         if req_dict.get("content_file") is not None:
             try:
                 req_dict = _sdk_spillover.unpack_fields(
@@ -2470,11 +2791,11 @@ def host_plugins_call(
         except plugin_host.PluginHostError as exc:
             raise _err(exc.code or "failed", exc.message) from exc
         req_dict["config"] = cfg
+        target_manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         if target_op == "describe":
             call_secrets: dict[str, str] | None = None
             allow_network = False
         else:
-            target_manifest = row.get("manifest") if isinstance(row, Mapping) else {}
             target_perms = (
                 target_manifest.get("permissions")
                 if isinstance(target_manifest, Mapping)
@@ -2512,6 +2833,26 @@ def host_plugins_call(
                     return True
             return False
 
+        mw_video_path: str | None = None
+        mw_extra_reads: list[str] = []
+        allow_media_write = False
+        if (
+            target_op in ("process", "run")
+            and not no_write
+            and req_dict.get("target") is not None
+            and plugin_host.manifest_has_permission(target_manifest, "media_write")
+        ):
+            mw_rt = resolve_media_target(req_dict["target"])
+            mw_video_path, mw_sub_path, mw_extra_reads = _resolve_media_write_paths(
+                mw_rt,
+                subtitle_ref=req_dict.get("subtitle_ref"),
+            )
+            if mw_video_path is not None:
+                allow_media_write = True
+                req_dict["video_path"] = mw_video_path
+                if mw_sub_path is not None:
+                    req_dict["subtitle_path"] = mw_sub_path
+
         token = _ACTIVE_CALL_STACK.set((*stack, caller_id))
         no_write_token = _NO_SUBTITLE_WRITE.set(no_write)
         try:
@@ -2522,11 +2863,14 @@ def host_plugins_call(
                 call_params,
                 secrets=call_secrets or None,
                 timeout=call_timeout,
+                video_path=mw_video_path,
                 heavy=(target_op in ("run", "process")),
                 network=allow_network,
                 job_id=job_id,
                 cancel_check=_is_plugin_call_cancelled,
                 allow_video_path_from_params=False,
+                allow_media_write=allow_media_write,
+                extra_read_files=mw_extra_reads,
                 spillover_io=True,
             )
         except plugin_host.PluginHostError as exc:
@@ -2591,6 +2935,8 @@ def run_queued_plugin_job(
         except plugin_host.PluginHostError as exc:
             raise JobFailed(exc.message, retryable=False) from exc
         req = {k: v for k, v in request_payload.items() if not str(k).startswith("_")}
+        req.pop("video_path", None)
+        req.pop("subtitle_path", None)
         req["config"] = cfg
         manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
@@ -2680,12 +3026,42 @@ def run_queued_plugin_job(
             req["content_b64"] = base64.b64encode(raw_sub).decode("ascii")
             req["format"] = auto_io_meta["format"]
             req["language"] = auto_io_meta["language"]
+            req["hi"] = bool(auto_io_meta.get("hi", False))
+            req["forced"] = bool(auto_io_meta.get("forced", False))
             req["media"] = {
                 "type": auto_io_target.media_type,
                 "title": auto_io_target.title,
                 "year": auto_io_target.year,
             }
             req["dry_run"] = False
+
+        mw_video_path: str | None = None
+        mw_extra_reads: list[str] = []
+        allow_media_write = False
+        if (
+            op in ("process", "run")
+            and not subtitle_writes_blocked()
+            and plugin_host.manifest_has_permission(manifest, "media_write")
+            and (auto_io_target is not None or req.get("target"))
+        ):
+            try:
+                mw_target = (
+                    auto_io_target
+                    if auto_io_target is not None
+                    else resolve_media_target(req["target"])
+                )
+            except HostCallError as exc:
+                raise JobFailed(exc.message, retryable=False) from exc
+            mw_video_path, mw_sub_path, mw_extra_reads = _resolve_media_write_paths(
+                mw_target,
+                host_subtitle_path=auto_io_path or host_subtitle_path,
+                subtitle_ref=req.get("subtitle_ref"),
+            )
+            if mw_video_path is not None:
+                allow_media_write = True
+                req["video_path"] = mw_video_path
+                if mw_sub_path is not None:
+                    req["subtitle_path"] = mw_sub_path
 
         params = (
             {"task_id": req.get("task_id", ""), "config": cfg}
@@ -2701,12 +3077,15 @@ def run_queued_plugin_job(
                 params,
                 secrets=call_secrets or None,
                 timeout=3600.0,
+                video_path=mw_video_path,
                 heavy=True,
                 network=allow_network,
                 job_id=job_id,
                 on_progress=_on_progress,
                 cancel_check=_is_cancelled,
                 allow_video_path_from_params=False,
+                allow_media_write=allow_media_write,
+                extra_read_files=mw_extra_reads,
                 spillover_io=True,
             )
             if auto_io_target is not None and isinstance(result, Mapping):
@@ -2793,8 +3172,11 @@ def host_jobs_call(
             )
         req = payload.get("request")
         req_dict = dict(req) if isinstance(req, Mapping) else {}
-        if "video_path" in req_dict:
-            raise _err("invalid", "Queued plugin jobs may not carry video_path.")
+        if "video_path" in req_dict or "subtitle_path" in req_dict:
+            raise _err(
+                "invalid",
+                "Queued plugin jobs may not carry video_path or subtitle_path.",
+            )
         if any(isinstance(k, str) and k.startswith("_") for k in req_dict):
             raise _err(
                 "invalid",

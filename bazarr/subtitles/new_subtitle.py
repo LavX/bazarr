@@ -26,6 +26,8 @@ from contextlib import nullcontext
 from app.config import settings
 from media_servers.events import publication_callback
 from subtitles.tools.subsync_engines import (
+    apply_mode_best_effort,
+    copy_mode_best_effort,
     open_regular_subtitle,
     subtitle_mutation,
     subtitle_write_locks,
@@ -206,7 +208,7 @@ def _backup_for_replacement(path, *, expected_version=None):
         try:
             with os.fdopen(fd, "wb") as target:
                 shutil.copyfileobj(source, target)
-            shutil.copymode(path, backup)
+            copy_mode_best_effort(path, backup)
         except BaseException:
             _discard(backup)
             raise
@@ -231,7 +233,7 @@ def _restore_backup(backup, path):
             _copy_into_new_name(backup, path, discard_source=False)
         except SubtitleFileExists:
             return False
-        shutil.copymode(backup, path)
+        copy_mode_best_effort(backup, path)
     _discard(backup)
     return True
 
@@ -240,13 +242,16 @@ def _publish(tmp_path, path, replace):
     if replace:
         # The replacement takes the destination's mode. Give it to the staged
         # file before the swap, so a chmod failure leaves the original intact
-        # instead of publishing new bytes with the staging mode.
+        # instead of publishing new bytes with the staging mode. A filesystem
+        # that manages permissions itself (NFSv4 ACLs, SMB, or Windows mounts)
+        # refuses the chmod; there the staged file already has the permissions
+        # the filesystem gives new files, and the replace goes ahead.
         try:
             mode = stat.S_IMODE(os.stat(path).st_mode)
         except FileNotFoundError:
             # No file to keep a mode from: this is an ordinary new file.
             return _publish_without_replacing(tmp_path, path)
-        os.chmod(tmp_path, mode)
+        apply_mode_best_effort(tmp_path, mode)
         os.replace(tmp_path, path)
         return None
     return _publish_without_replacing(tmp_path, path)
@@ -297,7 +302,7 @@ def apply_subtitle_chmod(path):
     if settings.general.chmod_enabled:
         try:
             chmod_value = int(settings.general.chmod, 8)
-            os.chmod(path, chmod_value)
+            apply_mode_best_effort(path, chmod_value)
         except Exception:
             pass
 

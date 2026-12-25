@@ -1,6 +1,8 @@
 # coding=utf-8
 
+import errno
 import logging
+import math
 import os
 import re
 import stat
@@ -37,6 +39,50 @@ class _SubtitleWriteState:
 
     def revision(self, path):
         return self.revisions.setdefault(os.path.normcase(os.path.realpath(path)), 0)
+
+
+# What chmod answers where the filesystem, not the caller, decides permissions:
+# ZFS or other NFSv4 ACL datasets with aclmode=restricted (EPERM even for the
+# file's owner), and SMB, 9p/drvfs (Docker Desktop on Windows) or FUSE mounts.
+_CHMOD_UNSUPPORTED = frozenset(
+    code
+    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def apply_mode_best_effort(path, mode):
+    """Give ``path`` the permission bits ``mode`` where the filesystem allows it.
+
+    A mode that is already in place is left alone, without a chmod call. Where
+    the filesystem refuses chmod because it manages permissions itself, the file
+    keeps the permissions the filesystem gave it (an inherited ACL or a mount's
+    fixed mode) and False is returned, so a replacement is not refused over a
+    mode it could never set. Any other error is raised. Returns True when
+    ``path`` has ``mode`` afterwards.
+    """
+    target_mode = stat.S_IMODE(mode)
+    if stat.S_IMODE(os.stat(path).st_mode) == target_mode:
+        return True
+    try:
+        os.chmod(path, target_mode)
+        return True
+    except OSError as error:
+        if error.errno not in _CHMOD_UNSUPPORTED:
+            raise
+        logging.debug(
+            "BAZARR could not set mode %o on %s (%s); it keeps the permissions "
+            "its filesystem gave it",
+            target_mode,
+            path,
+            error.strerror,
+        )
+        return False
+
+
+def copy_mode_best_effort(source, path):
+    """Copy permission bits from ``source`` to ``path``, with ``apply_mode_best_effort`` tolerance."""
+    return apply_mode_best_effort(path, stat.S_IMODE(os.stat(source).st_mode))
 
 
 def subtitle_write_lock(video_path, subtitle_directory):
@@ -382,9 +428,9 @@ def staged_subtitle_write(
                                 "Source subtitle changed during processing"
                             )
                         if mode is not None:
-                            os.chmod(temporary, mode)
+                            apply_mode_best_effort(temporary, mode)
                         elif os.path.isfile(destination):
-                            shutil.copymode(destination, temporary)
+                            copy_mode_best_effort(destination, temporary)
                         written = _replace_subtitle_file(
                             temporary,
                             destination,
@@ -1106,11 +1152,11 @@ def validate_engine_result(engine, raw_result, max_offset_seconds):
        declines to shift them), so "a non-empty file exists" is not evidence of a sync.
     2. An alignment whose absolute offset is larger than the configured maximum.
 
-    ffsubsync and autosubsync report an offset (autosubsync returns its measured
-    shift under the same key), so both are held to the maximum. alass is the
-    knowing inconsistency: it reports success or failure and nothing measurable,
-    and there is no way to bound its shift short of re-deriving it from its
-    output. It is still held to condition 1.
+    ffsubsync, autosubsync, lapse, and alass are all held to the maximum offset
+    (alass via measured before/after cue timings and stdout diagnostics). An
+    engine may also report ``output_rejected_reason`` when its output file is
+    collapsed or corrupted (for example cues clamped to 00:00:00,000), which is
+    rejected regardless of whether a maximum offset is configured.
     """
     if not isinstance(raw_result, dict):
         return
@@ -1124,20 +1170,47 @@ def validate_engine_result(engine, raw_result, max_offset_seconds):
                 engine, f"{engine} reported the synchronization as unsuccessful."
             )
 
+    output_rejected_reason = raw_result.get("output_rejected_reason")
+    if output_rejected_reason:
+        raise SyncResultRejectedError(engine, str(output_rejected_reason))
+
     limit = acceptance_limit_seconds(max_offset_seconds)
+    if limit is None:
+        return
+
     offset_seconds = raw_result.get("offset_seconds")
-    if limit is None or offset_seconds is None:
-        return
-    try:
-        offset_seconds = float(offset_seconds)
-    except (TypeError, ValueError):
-        return
-    if abs(offset_seconds) > limit:
-        raise SyncResultRejectedError(
-            engine,
-            f"{engine} aligned the subtitles by {abs(offset_seconds):.3f} seconds, "
-            f"more than the {limit:g} second maximum offset.",
-        )
+    if offset_seconds is not None:
+        try:
+            offset_value = float(offset_seconds)
+        except (TypeError, ValueError):
+            offset_value = None
+        if (
+            offset_value is not None
+            and math.isfinite(offset_value)
+            and abs(offset_value) > limit
+        ):
+            raise SyncResultRejectedError(
+                engine,
+                f"{engine} aligned the subtitles by {abs(offset_value):.3f} seconds, "
+                f"more than the {limit:g} second maximum offset.",
+            )
+
+    p90_offset_seconds = raw_result.get("p90_offset_seconds")
+    if p90_offset_seconds is not None:
+        try:
+            p90_value = float(p90_offset_seconds)
+        except (TypeError, ValueError):
+            p90_value = None
+        if (
+            p90_value is not None
+            and math.isfinite(p90_value)
+            and abs(p90_value) > limit
+        ):
+            raise SyncResultRejectedError(
+                engine,
+                f"{engine} shifted subtitle segments by up to {abs(p90_value):.3f} seconds, "
+                f"more than the {limit:g} second maximum offset.",
+            )
 
 
 @dataclass
