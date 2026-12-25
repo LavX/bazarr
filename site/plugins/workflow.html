@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Workflows - Bazarr+ Plugins</title>
+  <meta name="description" content="Official Subtitle Workflows plugin v0.1.0 for Bazarr+. Visual DAG pipeline editor for Enrich -> Transcribe -> AI Repair -> Translate automation with idempotent context_enrich steps, conditional gates, schedules, event triggers, and HMAC-SHA256 webhooks.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/workflow.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Subtitle Workflows - Bazarr+ Plugins">
+  <meta property="og:description" content="Visual DAG editor for multi-step subtitle pipelines in Bazarr+: idempotent context enrichment, Whisper transcription, AI Repair, and Context-Aware Translation.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/workflow.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Subtitle Workflows plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Subtitle Workflows - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Visual DAG editor for multi-step subtitle pipelines in Bazarr+ with conditional gates, schedules, event triggers, and webhooks.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Subtitle Workflows",
+        "item": "https://lavx.github.io/bazarr/plugins/workflow.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Subtitle Workflows Plugin",
+    "description": "Visual DAG pipeline editor for Bazarr+ chaining context_enrich, Whisper transcription, AI Subtitle Repair, and AI Translation with conditional gates and webhooks.",
+    "url": "https://lavx.github.io/bazarr/plugins/workflow.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Subtitle Workflows</span>
+    </nav>
+    <h1>Subtitle Workflows <span class="badge-new" aria-label="Version 0.1.0">v0.1.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">A zero-network, visual DAG pipeline editor and execution planner for Bazarr+. Chain <strong>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</strong> (or search-with-fallback and sync-and-repair flows) with conditional gates, error routing, scheduled sweeps, event triggers, and HMAC-SHA256 authenticated webhooks.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Workflow (<code>bazarr.workflow.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.0</dd></div>
+        <div><dt>Runtime</dt><dd>Pure Python worker (zero external wheels)</dd></div>
+        <div><dt>Permissions</dt><dd><code>data_dir</code> only (zero network)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/workflow" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="context-memory.html">Per-Title Context Memory</a>
+        <a class="plugin-pill" href="whisper.html">WhisperAI</a>
+        <a class="plugin-pill" href="ai-repair.html">AI Subtitle Repair</a>
+        <a class="plugin-pill" href="ai-translator.html">AI Subtitle Translator</a>
+      </div>
+
+      <h2 id="visual-dag">Visual DAG editor and built-in presets</h2>
+      <p>Subtitle Workflows ships an interactive, sandboxed node-graph canvas inside Bazarr+ so you can compose and validate multi-step subtitle pipelines visually or edit the underlying JSON directly.</p>
+      <ul>
+        <li><strong>Four starter presets:</strong> <em>Transcribe, Repair, and Translate</em>; <em>Sync and Repair</em>; <em>Repair and Translate</em>; and <em>Search (with Transcribe Fallback) and Repair</em>.</li>
+        <li><strong>Idempotent <code>context_enrich</code> step:</strong> Place <code>context_enrich</code> at the start of any pipeline to seed <a href="context-memory.html">Per-Title Context Memory</a> from <a href="context-sources.html">External Context Sources</a> before Whisper transcription, AI Repair, and AI Translation run. Re-running on an already-enriched title detects existing memory and skips redundant network fetches.</li>
+        <li><strong>Conditional gates and error routing:</strong> Attach <code>when</code> conditions to any node and configure per-step <code>on_error</code> behavior (<code>fail</code>, <code>skip</code>, or <code>fallback</code>) with recursion-depth guards preventing infinite loops.</li>
+        <li><strong>Triggers, schedules, and webhooks:</strong> Run pipelines manually from media rows or batch actions, on Bazarr+ events (media import, subtitle download), on recurring schedules, or via inbound webhooks verified host-side with an optional HMAC-SHA256 <code>webhook_secret</code> (which is never exposed to the plugin worker).</li>
+      </ul>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Subtitle Workflows - Visual DAG canvas with Enrich, Transcribe, AI Repair, and Translate nodes</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/workflow-canvas.webp">
+          <img src="../screenshots/plugins/workflow-canvas.png" alt="Subtitle Workflows visual DAG editor showing connected nodes for context enrichment, transcription, AI repair, and translation with step inspector and validation controls" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="configuration">Configuration and validation</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting / Action</th><th>Purpose</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Workflows (JSON)</strong> / Visual Canvas</td><td>Stores your validated DAG definitions, node edges, conditional gates, schedules, and triggers.</td></tr>
+            <tr><td><strong>Add Preset</strong> action</td><td>Appends any of the 4 built-in workflow templates without overwriting existing pipelines.</td></tr>
+            <tr><td><strong>Validate All</strong> action</td><td>Checks every workflow definition, DAG acyclicity, schedule syntax, and trigger config before saving.</td></tr>
+            <tr><td><strong>Webhook Signing Secret</strong></td><td>Optional host-only HMAC-SHA256 secret verified by Bazarr+ before dispatching inbound webhook triggers to the worker.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="benchmarks">Pipeline timings</h2>
+      <p>On a full 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues), the idempotent <code>context_enrich</code> node finished in <strong>7.07s cold</strong> and <strong>2.02s warm</strong>, followed by 67.05s Whisper CUDA transcription, context-aware AI Repair, and context-aware translation in one automated run.</p>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#pipeline-overview">
+          <strong>Full 4-Stage Pipeline Benchmarks</strong>
+          <span>Stage-by-stage timings, LLM costs, and accuracy outcomes from Enrich through Translate.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title, 7-Language Matrix</strong>
+          <span>Multi-title throughput and cost numbers across movies, series, anime, and live sports.</span>
+        </a>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Target store populated by the idempotent <code>context_enrich</code> workflow node.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Post-processing node for cleaning Whisper ASR and OCR subtitles mid-pipeline.</span>
+        </a>
+        <a class="crosslink-card" href="whisper.html">
+          <strong>WhisperAI</strong>
+          <span>Speech-to-text transcription node for local CPU or managed GPU containers.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/bulk-operations.html">
+          <strong>Guide: Bulk Operations</strong>
+          <span>Running batch actions and multi-step workflows across movies, series, and episodes.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="ai-repair.html">&larr; AI Subtitle Repair</a>
+        <a href="whisper.html">WhisperAI &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

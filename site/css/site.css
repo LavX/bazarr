@@ -708,15 +708,17 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   .nav .container { height: 60px; }
 }
 
-/* Below about 380px even the four permanent links plus the wordmark do not fit
-   one row: they need 342px inside a container that has 40px of padding, so a
-   320px phone scrolled sideways on every page. GitHub and Discord fold away
-   first because the footer carries both on every page; Install and Guides are
-   the two a visitor on a phone is actually here for. */
-@media (max-width: 380px) {
+/* Below about 520px the five permanent links (Install, Guides, Plugins, GitHub,
+   Discord) plus the wordmark do not fit one row on phones without pushing past
+   the viewport edge. GitHub and Discord fold away first because the footer
+   carries both on every page; Install, Guides and Plugins stay on one row. */
+@media (max-width: 520px) {
   .nav .nav-offsite { display: none; }   /* header only: the footer keeps both */
   .nav-sep { padding-left: 0; border-left: 0; }
-  .nav ul { gap: 20px; }
+  .nav ul { gap: 18px; }
+}
+@media (max-width: 380px) {
+  .nav ul { gap: 14px; }
   .container { padding-left: 16px; padding-right: 16px; }
 }
 
@@ -1108,3 +1110,200 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
    by the ink and the border rather than by dimming the whole button. */
 .scrub .lane.off { border-color: var(--hair); color: var(--ink-3); }
 .scrub .lane:hover { border-color: var(--amber-bright); }
+
+/* ===========================================================================
+   Plugins Hub & Individual Plugin Pages
+   =========================================================================== */
+.plugin-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 14px 20px;
+  margin: 0 0 28px;
+  padding: 16px 20px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: var(--plane-2);
+}
+.plugin-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.plugin-meta dt {
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.plugin-meta dd {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+.plugin-meta dd a {
+  color: var(--amber-bright);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: var(--amber-line);
+}
+
+.plugin-group {
+  margin: 44px 0 0;
+}
+.plugin-group-title {
+  margin: 0 0 16px;
+  font-size: 1.32rem;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hair);
+}
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 720px) {
+  .plugin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 22px 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: var(--plane-2);
+}
+.table-wrap .bench-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.bench-table th,
+.bench-table td {
+  text-align: left;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+}
+.bench-table tr:last-child td {
+  border-bottom: 0;
+}
+.bench-table th {
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  font-weight: 500;
+  background: rgba(11, 10, 22, 0.35);
+  white-space: nowrap;
+}
+.bench-table td {
+  color: var(--ink-2);
+}
+.bench-table td.num,
+.bench-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bench-table td.good {
+  color: #7ee787;
+  font-weight: 500;
+}
+.bench-table td.bad {
+  color: #ff9e8a;
+}
+
+.plugin-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 22px;
+}
+.plugin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--plane-2);
+  color: var(--ink);
+  font-size: 0.84rem;
+  text-decoration: none !important;
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
+}
+.plugin-pill:hover {
+  border-color: var(--amber-line);
+  color: var(--amber-bright);
+}
+
+.crosslinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0 28px;
+}
+@media (max-width: 640px) {
+  .crosslinks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.crosslink-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: var(--plane-2);
+  color: var(--ink);
+  text-decoration: none !important;
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.crosslink-card:hover {
+  border-color: var(--amber-line);
+  background: var(--plane-3);
+}
+.crosslink-card strong {
+  color: var(--ink);
+  font-size: 0.96rem;
+}
+.crosslink-card span {
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.plugin-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hair);
+  flex-wrap: wrap;
+}
+.plugin-pager a {
+  color: var(--ink);
+  text-decoration: none !important;
+  font-size: 0.92rem;
+  padding: 8px 12px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: var(--plane-2);
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
+}
+.plugin-pager a:hover {
+  border-color: var(--amber-line);
+  color: var(--amber-bright);
+}
+.plugin-pager .next {
+  margin-left: auto;
+}
