@@ -140,7 +140,7 @@
             <tr><td><strong>1b. Context Enrich (warm)</strong></td><td><code>context_enrich</code> (idempotent re-run)</td><td class="num good">2.02s</td><td>Detected existing title memory and skipped redundant external API calls.</td></tr>
             <tr><td><strong>2. Transcribe</strong></td><td><a href="whisper.html">WhisperAI</a> (<a href="whisper-gpu-cuda.html">GPU CUDA</a>)</td><td class="num">67.05s</td><td>Full 51m 07s audio &rarr; 644 raw English cues ($0 API cost).</td></tr>
             <tr><td><strong>3. AI Repair (With CM)</strong></td><td><a href="ai-repair.html">AI Subtitle Repair</a> + <a href="context-memory.html">Context Memory</a></td><td class="num">110.5s LLM ($0.0236)</td><td>Fixed <code>Kovacs</code>, <code>Laurens 4/4</code>, <code>Bancroft</code>, <code>Konrad Harlan</code>, and <code>Envoy</code>.</td></tr>
-            <tr><td><strong>4. Context-Aware Translate</strong></td><td><a href="ai-translator.html">AI Subtitle Translator</a> + <a href="context-memory.html">Context Memory</a></td><td class="num good">32.3s LLM ($0.0109)</td><td>11/11 <code>sleeve &rarr; burok</code>, 4/4 <code>Envoy &rarr; Küldött</code>, 2/2 <code>Meth</code>.</td></tr>
+            <tr><td><strong>4. Context-Aware Translate</strong></td><td><a href="ai-translator.html">AI Subtitle Translator</a> + <a href="context-memory.html">Context Memory</a></td><td class="num good">32.3s LLM ($0.0109)</td><td>11/11 <code>sleeve &rarr; burok</code> (canonical show term), 4/4 <code>Envoy &rarr; Küldött</code> (not "embassy"), 2/2 <code>Meth</code>.</td></tr>
           </tbody>
         </table>
       </div>
@@ -193,7 +193,7 @@
       </div>
 
       <h2 id="context-memory">Stage 3: Translation Without vs With Context Memory</h2>
-      <p>Line-by-line neural MT (<a href="google-translate.html">Google Translate</a>) and even unguided LLMs translate sci-fi, fantasy, anime, and sports jargon literally. On the same 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues, <code>en &rarr; hu</code>, <code>z-ai/glm-5.3-flash</code>), toggling <strong>Use Context Memory for AI translations</strong> ON locked every recurring show term and fixed cross-episode hotel names for <strong>+$0.0022</strong> total:</p>
+      <p>Line-by-line neural MT (<a href="google-translate.html">Google Translate</a>) and even unguided LLMs translate sci-fi, fantasy, anime, and sports jargon literally. To stress-test both in-universe terminology and grammatical formal/informal address, we translated the full 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues, <code>en &rarr; hu</code>, <code>z-ai/glm-5.3-flash</code>) with <strong>Use Context Memory for AI translations</strong> toggled OFF vs ON. English back-translations are shown in italics beside every Hungarian cue so the exact meaning shift is clear without speaking Hungarian:</p>
 
       <div class="table-wrap">
         <table class="bench-table">
@@ -208,30 +208,30 @@
           <tbody>
             <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
             <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
-            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>köpeny</code>, <code>héj</code>, <code>héjam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
-            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
-            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>veretét</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>real death</code> &rarr; <code>valódi halál</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halál</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>mással</code>)</td><td class="good">2 / 2 (100%)</td></tr>
-            <tr><td><strong>Cross-episode <code>Raven</code></strong></td><td class="num">S01E03</td><td class="bad"><code>A Hollóban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
+            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong> ("body sleeve")</td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code> "body", <code>köpeny</code> "cloak", <code>héj</code> "peel/husk")</td><td class="good">11 / 11 (100% canonical show term)</td></tr>
+            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong> (elite warrior)</td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
+            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong> (cortical stack)</td><td class="num">1</td><td class="bad">0 / 1 (<code>veretét</code> = "coinage/stamp")</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>real death</code> &rarr; <code>valódi halál</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halál</code> = generic "actual death")</td><td class="good">1 / 1 (100% canonical term)</td></tr>
+            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>mással</code> = "with someone else")</td><td class="good">2 / 2 (100% preserved)</td></tr>
+            <tr><td><strong>Cross-episode <code>Raven</code></strong> (hotel name)</td><td class="num">S01E03</td><td class="bad"><code>A Hollóban vagy</code> ("You are in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("You are at The Raven")</td></tr>
           </tbody>
         </table>
       </div>
 
-      <h3 id="translation-cue-diffs">Cue-by-Cue Translation Diffs (Altered Carbon S01E03, EN &rarr; HU)</h3>
+      <h3 id="translation-cue-diffs">Cue-by-Cue Translation Diffs (Altered Carbon S01E03, EN &rarr; HU with English Back-Translations)</h3>
       <div class="table-wrap">
         <table class="bench-table">
           <thead>
             <tr><th>Cue</th><th>English Source</th><th>Without Context Memory (OFF)</th><th>With Context Memory (ON)</th></tr>
           </thead>
           <tbody>
-            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Mentéskor új testet kap.</td><td class="good">Burokba kerül, hogy megmentse az életét.</td></tr>
-            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a többi mással együtt.</td><td class="good">...minden más Meth-tel együtt.</td></tr>
-            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a köpeny csak egy eszköz.</td><td class="good">Ez a burok csak egy eszköz.</td></tr>
-            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az én héjam.</td><td class="good">A burokom.</td></tr>
-            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az édesanyja testében.</td><td class="good">Az anyja burokjában.</td></tr>
-            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halál...</td><td class="good">...valódi halállal...</td></tr>
-            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">És Ön a követség.</td><td class="good">És te vagy a Küldött.</td></tr>
+            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Mentéskor új testet kap.<br><em>("When saving, he gets a new body.")</em></td><td class="good">Burokba kerül, hogy megmentse az életét.<br><em>("He enters a sleeve to save his life.")</em></td></tr>
+            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a többi mással együtt.<br><em>("...along with all those other people.")</em></td><td class="good">...minden más Meth-tel együtt.<br><em>("...along with every other Meth.")</em></td></tr>
+            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a köpeny csak egy eszköz.<br><em>("This cloak is just a tool.")</em></td><td class="good">Ez a burok csak egy eszköz.<br><em>("This sleeve is just a tool.")</em></td></tr>
+            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az én héjam.<br><em>("My peel/husk.")</em></td><td class="good">A burokom.<br><em>("My sleeve.")</em></td></tr>
+            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az édesanyja testében.<br><em>("In her mother's body.")</em></td><td class="good">Az anyja burokjában.<br><em>("In her mother's sleeve.")</em></td></tr>
+            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halál...<br><em>("...like actual death...")</em></td><td class="good">...valódi halállal...<br><em>("...with Real Death...")</em></td></tr>
+            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">És Ön a követség.<br><em>("And you [formal] are the embassy.")</em></td><td class="good">És te vagy a Küldött.<br><em>("And you [informal] are the Envoy.")</em></td></tr>
           </tbody>
         </table>
       </div>
@@ -239,7 +239,7 @@
       <p><strong>Local Context Memory footprint:</strong> On a 300-card title with 512-dim <code>int8</code> vectors, median end-to-end query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total SQLite database size including dual FTS5 indexes is <strong>708 KiB</strong>.</p>
 
       <h2 id="ten-title-matrix">10-Title, 7-Language Head-to-Head Matrix</h2>
-      <p>To measure real production cost, speed, edit precision, and reliability across genres and scripts, we ran two fast OpenRouter models head-to-head across <strong>10 unmodified full titles (5,720 total cues across 7 languages: en, hu, ja, ko, es, de, fr)</strong> through identical Whisper SRTs and identical Context Memory stores, measuring both Stage 2 (AI Repair) and Stage 3 (Context-Aware Translation):</p>
+      <p>To measure real production cost, speed, edit precision, and reliability across genres and scripts (including <strong>7 foreign-audio titles translated into English</strong> from Japanese, Korean, Spanish, German, French, and Hungarian, plus 3 English titles translated out), we ran two fast OpenRouter models head-to-head across <strong>10 unmodified full titles (5,720 total cues)</strong> through identical Whisper SRTs and identical Context Memory stores, measuring both Stage 2 (AI Repair) and Stage 3 (Context-Aware Translation):</p>
 
       <div class="table-wrap">
         <table class="bench-table">
@@ -258,7 +258,7 @@
           <tbody>
             <tr><td>2036: Nexus Dawn</td><td><code>en &rarr; hu</code></td><td class="num">73</td><td class="num">18.1s (18) / 38.1s</td><td class="num">$0.0059</td><td class="num">10.0s (18) / 8.0s</td><td class="num good">$0.0015</td><td><code>Neandelwalla &rarr; Niander Wallace</code>, <code>Nexus-9</code></td></tr>
             <tr><td>Coherence (2013)</td><td><code>en &rarr; hu</code></td><td class="num">1,571</td><td class="num">116.3s (604) / 130.4s</td><td class="num">$0.1228</td><td class="num">48.1s (502) / 46.1s</td><td class="num good">$0.0363</td><td><code>Lori 16 &rarr; 0</code>, <code>Laurie 4 &rarr; 22</code>, <code>Hugh 19 &rarr; 28</code></td></tr>
-            <tr><td>Szabadság - Különjárat</td><td><code>hu &rarr; en</code></td><td class="num">562</td><td class="num">148.4s (272) / 126.4s</td><td class="num">$0.1008</td><td class="num">110.3s (282) / 22.1s</td><td class="num good">$0.0497</td><td>Preserved <code>Major Pacek</code>, <code>Halmai</code>, <code>Banovich</code>, <code>Zsuzsa</code></td></tr>
+            <tr><td>Szabadság - Különjárat (Hungarian drama)</td><td><code>hu &rarr; en</code></td><td class="num">562</td><td class="num">148.4s (272) / 126.4s</td><td class="num">$0.1008</td><td class="num">110.3s (282) / 22.1s</td><td class="num good">$0.0497</td><td>Preserved <code>Major Pacek</code>, <code>Halmai</code>, <code>Banovich</code>, <code>Zsuzsa</code></td></tr>
             <tr><td>Bluey S01E01</td><td><code>en &rarr; hu</code></td><td class="num">78</td><td class="num">20.1s (24) / 26.1s</td><td class="num">$0.0100</td><td class="num">28.1s (35) / 14.0s</td><td class="num good">$0.0054</td><td><code>Bluey 2 &rarr; 6</code>, <code>xylophone 3 &rarr; 6</code>, <code>bongos 0 &rarr; 7</code></td></tr>
             <tr><td>Cyberpunk: Edgerunners</td><td><code>ja &rarr; en</code></td><td class="num">262</td><td class="num good">34.1s (80) / 36.1s</td><td class="num">$0.0217</td><td class="num">124.4s (78) / 22.1s</td><td class="num">$0.0225</td><td>Recovered <code>MaxTac</code>, <code>Sandevistan</code>, <code>ripperdoc</code></td></tr>
             <tr><td>Bargain S01E01</td><td><code>ko &rarr; en</code></td><td class="num">303</td><td class="num">40.1s (72) / 50.2s</td><td class="num">$0.0332</td><td class="num">32.1s (62) / 22.1s</td><td class="num good">$0.0188</td><td>Locked <code>Joo-young 9/9</code> and domain terms</td></tr>
@@ -284,7 +284,7 @@
             <tr><th>Scenario</th><th>Sources Used</th><th>Measured Result</th></tr>
           </thead>
           <tbody>
-            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve &rarr; burok</code> and 4/4 <code>Envoy &rarr; Küldött</code>.</td></tr>
+            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve</code> and 4/4 <code>Envoy</code> canonical term locks.</td></tr>
             <tr><td><strong>Cross-episode corroboration</strong></td><td>Season Pre-Scan / Episode 1 &rarr; Episode 3</td><td class="good">7/7 recurring high-signal inbox items surfaced automatically (fixing <code>The Raven</code> hotel across episodes).</td></tr>
             <tr><td><strong>NHL 2026: Sharks vs Wild</strong></td><td>Wikidata sports + TheSportsDB + Wikipedia rosters</td><td class="good">Seeded clubs, rosters, and hockey terms with no paid API key; drove <code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, and <code>Sharks 28 &rarr; 63</code> clean repairs.</td></tr>
             <tr><td><strong>Workflow <code>context_enrich</code> step</strong></td><td>Cold fetch vs warm idempotent check</td><td class="num good">7.07s cold &rarr; 2.02s warm re-run</td></tr>

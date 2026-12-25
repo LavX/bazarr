@@ -22,11 +22,11 @@ def pages() -> list[pathlib.Path]:
         page for page in guide_root.glob("*.html") if page.name != "index.html"
     )
     plugin_root = SITE_ROOT / "plugins"
-    plugin_index = [plugin_root / "index.html"] if (plugin_root / "index.html").is_file() else []
+    plugin_index = (
+        [plugin_root / "index.html"] if (plugin_root / "index.html").is_file() else []
+    )
     plugin_pages = (
-        sorted(
-            page for page in plugin_root.glob("*.html") if page.name != "index.html"
-        )
+        sorted(page for page in plugin_root.glob("*.html") if page.name != "index.html")
         if plugin_root.is_dir()
         else []
     )
