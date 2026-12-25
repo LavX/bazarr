@@ -38,7 +38,7 @@ from tempfile import mkdtemp
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from . import settings_schema as schema
-from .kinds import get_kind, kind_of, known_kinds
+from .kinds import TRANSCRIBER, get_kind, kind_of, known_kinds
 from .manifest import ManifestValidationError
 from .plugin_manifest import PLUGIN_ID_RE
 from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
@@ -1335,10 +1335,11 @@ def worker_spec(
 ):
     """The sandboxed RuntimeSpec of one worker process."""
     from app.get_args import args
-    from .provider_roots import backup_folders, binary_folders, program_folders
+    from .provider_roots import backup_folders, binary_folders
     from .runtime.environment import worker_environment
-    from .sandbox import capabilities
     from .sandbox.policy import (
+        DEFAULT_PATH,
+        Limits,
         PROVIDER_EXTRA_READ_PATHS,
         PROVIDER_LIMITS,
         RuntimeSpec,
@@ -1369,15 +1370,27 @@ def worker_spec(
     backups = backup_folders()
     shields = [config_dir, *backups]
     managed_binaries = config_dir / "managed" / "bin"
+    is_transcriber = resolved.kind == TRANSCRIBER
     extra_ro: list[Any] = [
         resolved.bundle,
         sdk_root,
         *PROVIDER_EXTRA_READ_PATHS,
-        managed_binaries,
     ]
-    extra_ro.extend(
-        provider_tree_grants([*program_folders(), *binary_folders()], shields)
-    )
+    tool_dirs: list[str] = []
+    if is_transcriber:
+        extra_ro.append(managed_binaries)
+        bin_dirs = binary_folders()
+        granted_bin_dirs = list(provider_tree_grants(bin_dirs, shields))
+        extra_ro.extend(granted_bin_dirs)
+        tool_dirs.extend(granted_bin_dirs)
+        managed_real = os.path.realpath(managed_binaries)
+        for folder in bin_dirs:
+            real_folder = os.path.realpath(folder)
+            if (
+                real_folder == managed_real
+                or real_folder.startswith(managed_real.rstrip("/") + "/")
+            ) and folder not in tool_dirs:
+                tool_dirs.append(folder)
 
     protected: list[Path] = [
         config_dir / "config",
@@ -1541,11 +1554,21 @@ def worker_spec(
         reserved_ports=_reserved_ports(),
         protected_paths=protected,
     )
+    default_path_entries = set(DEFAULT_PATH.split(":"))
+    interp_bin = os.fspath(resolved.interpreter.parent)
+    path_prepend: list[str] = [
+        interp_bin,
+        *(
+            folder
+            for folder in tool_dirs
+            if folder and folder != interp_bin and folder not in default_path_entries
+        ),
+    ]
     env = worker_environment(
         resolved.kind,
         home=data,
         tmpdir=temp,
-        path_prepend=[resolved.interpreter.parent],
+        path_prepend=path_prepend,
         extra={
             "BAZARR_PLUGIN_DATA_DIR": os.fspath(data),
             "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
@@ -1553,16 +1576,6 @@ def worker_spec(
                 sorted({str(name) for name in granted_host_calls if name})
             ),
         },
-    )
-    interp_bin = os.fspath(resolved.interpreter.parent)
-    host_path = os.environ.get("PATH") or ""
-    base_parts = (
-        host_path.split(os.pathsep)
-        if host_path
-        else env.get("PATH", "").split(os.pathsep)
-    )
-    env["PATH"] = os.pathsep.join(
-        dict.fromkeys(p for p in [interp_bin, *base_parts] if p)
     )
     return RuntimeSpec(
         interpreter=os.fspath(resolved.interpreter),
@@ -1578,11 +1591,37 @@ def worker_spec(
         cwd=os.fspath(resolved.bundle),
         env=env,
         policy=policy,
-        limits=PROVIDER_LIMITS,
-        seccomp=False,
+        limits=PROVIDER_LIMITS if is_transcriber else Limits(),
+        seccomp=True,
         block_mptcp=True,
-        require_capabilities=capabilities.supported(),
+        require_capabilities=True,
     )
+
+
+def _sandbox_spawn_options() -> tuple[Any, bool]:
+    """Return ``(probe, require_sandbox)`` for universal plugin worker launches.
+
+    When ``general.provider_hub_sandbox`` is enabled on Linux, fail closed
+    whenever the host reports Landlock ABI >= ``MIN_ENFORCED_ABI`` or the probe
+    failed / the canary escaped, instead of silently downgrading to declared
+    mode. Non-Linux hosts, kernels where Landlock is genuinely absent, and
+    ABI 1-2 kernels whose filesystem canary passed continue to use declared
+    fallback.
+    """
+    from . import sandbox as sandbox_mod
+    from .sandbox import landlock
+    from .sandbox.spawn import MIN_ENFORCED_ABI
+
+    if not sandbox_mod.provider_profile_enabled():
+        return None, False
+    if not landlock.is_supported_platform():
+        return None, False
+    probe = sandbox_mod.probe_sandbox()
+    if probe.absent:
+        return probe, False
+    if 0 < probe.abi < MIN_ENFORCED_ABI and probe.reads_verified:
+        return probe, False
+    return probe, True
 
 
 def unpack_result(result) -> Any:
@@ -1779,6 +1818,7 @@ def call_plugin(
         session_host_calls = {
             name: _wrap_host_call(fn) for name, fn in raw_host_calls.items()
         }
+        probe, require_sandbox = _sandbox_spawn_options()
         spawn = launcher_spawn(
             lambda: worker_spec(
                 resolved,
@@ -1792,7 +1832,8 @@ def call_plugin(
                 companion_names=companions,
                 granted_host_calls=sorted(raw_host_calls),
             ),
-            require_sandbox=False,
+            probe=probe,
+            require_sandbox=require_sandbox,
         )
         limits = SessionLimits(handshake_timeout=min(30.0, max(5.0, float(timeout))))
         session = WorkerSession(
@@ -2550,9 +2591,11 @@ def smoke_test_worker(
     temporary = Path(mkdtemp(prefix=".smoke-", dir=base_dir.parent))
     session = None
     try:
+        probe, require_sandbox = _sandbox_spawn_options()
         spawn = launcher_spawn(
             lambda: worker_spec(resolved, base_dir, temporary, frozenset()),
-            require_sandbox=False,
+            probe=probe,
+            require_sandbox=require_sandbox,
         )
         limits = (
             SessionLimits()

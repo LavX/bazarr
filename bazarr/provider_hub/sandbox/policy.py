@@ -552,13 +552,15 @@ class SandboxPolicy:
         sit inside any granted tree: Landlock cannot carve a hole out of a
         granted directory, so an overlap is refused up front.
         ``reserved_ports`` (Bazarr+'s own port, a front's port) can never be in
-        the connect set. Read-write paths must exist and must not nest inside
-        one another.
+        the connect set. When ``connect_ports`` is non-empty and
+        ``include_dns_tcp`` is true, TCP port 53 is included for DNS fallback;
+        an explicitly empty ``connect_ports`` (offline policy) stays empty.
+        Read-write paths must exist and must not nest inside one another.
         """
         ports: frozenset[int] | None = None
         if connect_ports is not None:
             values = {int(p) for p in connect_ports}
-            if include_dns_tcp:
+            if include_dns_tcp and values:
                 values.add(DNS_TCP_PORT)
             for port in values:
                 if not 1 <= port <= 65535:
@@ -677,8 +679,9 @@ class RuntimeSpec:
     # the provider profile does, see ``PROVIDER_LIMITS``; every other kind keeps it.
     seccomp: bool = True
     # True installs a filter that keeps a worker on plain TCP (it refuses MPTCP and SMC sockets and io_uring),
-    # which Landlock's TCP rules do not cover, where the architecture has seccomp support and the port rule
-    # is in effect. Only meaningful for a spec with ``seccomp`` false.
+    # which Landlock's TCP rules do not cover, where the architecture has seccomp support and a port rule
+    # (``connect_ports`` or ``deny_connect_ports``) is in effect at ABI 4 and above. Stacks cleanly with
+    # ``seccomp=True`` because the metadata filter does not inspect ``socket()`` protocol arguments.
     block_mptcp: bool = False
     # False makes dropping the capabilities best effort: for a host whose architecture has no capability
     # bindings, where the provider profile still applies Landlock and says what is missing.

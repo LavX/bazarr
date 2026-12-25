@@ -20,7 +20,7 @@ const ChipInput: FunctionComponent<ChipInputProps> = ({
     <TagsInput
       defaultValue={defaultValue}
       label={label}
-      value={value ? value?.map((v) => v) : []}
+      value={value === undefined ? undefined : value ? [...value] : []}
       onChange={onChange}
       clearable
     ></TagsInput>

@@ -1079,31 +1079,43 @@ def proxy_service(service):
     )
 
 
-@ui_bp.route("/test", methods=["GET"])
 @ui_bp.route("/test/<protocol>/<path:url>", methods=["GET"])
 @check_login
 def proxy(protocol, url):
     _require_proxy_api_key()
-    if protocol.lower() not in ["http", "https"]:
+    scheme = protocol.lower()
+    if scheme not in ["http", "https"]:
         return dict(status=False, error="Unsupported protocol", code=0)
-    url = f"{protocol}://{unquote(url)}"
+    url = f"{scheme}://{unquote(url)}"
     try:
         resolved_ip, hostname, parsed = _resolve_and_validate(url)
     except (ValueError, socket.gaierror) as e:
         return _blocked(e)
-    # Pin request to resolved IP to prevent DNS rebinding
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    pinned_netloc = f"{resolved_ip}:{port}"
-    pinned_url = parsed._replace(netloc=pinned_netloc).geturl()
+    verify = True
+    pin_to_ip = not (parsed.scheme == "https" and verify is True)
     pinned_headers = dict(HEADERS)
-    pinned_headers["Host"] = hostname
+    if pin_to_ip:
+        # Pin request to resolved IP to prevent DNS rebinding
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        resolved_ip_str = str(resolved_ip)
+        pinned_netloc = (
+            f"[{resolved_ip_str}]:{port}"
+            if ":" in resolved_ip_str
+            else f"{resolved_ip_str}:{port}"
+        )
+        request_url = parsed._replace(netloc=pinned_netloc).geturl()
+        pinned_headers["Host"] = _format_host_header(
+            hostname, parsed.port, parsed.scheme
+        )
+    else:
+        request_url = parsed.geturl()
     params = request.args
     try:
         result = requests.get(
-            pinned_url,
+            request_url,
             params,
             allow_redirects=False,
-            verify=False,  # NOSONAR - local arr probe connects by pinned IP to prevent DNS rebinding
+            verify=verify,
             timeout=5,
             headers=pinned_headers,
         )
@@ -1140,5 +1152,8 @@ def proxy(protocol, url):
         elif 300 <= result.status_code <= 399:
             return dict(status=False, error="Wrong URL Base.", code=result.status_code)
         else:
-            result.raise_for_status()
-            return dict(status=False, error=None, code=result.status_code)
+            return dict(
+                status=False,
+                error=f"Upstream returned status {result.status_code}",
+                code=result.status_code,
+            )

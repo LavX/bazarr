@@ -39,7 +39,7 @@ runs:
 
     - name: Restore the cached .deb files
       id: cache
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.plan.outputs.dir }}
         key: ${{ steps.plan.outputs.key }}
@@ -96,7 +96,7 @@ runs:
       # prefix match restores cache-hit=false, so it saves under the exact key
       # and a save that finds the key already taken only logs a warning.
       if: ${{ (steps.offline.outputs.installed == 'true' || steps.online.outcome == 'success') && steps.cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.plan.outputs.dir }}
         key: ${{ steps.plan.outputs.key }}

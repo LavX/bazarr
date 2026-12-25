@@ -57,6 +57,7 @@ function attachIframeBridge(iframe: HTMLIFrameElement) {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "bazarr:plugin-ui-ready" },
+          origin: "null",
           source: fakeWindow,
         }),
       ),

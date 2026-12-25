@@ -1870,6 +1870,7 @@ describe("Schema-driven plugin settings", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "bazarr:plugin-ui-ready" },
+          origin: "null",
           source: window,
         }),
       );
@@ -1883,6 +1884,7 @@ describe("Schema-driven plugin settings", () => {
             id: "s-pre",
             config: { items_json: "[9]" },
           },
+          origin: "null",
           source: fakeWindow,
         }),
       );
@@ -1892,6 +1894,7 @@ describe("Schema-driven plugin settings", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "bazarr:plugin-ui-ready" },
+          origin: "null",
           source: fakeWindow,
         }),
       );
@@ -1924,6 +1927,7 @@ describe("Schema-driven plugin settings", () => {
             id: "s-win",
             config: { items_json: "[8]" },
           },
+          origin: "null",
           source: fakeWindow,
         }),
       );

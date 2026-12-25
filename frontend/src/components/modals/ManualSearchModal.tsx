@@ -45,6 +45,7 @@ import StateIcon from "@/components/StateIcon";
 import PageTable from "@/components/tables/PageTable";
 import { withModal } from "@/modules/modals";
 import { GetItemId } from "@/utilities";
+import { safeHttpUrl } from "@/utilities/url";
 
 // A sports caller may hold only the ids and the profile, not a whole event:
 // the wanted page opens this from a row. It reads sceneName optionally and
@@ -221,12 +222,13 @@ export function ManualSearchView<T extends SupportType>(props: Props<T>) {
           },
         }) => {
           const value = provider;
+          const safeUrl = safeHttpUrl(url);
 
-          if (url) {
+          if (safeUrl) {
             return (
               <Anchor
                 className="table-no-wrap"
-                href={url}
+                href={safeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >

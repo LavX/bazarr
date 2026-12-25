@@ -145,8 +145,9 @@ def test_resolve_optional_context_prompt_returns_prompt_when_active(monkeypatch)
 
 
 def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(
-    monkeypatch,
+    monkeypatch, caplog
 ):
+    import logging
     from provider_hub.host_ops import HostCallError
 
     monkeypatch.setattr(settings.translator, "use_context_memory", True)
@@ -189,24 +190,56 @@ def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(
             job_id=77,
         )
 
+    def _host_err(*args, **kwargs):
+        raise HostCallError("timeout", "worker timed out")
+
+    monkeypatch.setattr("provider_hub.host_ops.host_plugins_call", _host_err)
+    with caplog.at_level(logging.WARNING):
+        assert (
+            _resolve_optional_context_prompt(
+                media_type="movie",
+                radarr_id=10,
+                sonarr_episode_id=None,
+                arr_instance_id=1,
+                sports_operation=None,
+                source=None,
+                media={},
+                source_language="en",
+                target_language="hu",
+                lines=["Hi"],
+            )
+            is None
+        )
+    assert any(
+        r.levelno == logging.WARNING and "context_memory.v1" in r.getMessage()
+        for r in caplog.records
+    )
+
+    caplog.clear()
+
     def _err(*args, **kwargs):
         raise RuntimeError("plugin worker crashed")
 
     monkeypatch.setattr("provider_hub.host_ops.host_plugins_call", _err)
-    assert (
-        _resolve_optional_context_prompt(
-            media_type="movie",
-            radarr_id=10,
-            sonarr_episode_id=None,
-            arr_instance_id=1,
-            sports_operation=None,
-            source=None,
-            media={},
-            source_language="en",
-            target_language="hu",
-            lines=["Hi"],
+    with caplog.at_level(logging.WARNING):
+        assert (
+            _resolve_optional_context_prompt(
+                media_type="movie",
+                radarr_id=10,
+                sonarr_episode_id=None,
+                arr_instance_id=1,
+                sports_operation=None,
+                source=None,
+                media={},
+                source_language="en",
+                target_language="hu",
+                lines=["Hi"],
+            )
+            is None
         )
-        is None
+    assert any(
+        r.levelno == logging.WARNING and "context_memory.v1" in r.getMessage()
+        for r in caplog.records
     )
 
 

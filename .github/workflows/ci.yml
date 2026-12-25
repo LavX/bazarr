@@ -413,7 +413,7 @@ jobs:
       - name: Lint shell scripts and infra definitions
         run: |
           git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
-          zizmor --no-online-audits .github/workflows/
+          zizmor --no-online-audits .github/workflows/ .github/actions/
           if command -v actionlint >/dev/null 2>&1; then
             actionlint
           elif command -v docker >/dev/null 2>&1; then
@@ -422,7 +422,7 @@ jobs:
           if command -v hadolint >/dev/null 2>&1; then
             hadolint --config .hadolint.yaml Dockerfile
           elif command -v docker >/dev/null 2>&1; then
-            docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml:ro" hadolint/hadolint:latest hadolint --config /.hadolint.yaml - < Dockerfile
+            docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml:ro" hadolint/hadolint:v2.17.0 hadolint --config /.hadolint.yaml - < Dockerfile
           fi
 
       - name: Package release and fresh-volume bootstrap checks

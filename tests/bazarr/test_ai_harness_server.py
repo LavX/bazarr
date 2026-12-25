@@ -919,3 +919,25 @@ print(json.dumps({{"type": "text", "part": {{"text": "fast-ok"}}}}))
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_resolve_bind_host_defaults_safely_and_honors_explicit_override(caplog):
+    import logging
+
+    assert SERVER_MOD._resolve_bind_host({}) == "127.0.0.1"
+    assert SERVER_MOD._resolve_bind_host({"HARNESS_BEARER_TOKEN": "tok"}) == "0.0.0.0"
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="bazarr_ai_harness"):
+        assert (
+            SERVER_MOD._resolve_bind_host({"HARNESS_HOST": "127.0.0.1"}) == "127.0.0.1"
+        )
+    assert caplog.records == []
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="bazarr_ai_harness"):
+        assert SERVER_MOD._resolve_bind_host({"HARNESS_HOST": "0.0.0.0"}) == "0.0.0.0"
+    assert any(
+        r.levelno == logging.WARNING and "HARNESS_BEARER_TOKEN" in r.getMessage()
+        for r in caplog.records
+    )

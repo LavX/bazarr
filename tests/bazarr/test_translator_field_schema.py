@@ -6,6 +6,7 @@ from subtitles.tools.translate.runtime.field_schema import (
     field_visible,
     is_finite_number,
     is_secret_field,
+    validate_help_url,
     validate_values,
 )
 
@@ -302,3 +303,45 @@ def test_a_stored_secret_that_stays_is_checked_against_the_present_limits_but_ne
         stored_secret_values={"keys": ["a-key"]},
     )
     assert replaced.errors == {} and replaced.secrets == {"token": "ok"}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.test/docs",
+        "http://example.test:8080/guide?tab=1#top",
+        "HTTPS://Example.Test/Help",
+    ],
+)
+def test_validate_help_url_accepts_clean_http_and_https_urls(url):
+    assert validate_help_url(url) == url
+
+
+def test_validate_help_url_allows_none():
+    assert validate_help_url(None) is None
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "file:///etc/passwd",
+        "mailto:test@example.test",
+        "ftp://example.test/file",
+        "https://user:pass@example.test/docs",
+        "https://@example.test/docs",
+        "https://example.test/bad\nline",
+        " https://example.test/docs ",
+        "https://[::1",
+        "https://example.test:99999/docs",
+        "not a url",
+        123,
+        "https://example.test/" + ("a" * 2050),
+    ],
+)
+def test_validate_help_url_rejects_unsafe_or_malformed_urls(bad_url):
+    with pytest.raises(ValueError, match="help_url"):
+        validate_help_url(bad_url)

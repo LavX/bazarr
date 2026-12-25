@@ -5208,3 +5208,111 @@ def test_an_enforced_worker_can_neither_create_read_nor_write_in_dev_shm_and_a_l
         )
     finally:
         planted.unlink(missing_ok=True)
+
+
+def test_empty_connect_ports_does_not_add_dns_tcp_port_53():
+    offline = SandboxPolicy.for_interpreter(sys.executable, connect_ports=frozenset())
+    assert offline.connect_ports == frozenset()
+    assert 53 not in offline.connect_ports
+
+    offline_list = SandboxPolicy.for_interpreter(sys.executable, connect_ports=[])
+    assert offline_list.connect_ports == frozenset()
+
+    online = SandboxPolicy.for_interpreter(sys.executable, connect_ports=[443])
+    assert online.connect_ports == frozenset({53, 443})
+
+
+@linux_only
+@pytest.mark.parametrize("use_seccomp", [True, False])
+@pytest.mark.parametrize("ports", [frozenset(), frozenset({443})])
+def test_block_mptcp_enforces_socket_filter_with_connect_ports_and_empty_deny_ports(
+    tmp_path, live, use_seccomp, ports
+):
+    if live.abi < 4 or not live.network_enforced:
+        pytest.skip("Landlock ABI %d has no network rules" % live.abi)
+    if not seccomp.supported():
+        pytest.skip("no seccomp filter for this architecture")
+
+    target = tmp_path / "work"
+    target.mkdir()
+    probe_file = target / "file.txt"
+    probe_file.write_text("x", encoding="utf-8")
+    script = """
+        import ctypes, errno, json, os
+
+        arch_sock = %d
+        mptcp = %d
+        smc = %d
+        af_smc = %d
+        io_uring_setup = %d
+        probe_file = %r
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.restype = ctypes.c_long
+
+        def raw_sock(domain, proto):
+            ctypes.set_errno(0)
+            fd = libc.syscall(ctypes.c_long(arch_sock), ctypes.c_long(domain), ctypes.c_long(1), ctypes.c_long(proto))
+            if fd >= 0:
+                os.close(fd)
+                return "created"
+            return "errno:%%d" %% ctypes.get_errno()
+
+        ctypes.set_errno(0)
+        rc = libc.syscall(ctypes.c_long(io_uring_setup), ctypes.c_long(0), ctypes.c_long(0))
+        uring_result = "ok" if rc >= 0 else ("errno:%%d" %% ctypes.get_errno())
+
+        try:
+            os.chmod(probe_file, 0o600)
+            chmod_result = "allowed"
+        except OSError as exc:
+            chmod_result = "errno:%%d" %% exc.errno
+
+        print(json.dumps({
+            "mptcp": raw_sock(2, mptcp),
+            "smc": raw_sock(2, smc),
+            "af_smc": raw_sock(af_smc, 0),
+            "tcp": raw_sock(2, 6),
+            "io_uring": uring_result,
+            "chmod": chmod_result,
+        }))
+    """ % (
+        41 if seccomp.native_audit_arch() == seccomp.AUDIT_ARCH_X86_64 else 198,
+        seccomp.IPPROTO_MPTCP,
+        seccomp.IPPROTO_SMC,
+        seccomp.AF_SMC,
+        seccomp.IO_URING[0],
+        str(probe_file),
+    )
+    policy = SandboxPolicy.for_interpreter(
+        sys.executable,
+        read_write=[target],
+        connect_ports=ports,
+        deny_connect_ports=(),
+    )
+    assert policy.deny_connect_ports == frozenset()
+    if not ports:
+        assert policy.connect_ports == frozenset()
+    spec = RuntimeSpec(
+        interpreter=sys.executable,
+        args=("-I", "-c", textwrap.dedent(script)),
+        cwd=str(target),
+        env=clean_env(home=target, tmpdir=target),
+        policy=policy,
+        seccomp=use_seccomp,
+        block_mptcp=True,
+    )
+    code, out, err = run(spec, live, timeout=30)
+    assert code == 0, (code, out, err)
+    data = json.loads(out)
+    proto_err = "errno:%d" % errno.EPROTONOSUPPORT
+    perm_err = "errno:%d" % errno.EPERM
+    assert data["mptcp"] == proto_err
+    assert data["smc"] == proto_err
+    assert data["af_smc"] == proto_err
+    assert data["tcp"] == "created"
+    assert data["io_uring"] == perm_err
+    if use_seccomp:
+        assert data["chmod"] == perm_err
+    else:
+        assert data["chmod"] == "allowed"

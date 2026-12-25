@@ -4648,16 +4648,17 @@ def _save_settings(
             continue
 
         if (
-            settings_keys[0] == "settings"
-            and len(settings_keys) == 3
+            settings_keys[0].lower() == "settings"
+            and len(settings_keys) >= 3
             and is_system_secret(
                 f"{settings_keys[1].lower()}.{settings_keys[2].lower()}"
             )
-            and _is_mask(value)
         ):
-            # The settings read shows a system secret as the mask, and a client
-            # that sends back what it read means to keep the stored one. The
-            # mask must never become the secret.
+            # System secrets are backend-owned cryptographic keys (session
+            # signing, master encryption key, compat JWT/file_id signing,
+            # legacy Plex encryption key). The settings read masks them, and
+            # the settings save must never overwrite or clear them regardless
+            # of the submitted value.
             continue
 
         if key in {"settings-discover-tmdb_access_token", "settings-discover-locale"}:

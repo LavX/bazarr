@@ -52,8 +52,15 @@ def shell_template():
         template.parent.mkdir(parents=True, exist_ok=True)
         template.write_text(
             '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Bazarr+</title>\n  </head>\n'
-            '  <body>\n    <div id="root"></div>\n    <script>\n      try {\n'
-            "        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n"
+            '  <body>\n    <div id="root"></div>\n'
+            '    <script id="bazarr-server-inject" type="application/json">\n'
+            "      {{BAZARR_SERVER_INJECT | tojson | safe}}\n"
+            "    </script>\n"
+            "    <script>\n      try {\n"
+            '        const injectEl = document.getElementById("bazarr-server-inject");\n'
+            "        if (injectEl && injectEl.textContent) {\n"
+            "          window.Bazarr = JSON.parse(injectEl.textContent);\n"
+            "        }\n"
             "      } catch (error) {}\n    </script>\n  </body>\n</html>\n",
             encoding="utf-8",
         )

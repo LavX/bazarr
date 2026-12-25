@@ -227,7 +227,9 @@ export interface ManifestFacts {
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/;
 const SAFE_PATH_RE = /^[A-Za-z0-9._/-]{1,256}$/;
-const AUTHORITY_USERINFO_RE = /^https?:\/\/[^/?#]*@/i;
+import { safeHttpUrl } from "@/utilities/url";
+
+export { safeHttpUrl };
 
 function hasDisallowedChars(text: string, allowAsciiSpace: boolean): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -249,35 +251,6 @@ function hasSafePathSegments(value: string): boolean {
     segments.length > 0 &&
     segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..")
   );
-}
-
-/** Return a clean http/https URL, or null for empty, malformed, credentialed, or non-HTTP links. */
-export function safeHttpUrl(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  if (
-    !value ||
-    value.length > 2048 ||
-    hasDisallowedChars(value, false) ||
-    AUTHORITY_USERINFO_RE.test(value)
-  ) {
-    return null;
-  }
-  try {
-    const parsed = new URL(value);
-    if (
-      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-      !parsed.hostname ||
-      parsed.username ||
-      parsed.password
-    ) {
-      return null;
-    }
-    return parsed.toString();
-  } catch {
-    return null;
-  }
 }
 
 function cleanAuthor(value: unknown): string | null {
