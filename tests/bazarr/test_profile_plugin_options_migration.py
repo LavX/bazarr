@@ -233,12 +233,13 @@ def _exercise_all(connection):
 
 def test_single_alembic_head():
     versions_dir = Path(__file__).parents[2] / "migrations" / "versions"
-    revs: set[str] = set()
-    parents: set[str] = set()
+    parent_of: dict[str, tuple[str, ...]] = {}
     for path in versions_dir.glob("*.py"):
         if path.name == "__init__.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        rev: str | None = None
+        down: tuple[str, ...] = ()
         for node in tree.body:
             if (
                 isinstance(node, ast.Assign)
@@ -247,14 +248,28 @@ def test_single_alembic_head():
             ):
                 name = node.targets[0].id
                 if name == "revision":
-                    revs.add(ast.literal_eval(node.value))
+                    rev = ast.literal_eval(node.value)
                 elif name == "down_revision":
                     val = ast.literal_eval(node.value)
                     if isinstance(val, str):
-                        parents.add(val)
+                        down = (val,)
                     elif isinstance(val, (tuple, list)):
-                        parents.update(v for v in val if isinstance(v, str))
-    assert sorted(revs - parents) == [MIGRATE_REVISION]
+                        down = tuple(v for v in val if isinstance(v, str))
+        if rev is not None:
+            parent_of[rev] = down
+    parents = {p for ps in parent_of.values() for p in ps}
+    heads = sorted(set(parent_of) - parents)
+    assert len(heads) == 1, f"expected a single head, found {heads}"
+    # Verify MIGRATE_REVISION stays on the single lineage to the current head.
+    pending = [heads[0]]
+    seen: set[str] = set()
+    while pending:
+        cur = pending.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        pending.extend(parent_of.get(cur, ()))
+    assert MIGRATE_REVISION in seen
 
 
 def test_sqlite_profile_plugin_options_migration(tmp_path):

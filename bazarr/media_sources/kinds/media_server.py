@@ -244,6 +244,7 @@ def _hints(row):
     tmdb, tvdb = _integer(providers.get("tmdb")), _integer(providers.get("tvdb"))
     return IdentityHints(
         title=_text(row.get("Name")),
+        original_title=_text(row.get("OriginalTitle")),
         year=_integer(row.get("ProductionYear"), 9999),
         season=_integer(row.get("ParentIndexNumber")),
         episode=_integer(row.get("IndexNumber")),

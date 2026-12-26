@@ -24,6 +24,14 @@ def _alternative_key(title: str) -> str:
     return " ".join(title.split()).casefold()
 
 
+def _iter_titles(value):
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    return tuple(value)
+
+
 def _merge_alternatives(primary, existing, candidates) -> list[str]:
     """Return a fresh deduplicated list of alternative titles distinct from ``primary``."""
     seen: set[str] = set()
@@ -61,7 +69,13 @@ def refine_from_source(path, video, source: SourceItemContext):
         video.alternative_series = _merge_alternatives(
             video.series,
             getattr(video, "alternative_series", None),
-            (source.group_parsed_title, source.parsed_title, guessed_series),
+            (
+                source.group_original_title,
+                *_iter_titles(source.group_alternative_titles),
+                source.group_parsed_title,
+                source.parsed_title,
+                guessed_series,
+            ),
         )
         # An unresolved or multi-episode parse has no single episode number.
         video.season = source.season
@@ -104,7 +118,12 @@ def refine_from_source(path, video, source: SourceItemContext):
             video.alternative_titles = _merge_alternatives(
                 video.title,
                 getattr(video, "alternative_titles", None),
-                (source.parsed_title, guessed_title),
+                (
+                    source.original_title,
+                    *_iter_titles(source.alternative_titles),
+                    source.parsed_title,
+                    guessed_title,
+                ),
             )
             if source.year and (authoritative or not video.year):
                 video.year = source.year

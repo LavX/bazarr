@@ -550,6 +550,8 @@ _MATCH_COLUMNS = (
     "missing_scans",
     "server_missing",
     "title",
+    "original_title",
+    "alternative_titles",
     "year",
     "poster",
     "imdb_id",

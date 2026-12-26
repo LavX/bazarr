@@ -32,6 +32,7 @@ class IdentityHints:
     """What a kind knows about an item or a group without parsing a file name. A folder kind gives none."""
 
     title: Optional[str] = None
+    original_title: Optional[str] = None
     year: Optional[int] = None
     season: Optional[int] = None
     episode: Optional[int] = None

@@ -487,6 +487,7 @@ jobs:
             tests/bazarr/test_provider_hub_archive_candidates.py \
             tests/bazarr/test_archive_member_matching.py \
             tests/bazarr/test_provider_hub_worker_timeout.py \
+            tests/bazarr/test_provider_hub_alt_title_fallback.py \
             tests/bazarr/test_provider_hub_env_repair.py \
             tests/bazarr/test_provider_hub_shared_envs.py \
             tests/bazarr/test_provider_hub_bundled_wheels.py \
@@ -683,6 +684,7 @@ jobs:
             tests/bazarr/test_plex_tls_verify.py \
             tests/bazarr/test_media_server_locate.py \
             tests/bazarr/test_media_server_links.py \
+            tests/bazarr/test_media_sources_original_titles.py \
             tests/bazarr/test_language_profile_guards.py \
             tests/bazarr/test_logging_filters.py \
             tests/bazarr/test_openrouter_provider_routing.py \

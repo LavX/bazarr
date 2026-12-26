@@ -28,6 +28,7 @@ class ProviderTraits:
     default_priority_offset: int = 0
     local_only: bool = False
     host_workflow: bool = False
+    native_alternative_titles: bool = False
 
 
 def traits_from_manifest(
@@ -58,6 +59,7 @@ def traits_from_manifest(
     host_workflow = bool(raw.get("host_workflow")) or (
         isinstance(requires, (list, tuple)) and "host.workflow.v1" in requires
     )
+    native_alternative_titles = bool(raw.get("native_alternative_titles"))
     return ProviderTraits(
         generated_subtitle=generated,
         skip_auto_translate=skip_auto,
@@ -65,6 +67,7 @@ def traits_from_manifest(
         default_priority_offset=offset,
         local_only=local_only,
         host_workflow=host_workflow,
+        native_alternative_titles=native_alternative_titles,
     )
 
 
