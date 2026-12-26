@@ -113,7 +113,7 @@ RUNTIME_REQUIREMENTS = {
     "certifi": ("certifi", "==2026.10.18"),
     "chardet": ("chardet", "==7.7.0"),
     "charset_normalizer": ("charset-normalizer", "==3.5.3"),
-    "click_option_group": ("click-option-group", ">=0.5.9"),
+    "click_option_group": ("click-option-group", ">=0.5.10"),
     "cloudscraper": ("cloudscraper", "<=1.2.71"),
     "cryptography": ("cryptography", ">=50.0.2"),
     "dateutil": ("python-dateutil", "==2.9.0.post0"),
