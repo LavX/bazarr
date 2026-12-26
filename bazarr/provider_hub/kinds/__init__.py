@@ -24,6 +24,9 @@ SUBTITLE_PROVIDER = "subtitle_provider"
 TRANSLATOR = "translator"
 TRANSCRIBER = "transcriber"
 SERVICE = "service"
+POST_PROCESSOR = "post_processor"
+WORKFLOW = "workflow"
+EXTENSION = "extension"
 
 ATTACH_ON_RESTART = "restart"
 ATTACH_LIVE = "live"
@@ -272,3 +275,6 @@ def of_kind(items: Iterable[Any], kind: str | None) -> list[Any]:
 from . import subtitle_provider as _subtitle_provider  # noqa: E402,F401
 from . import service as _service  # noqa: E402,F401
 from . import transcriber as _transcriber  # noqa: E402,F401
+from . import post_processor as _post_processor  # noqa: E402,F401
+from . import workflow as _workflow  # noqa: E402,F401
+from . import extension as _extension  # noqa: E402,F401

@@ -138,9 +138,13 @@ export function groupRoutes(routes: CustomRouteObject[]) {
         }
       : hubRoutes[0];
 
+  const pluginRoutes = navItems.filter((r) => r.path!.startsWith("plugins/"));
   const groups: { label: string; items: CustomRouteObject[] }[] = [];
 
   for (const section of sectionGroups) {
+    if (section.label === "System" && pluginRoutes.length > 0) {
+      groups.push({ label: "Plugins", items: pluginRoutes });
+    }
     const items = section.paths
       .map((p) =>
         p === "hubs" ? syntheticHubs : navItems.find((r) => r.path === p),
@@ -156,6 +160,7 @@ export function groupRoutes(routes: CustomRouteObject[]) {
   const groupedPaths = new Set([
     ...sectionGroups.flatMap((s) => s.paths),
     ...hubPaths,
+    ...pluginRoutes.map((r) => r.path!),
   ]);
   const ungrouped = navItems.filter((r) => !groupedPaths.has(r.path ?? ""));
   if (ungrouped.length > 0) {
@@ -457,7 +462,7 @@ const NavbarItem: FunctionComponent<NavbarItemProps> = ({
     >
       <Text ref={ref} inline className={styles.text} span>
         {icon && <FontAwesomeIcon className={styles.icon} icon={icon} />}
-        {name}
+        <span className={styles.label}>{name}</span>
         {!shouldHideBadge && (
           <Tooltip
             label={badgeTitle}

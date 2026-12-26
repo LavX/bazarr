@@ -134,6 +134,31 @@ def pid_alive(pid):
         return True
 
 
+def unused_pid() -> int:
+    """Return a positive 32-bit PID above pid_max with no live process or /proc entry."""
+    base = 2**22 + 12345
+    try:
+        pid_max = int(Path("/proc/sys/kernel/pid_max").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        pid_max = 0
+    if pid_max >= base:
+        base = pid_max + 12345
+    limit = 2**31 - 1
+    candidate = base
+    while candidate <= limit:
+        if not os.path.exists(f"/proc/{candidate}"):
+            if os.name != "posix":
+                return candidate
+            try:
+                os.kill(candidate, 0)
+            except ProcessLookupError:
+                return candidate
+            except PermissionError:
+                pass
+        candidate += 1
+    raise RuntimeError("no unused positive 32-bit PID available")
+
+
 def wait_until(predicate, timeout=8.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1451,7 +1476,7 @@ class StubProcess:
     """A process handle the pool can stop but that never reports an exit by itself."""
 
     def __init__(self):
-        self.pid = 424242
+        self.pid = unused_pid()
         self.returncode = None
         self.stops = []
         self.lifeline_cuts = 0
@@ -3442,7 +3467,7 @@ class FallbackProcess:
     """A worker handle of a host with no subreaper launcher: ended by group, tree not provable."""
 
     def __init__(self):
-        self.pid = 4242
+        self.pid = unused_pid()
         self.returncode = None
 
 

@@ -23,6 +23,9 @@ from utilities.locked_lru import LockedLRU
 SOURCE = "tmdb"
 API_ROOT = "https://api.themoviedb.org/3"
 MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_ALTERNATIVE_TITLES = 20
+_MAX_RAW_ALTERNATIVE_TITLES = 200
+_PREFERRED_ALT_REGIONS = frozenset({"US", "GB", "CA", "AU", "NZ", "IE"})
 FRESH_SECONDS = 300
 STALE_SECONDS = 3600
 IDENTIFICATION_PAGE_LIMIT = 5
@@ -523,6 +526,82 @@ def _image(images, path, kind):
     return images["secure_base_url"] + size + path
 
 
+def _is_latin_title(value: str) -> bool:
+    """True when ``value`` has ASCII letters and no non-Latin alphabetic characters."""
+    has_ascii_letter = False
+    for char in value:
+        if "A" <= char <= "Z" or "a" <= char <= "z":
+            has_ascii_letter = True
+        elif ord(char) > 0x024F and unicodedata.category(char).startswith("L"):
+            return False
+    return has_ascii_letter
+
+
+def _alt_title_key(value: str) -> str:
+    try:
+        return normalize_query(value)
+    except ValueError:
+        return " ".join(value.split()).casefold()
+
+
+def _extract_alternative_titles(
+    raw: dict, *, primary: str | None = None, limit: int = MAX_ALTERNATIVE_TITLES
+) -> list[str]:
+    """Return a bounded, deduplicated list of TMDB alternative titles, prioritizing English/Latin titles."""
+    raw_alts = raw.get("alternative_titles")
+    if isinstance(raw_alts, dict):
+        entries = raw_alts.get("titles")
+        if not isinstance(entries, list):
+            entries = raw_alts.get("results")
+    elif isinstance(raw_alts, list):
+        entries = raw_alts
+    else:
+        entries = None
+    if not isinstance(entries, list) or not entries:
+        return []
+
+    seen: set[str] = set()
+    if isinstance(primary, str) and primary.strip():
+        seen.add(_alt_title_key(primary.strip()))
+
+    preferred_latin: list[str] = []
+    other_latin: list[str] = []
+    localized: list[str] = []
+    for entry in entries[:_MAX_RAW_ALTERNATIVE_TITLES]:
+        if isinstance(entry, str):
+            raw_title = entry
+            region = ""
+        elif isinstance(entry, dict):
+            raw_title = entry.get("title")
+            raw_region = entry.get("iso_3166_1")
+            region = raw_region.strip().upper() if isinstance(raw_region, str) else ""
+        else:
+            continue
+        if not isinstance(raw_title, str) or "\x00" in raw_title:
+            continue
+        cleaned = raw_title.strip()[:300]
+        if not cleaned:
+            continue
+        if _is_latin_title(cleaned):
+            if region in _PREFERRED_ALT_REGIONS:
+                preferred_latin.append(cleaned)
+            else:
+                other_latin.append(cleaned)
+        else:
+            localized.append(cleaned)
+
+    result: list[str] = []
+    for candidate in (*preferred_latin, *other_latin, *localized):
+        key = _alt_title_key(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(candidate)
+        if len(result) >= limit:
+            break
+    return result
+
+
 def _movie(raw, images):
     if (
         not isinstance(raw, dict)
@@ -551,6 +630,7 @@ def _movie(raw, images):
         "original_title": original[:500]
         if isinstance(original, str) and original.strip()
         else None,
+        "alternative_titles": _extract_alternative_titles(raw, primary=title),
         "year": year,
         "imdb_id": imdb,
         "mapping_status": "resolved" if imdb else "unresolved",
@@ -671,7 +751,11 @@ def movie_details(movie_id):
         raise ValueError("Invalid movie identity.")
 
     def load(config):
-        result = _request(config, "/movie/" + movie_id, {"language": config.locale})
+        result = _request(
+            config,
+            "/movie/" + movie_id,
+            {"language": config.locale, "append_to_response": "alternative_titles"},
+        )
         if result.get("id") != int(movie_id):
             raise UpstreamFailure()
         images = {}
@@ -826,7 +910,11 @@ def _show_details_with_validity(show_id):
     show_id = _path_id(show_id)
 
     def load(config):
-        raw = _request(config, "/tv/" + show_id, {"language": config.locale})
+        raw = _request(
+            config,
+            "/tv/" + show_id,
+            {"language": config.locale, "append_to_response": "alternative_titles"},
+        )
         if type(raw.get("id")) is not int or raw["id"] != int(show_id):
             raise UpstreamFailure()
         try:

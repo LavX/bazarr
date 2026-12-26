@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bazarr+ Plugins: AI translation, Context Memory, WhisperAI, Workflows</title>
+  <meta name="description" content="Official Bazarr+ plugins for context-aware AI subtitle translation, per-title entity and glossary memory, AI subtitle repair, visual workflows, local and GPU WhisperAI transcription, and FlareSolverr.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Plugins - Bazarr+">
+  <meta property="og:description" content="Official Bazarr+ plugins for context-aware AI subtitle translation, per-title entity and glossary memory, AI subtitle repair, visual workflows, WhisperAI transcription, and FlareSolverr.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bazarr+ Plugin Hub and official subtitle plugins">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Plugins - Bazarr+">
+  <meta name="twitter:description" content="Official Bazarr+ plugins for context-aware AI subtitle translation, per-title entity and glossary memory, AI subtitle repair, visual workflows, WhisperAI transcription, and FlareSolverr.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    "name": "Bazarr+ Official Plugins",
+    "description": "Documentation and verified benchmarks for all 11 official Bazarr+ plugins: AI Subtitle Translator, AI Harness, Google Translate, Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, WhisperAI, Whisper GPU (CUDA and Vulkan), and FlareSolverr.",
+    "url": "https://lavx.github.io/bazarr/plugins/",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./" aria-current="page">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page guide-index">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><span>Plugins</span>
+    </nav>
+    <h1>Official Plugins</h1>
+    <p class="guide-intro">Premium subtitles, not junk machine translation. Bazarr+ ships an isolated plugin runtime with 11 signed official plugins that chain together into a complete subtitle pipeline: transcribe raw speech with WhisperAI, repair ASR mishearings against verified title entities and terminology from Per-Title Context Memory, and translate into natural dialogue that keeps character names, in-universe terms, and formal or informal address consistent across entire seasons.</p>
+
+    <section aria-labelledby="pipeline-results">
+      <h2 id="pipeline-results" class="plugin-group-title">Verified pipeline benchmarks</h2>
+      <p style="color: var(--ink-2); max-width: var(--measure); margin: 0 0 18px;">Every plugin is optional and installs from the signed <a class="inline" href="https://github.com/LavX/bazarr-plugin-catalog" rel="noopener">official catalog</a> inside Plugin Hub. All real full-file measurements, cue-by-cue diffs, and 10-title / 7-language head-to-head cost comparisons live on one dedicated page:</p>
+
+      <a href="benchmarks.html" class="guide-card" style="margin-bottom: 24px;">
+        <div>
+          <div class="guide-card-title">Subtitle Pipeline Benchmarks <span class="badge-new">5,720 cues</span></div>
+          <div class="guide-card-desc">Full-file measurements across WhisperAI, AI Subtitle Repair, Per-Title Context Memory, and Context-Aware AI Translation: 0% to 100% term lock on Altered Carbon S01E03 (+$0.0022/episode), cross-episode hotel consistency (7/7 inbox items), and DeepSeek V4.1 vs GLM 5.3 Flash across 10 titles and 7 languages (~$0.07/title).</div>
+        </div>
+        <span class="guide-card-arrow">View full benchmarks &amp; cue diffs &rarr;</span>
+      </a>
+
+      <figure style="margin: 28px 0 12px;">
+        <div class="shot-label">Plugin Hub inside Bazarr+: browse, inspect permissions, and install signed plugins live</div>
+        <div class="screenshot-frame">
+          <picture>
+            <source srcset="../screenshots/v2.8.0/plugin-hub.webp" type="image/webp">
+            <img src="../screenshots/v2.8.0/plugin-hub.png" alt="Bazarr+ Plugin Hub listing official plugins with version badges and install controls" width="1024" height="640" loading="lazy" decoding="async" style="display: block; width: 100%; height: auto; border-radius: 4px;">
+          </picture>
+        </div>
+      </figure>
+    </section>
+
+    <section class="plugin-group" aria-labelledby="group-translation">
+      <h2 id="group-translation" class="plugin-group-title">Translation Engines</h2>
+      <div class="plugin-grid">
+        <a href="ai-translator.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">AI Subtitle Translator <span class="badge-new">v2.5.0</span></div>
+            <div class="guide-card-desc">Batch AI translation over OpenRouter, Gemini, and OpenAI-compatible endpoints with timing preservation, failover chains, cost tracking, and automatic Per-Title Context Memory injection.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="ai-harness.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">AI Harness <span class="badge-new">v0.1.1</span></div>
+            <div class="guide-card-desc">Run Claude Code, Codex CLI, and OpenCode as subtitle translation backends inside an isolated managed daemon container with no host shell exposure.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="google-translate.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Google Translate <span class="badge-new">v0.1.1</span></div>
+            <div class="guide-card-desc">Zero-key baseline translator for quick fallback coverage, plus honest comparisons showing when to step up to AI Subtitle Translator and Context Memory.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &amp; comparison &rarr;</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="plugin-group" aria-labelledby="group-context">
+      <h2 id="group-context" class="plugin-group-title">Context &amp; Quality</h2>
+      <div class="plugin-grid">
+        <a href="context-memory.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Per-Title Context Memory <span class="badge-new">v1.0.0</span></div>
+            <div class="guide-card-desc">Per-movie, per-series, and per-league SQLite memory for character names, do-not-translate terms, glossary mappings, T/V register rules, and season-scoped lore with a Review Inbox.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="context-sources.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">External Context Sources <span class="badge-new">v1.0.0</span></div>
+            <div class="guide-card-desc">Pull verified cast, teams, athletes, venues, and glossary terms from Wikidata, TheSportsDB, AniList, Wikimedia REST, and optional TMDB with strict provenance and zero-memory isolation.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="ai-repair.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">AI Subtitle Repair <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-desc">Fix Whisper ASR mishearings, OCR typos, punctuation, and proper-noun casing against verified Per-Title Context Memory without altering subtitle timestamps.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="plugin-group" aria-labelledby="group-transcription">
+      <h2 id="group-transcription" class="plugin-group-title">Transcription &amp; GPU Acceleration</h2>
+      <div class="plugin-grid">
+        <a href="whisper.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">WhisperAI <span class="badge-new">v2.5.0</span></div>
+            <div class="guide-card-desc">Generate subtitles directly from video audio using local whisper.cpp (99 languages), NVIDIA Parakeet TDT v3 (25 European languages), Silero VAD, managed GPU containers, or external servers.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="whisper-gpu-cuda.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Whisper GPU - NVIDIA CUDA <span class="badge-new">v0.9.1</span></div>
+            <div class="guide-card-desc">Managed CUDA transcription container (Faster-Whisper Large-v3-Turbo and Large-v3 with Silero VAD) powered by NVIDIA Container Toolkit.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="whisper-gpu-vulkan.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Whisper GPU - AMD / Intel Vulkan <span class="badge-new">v0.10.1</span></div>
+            <div class="guide-card-desc">Managed Vulkan GGUF transcription container running Whisper Large-v3-Turbo and Parakeet TDT v3 on AMD and Intel GPUs through /dev/dri.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="plugin-group" aria-labelledby="group-automation">
+      <h2 id="group-automation" class="plugin-group-title">Automation &amp; Infrastructure</h2>
+      <div class="plugin-grid">
+        <a href="workflow.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Subtitle Workflows <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-desc">Visual node-graph DAG editor to chain Context Enrich, WhisperAI, AI Subtitle Repair, AI Translation, conditional gates, triggers, and webhooks into one-click or automatic pipelines.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="flaresolverr.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">FlareSolverr <span class="badge-new">v3.5.2.1</span></div>
+            <div class="guide-card-desc">Shared managed Cloudflare challenge solver for eligible subtitle providers, isolated on an internal network with zero exposed host ports.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="plugin-group" aria-labelledby="related-guides">
+      <h2 id="related-guides" class="plugin-group-title">Related setup guides</h2>
+      <div class="crosslinks">
+        <a href="../guides/provider-hub.html" class="crosslink-card">
+          <strong>Plugin Hub &amp; Provider Hub</strong>
+          <span>How signed catalogs, consent dialogs, Landlock isolation, rollback, and local zip installs work.</span>
+        </a>
+        <a href="../guides/ai-translation.html" class="crosslink-card">
+          <strong>AI Translation Setup</strong>
+          <span>Configure OpenRouter, Gemini, AI Harnesses, failover order, and Context Memory defaults.</span>
+        </a>
+        <a href="../guides/managed-services.html" class="crosslink-card">
+          <strong>Managed Services</strong>
+          <span>Run FlareSolverr, AI Harness, and NVIDIA CUDA or AMD/Intel Vulkan Whisper GPU containers.</span>
+        </a>
+        <a href="../guides/subtitle-processing.html" class="crosslink-card">
+          <strong>Subtitle Processing</strong>
+          <span>Combine bilingual subtitles, extract and OCR embedded tracks, and synchronize timing.</span>
+        </a>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

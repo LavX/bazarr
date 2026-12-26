@@ -5967,3 +5967,161 @@ def test_saver_continues_after_a_declined_candidate_in_single_language_mode(tmp_
 
     assert writer.call_count == 2
     assert result == [second] and first.storage_path is None
+
+
+def test_localized_media_source_movie_and_episode_forward_alternative_titles_end_to_end(
+    world, monkeypatch
+):
+    """LavX/bazarr#1057: resolve_item, wanted search, and manual search all receive alternative titles."""
+    from media_sources import indexer, manual as source_manual, service
+    from media_sources.context import resolve_item
+    from provider_hub.protocol import HubWorkerSubtitle, video_to_payload
+    from subtitles import manual
+
+    # 1. Localized Media Source movie (exact LavX/bazarr#1057 repro).
+    movie_path = video(world.root / "Infernal.Affairs.2002.1080p.mkv")
+    movie_id = add_item(
+        world.db,
+        world.source_id,
+        world.library_id,
+        movie_path,
+        title="无间道",
+        parsed_title="Infernal Affairs",
+        year="2002",
+        imdb_id="tt0338564",
+        tmdb_id="10775",
+        identity_source="media_server",
+        identity_state="identified",
+        scene_name=movie_path.stem,
+        file_size=1000,
+    )
+    indexer.index_item(movie_id)
+    movie_ctx = resolve_item(movie_id)
+    assert movie_ctx.parsed_title == "Infernal Affairs"
+    assert movie_ctx.group_parsed_title is None
+
+    # Wanted / automatic search path (service.search_source_item -> download.generate_subtitles).
+    asked_movie = _download(monkeypatch)
+    service.search_source_item(movie_ctx.item_id, job_id=101, translation_gate=False)
+    wanted_movie_video = asked_movie["video"]
+    assert wanted_movie_video.title == "无间道"
+    assert wanted_movie_video.alternative_titles == ["Infernal Affairs"]
+    movie_payload = video_to_payload(wanted_movie_video)
+    assert movie_payload["alternative_titles"] == ["Infernal Affairs"]
+    assert movie_payload["imdb_id"] == "tt0338564"
+    assert movie_payload["tmdb_id"] == 10775
+
+    # Manual search path (manual_search -> HubWorkerSubtitle.get_matches -> scoring).
+    monkeypatch.setattr(manual, "_get_pool", lambda *args, **kwargs: object())
+    monkeypatch.setattr(manual.subliminal, "region", Mock())
+    listed_movie_videos = []
+
+    def list_movie_subtitles(videos, languages, pool, **kwargs):
+        (v,) = videos
+        listed_movie_videos.append(v)
+        sub = HubWorkerSubtitle(
+            provider_name="fake",
+            source_provider="fake",
+            worker_id="m-1",
+            language=Language("eng"),
+            provider_payload={},
+        )
+        sub.release_info = "Infernal.Affairs.2002.1080p.BluRay.x264"
+        return {v: [sub]}
+
+    monkeypatch.setattr(manual, "list_all_subtitles", list_movie_subtitles)
+    movie_results = manual.manual_search(
+        movie_ctx.path,
+        movie_ctx.profile_id,
+        ["fake"],
+        str(movie_ctx.scene_name),
+        source_manual.source_search_title(movie_ctx),
+        movie_ctx.media_type,
+        source=movie_ctx,
+    )
+    assert len(listed_movie_videos) == 1
+    assert listed_movie_videos[0].alternative_titles == ["Infernal Affairs"]
+    assert len(movie_results) == 1
+    assert "title" in movie_results[0]["matches"]
+    assert "year" in movie_results[0]["matches"]
+
+    # 2. Localized Media Source TV episode.
+    ep_group_id = add_group(
+        world.db,
+        world.source_id,
+        world.library_id,
+        kind="show",
+        title="绝命毒师",
+        parsed_title="Breaking Bad",
+        imdb_id="tt0903747",
+        tmdb_id="1396",
+        tvdb_id=81189,
+        identity_source="media_server",
+        identity_state="identified",
+    )
+    ep_path = video(
+        world.root / "Breaking Bad" / "Season 1" / "Breaking.Bad.S01E01.1080p.mkv"
+    )
+    ep_id = add_item(
+        world.db,
+        world.source_id,
+        world.library_id,
+        ep_path,
+        kind="episode",
+        group_id=ep_group_id,
+        title="试播集",
+        parsed_title="Breaking Bad",
+        year="2008",
+        season=1,
+        episode=1,
+        identity_source="media_server",
+        identity_state="identified",
+        scene_name=ep_path.stem,
+        file_size=1000,
+    )
+    indexer.index_item(ep_id)
+    ep_ctx = resolve_item(ep_id)
+    assert ep_ctx.parsed_title == "Breaking Bad"
+    assert ep_ctx.group_parsed_title == "Breaking Bad"
+
+    # Wanted / automatic search path for episode.
+    asked_ep = _download(monkeypatch)
+    service.search_source_item(ep_ctx.item_id, job_id=102, translation_gate=False)
+    wanted_ep_video = asked_ep["video"]
+    assert wanted_ep_video.series == "绝命毒师"
+    assert wanted_ep_video.alternative_series == ["Breaking Bad"]
+    ep_payload = video_to_payload(wanted_ep_video)
+    assert ep_payload["alternative_series"] == ["Breaking Bad"]
+    assert ep_payload["series_imdb_id"] == "tt0903747"
+    assert ep_payload["series_tmdb_id"] == 1396
+
+    # Manual search path for episode (non-IMDb subtitle must match series+season+episode).
+    listed_ep_videos = []
+
+    def list_ep_subtitles(videos, languages, pool, **kwargs):
+        (v,) = videos
+        listed_ep_videos.append(v)
+        sub = HubWorkerSubtitle(
+            provider_name="fake",
+            source_provider="fake",
+            worker_id="e-1",
+            language=Language("eng"),
+            provider_payload={},
+        )
+        sub.release_info = "Breaking.Bad.S01E01.1080p.BluRay.x264"
+        return {v: [sub]}
+
+    monkeypatch.setattr(manual, "list_all_subtitles", list_ep_subtitles)
+    ep_results = manual.manual_search(
+        ep_ctx.path,
+        ep_ctx.profile_id,
+        ["fake"],
+        str(ep_ctx.scene_name),
+        source_manual.source_search_title(ep_ctx),
+        ep_ctx.media_type,
+        source=ep_ctx,
+    )
+    assert len(listed_ep_videos) == 1
+    assert listed_ep_videos[0].alternative_series == ["Breaking Bad"]
+    assert len(ep_results) == 1
+    assert {"series", "season", "episode"}.issubset(ep_results[0]["matches"])

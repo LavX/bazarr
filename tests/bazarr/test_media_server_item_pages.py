@@ -90,9 +90,9 @@ def test_page_boundary_uses_raw_offsets_and_requested_parent(client):
     ] * 2
     assert [row["StartIndex"] for row in query] == [0, 500]
     fields = (
-        "Path,ProviderIds"
+        "Path,ProviderIds,OriginalTitle"
         if isinstance(browser, JellyfinClient)
-        else "Path,ProviderIds,PremiereDate"
+        else "Path,ProviderIds,OriginalTitle,PremiereDate"
     )
     assert [row["Fields"] for row in query] == [fields, fields]
     assert all(

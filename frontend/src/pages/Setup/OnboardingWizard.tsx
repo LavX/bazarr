@@ -635,7 +635,8 @@ const OnboardingWizardBody: FunctionComponent = () => {
                   {current.skipLabel ?? "Do this later"}
                 </Button>
               ) : null;
-            const inlineStickySkip = current.key === "providers";
+            const inlineStickySkip =
+              current.key === "providers" || current.key === "plugins";
             return (
               <>
                 <Paper ref={cardRef} className={styles.card}>

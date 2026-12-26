@@ -114,6 +114,9 @@ _patches = {
 for _mod, _obj in _patches.items():
     sys.modules[_mod] = _obj
 
+_module_isolation.ensure_package_stub("api", "bazarr", "api")
+_module_isolation.ensure_package_stub("api.subtitles", "bazarr", "api", "subtitles")
+
 # Drop cached copies so the re-import resolves against the mocks above.
 sys.modules.pop("api.subtitles.download", None)
 sys.modules.pop("api.subtitles.content", None)

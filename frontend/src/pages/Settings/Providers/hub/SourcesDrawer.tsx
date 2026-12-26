@@ -41,6 +41,7 @@ import {
   parseGitHubUrl,
 } from "@/components/hub/utils";
 import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
+import { safeHttpUrl } from "@/utilities/url";
 import styles from "@/components/hub/hub.module.scss";
 
 // The official source stays trusted only on these branches.
@@ -104,19 +105,25 @@ const SourceRow: FunctionComponent<SourceRowProps> = ({
     );
   };
 
+  const safeSourceUrl = safeHttpUrl(source.url);
+
   return (
     <div className={styles.sourceCard}>
       <div className={styles.sourceCardHeader}>
         <div style={{ minWidth: 0 }}>
           <div className={styles.sourceCardName}>{source.name}</div>
-          <Anchor
-            href={source.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.sourceCardMeta}
-          >
-            {source.url}
-          </Anchor>
+          {safeSourceUrl ? (
+            <Anchor
+              href={safeSourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.sourceCardMeta}
+            >
+              {source.url}
+            </Anchor>
+          ) : (
+            <Text className={styles.sourceCardMeta}>{source.url}</Text>
+          )}
         </div>
         {!source.official && (
           <Menu position="bottom-end" withinPortal>

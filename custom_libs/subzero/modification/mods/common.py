@@ -4,10 +4,13 @@ from __future__ import absolute_import
 from __future__ import unicode_literals
 import re
 
+import pysubs2
+
 from subzero.language import Language
 from subzero.modification.mods import SubtitleTextModification, empty_line_post_processors, SubtitleModification
 from subzero.modification.processors import FuncProcessor
 from subzero.modification.processors.re_processor import NReProcessor
+from subzero.modification.subrip_cues import split_leading_overrides
 from subzero.modification import registry
 from tld import get_tld
 
@@ -18,6 +21,9 @@ SPANISH = (Language("spa"), Language("spa", "MX"))
 
 _NON_WORD_ONLY_CHARS = frozenset("_-.:<>~\"'")
 _RTL_LEAD_CHARS = frozenset(".!?:'-,")
+# Match HTML tags first so lowercase 'i' inside <i>, </i>, < i >, or tag attributes
+# stays untouched while standalone English 'i' words are capitalized (LavX/bazarr#1049).
+_EN_LOWERCASE_I_RE = re.compile(r'(?u)(<[ \t]*/?[ \t]*[a-zA-Z][^<>]*>)|\bi\b')
 
 
 def _strip_non_word_only(content):
@@ -195,8 +201,12 @@ class CommonFixes(SubtitleTextModification):
                      name="CM_punctuation_space2"),
 
         # fix lowercase I in english
-        NReProcessor(re.compile(r'(?u)(\b)i(\b)'), r"\1I\2", name="CM_EN_lowercase_i",
-                     supported=lambda p: p.language == ENGLISH),
+        NReProcessor(
+            _EN_LOWERCASE_I_RE,
+            lambda match: match.group(1) if match.group(1) is not None else "I",
+            name="CM_EN_lowercase_i",
+            supported=lambda p: p.language == ENGLISH,
+        ),
     ]
 
     post_processors = empty_line_post_processors
@@ -251,7 +261,12 @@ class FixUppercase(SubtitleModification):
 
     def modify(self, content, debug=False, parent=None, **kwargs):
         for entry in parent.f:
-            entry.plaintext = self.capitalize(entry.plaintext)
+            positioning, body = split_leading_overrides(entry.text)
+            if positioning:
+                plain = pysubs2.SSAEvent(text=body).plaintext
+                entry.text = positioning + self.capitalize(plain).replace("\n", r"\N")
+            else:
+                entry.plaintext = self.capitalize(entry.plaintext)
 
 
 registry.register(CommonFixes)

@@ -350,7 +350,7 @@ def _save_and_process(video, subtitles, episode, video_path, language, audio_lan
         result = process_subtitle(subtitle=subtitle, media_type='series', audio_language=audio_language,
                                   is_upgrade=False, is_manual=False, path=video_path,
                                   max_score=max_score, job_id=job_id, arr_instance_id=arr_instance_id,
-                                  auto_translate=False)
+                                  auto_translate=False, run_post_download_hooks=False)
         if not result:
             logging.debug('BAZARR forced search: unable to process this subtitle: %s', subtitle)
             continue
@@ -517,10 +517,28 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
     audio_language_list = get_audio_profile_languages(episode.audio_language)
     audio_language = audio_language_list[0]['name'] if len(audio_language_list) > 0 else 'None'
 
+    from provider_hub.capabilities import (
+        cancel_event_for,
+        host_search_context,
+        was_transcriber_attempted,
+    )
+    from subtitles.language_profiles import get_profile_plugin_options
+
+    profile_options = get_profile_plugin_options(profile)
+    attempted_transcriber_keys: set[tuple[str, str]] = set()
+    search_cancel_event = cancel_event_for(job_id=job_id, check=stop)
     run = _Run(pool, video, _throttled_at_start())
     try:
-        listed = list_all_subtitles([video], language_set, _ListingPool(pool, job_id), min_score=int(min_score),
-                                    cancel=stop, on_outcome=run.collect)
+        with host_search_context(
+            is_upgrade=False,
+            job_id=job_id,
+            cancel_event=search_cancel_event,
+            attempted_transcriber_keys=attempted_transcriber_keys,
+            profile_id=profile_id,
+            profile_options=profile_options,
+        ):
+            listed = list_all_subtitles([video], language_set, _ListingPool(pool, job_id), min_score=int(min_score),
+                                        cancel=stop, on_outcome=run.collect)
     except ListingStopped as stopped:
         raise stopped.original from None
     candidates = [subtitle for subtitle in listed[video] if subtitle.provider_name != EXCLUDED_PROVIDER]
@@ -544,7 +562,16 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                                 hearing_impaired=hearing_impaired_for(language),
                                 use_original_format=original_format in (1, "1", "True", True))
         try:
-            downloaded = _download_language(pool, language_candidates, video, language, **download_options)
+            with host_search_context(
+                is_upgrade=False,
+                job_id=job_id,
+                cancel_event=search_cancel_event,
+                attempted_transcriber_keys=attempted_transcriber_keys,
+                profile_id=profile_id,
+                profile_options=profile_options,
+                target_language=language,
+            ):
+                downloaded = _download_language(pool, language_candidates, video, language, **download_options)
             if not downloaded:
                 holds = holds + run.download_holds(language_candidates)
                 # Whisper is the costliest source and the one that is not a provider's answer: it runs only for
@@ -560,7 +587,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                         if not downloaded:
                             # A transcription that timed out or found the provider busy is not an answer either.
                             holds = holds + run.download_holds(fallback_candidates)
-                    elif not getattr(language, 'forced', False):
+                    elif not getattr(language, 'forced', False) and not was_transcriber_attempted(attempted_transcriber_keys, video_path, language):
                         from ..whisper import whisper_fallback_subtitle
 
                         try:

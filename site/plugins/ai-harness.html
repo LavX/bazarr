@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Harness Plugin - Bazarr+ Plugins</title>
+  <meta name="description" content="Official AI Harness managed service plugin for Bazarr+: run Claude Code, Codex CLI, and OpenCode translators inside an isolated managed daemon container (ghcr.io/lavx/bazarr-ai-harness).">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/ai-harness.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="AI Harness Plugin - Bazarr+ Plugins">
+  <meta property="og:description" content="Official AI Harness managed service plugin for Bazarr+: run Claude Code, Codex CLI, and OpenCode translators inside an isolated managed daemon container.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/ai-harness.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ AI Harness plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AI Harness Plugin - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Isolated managed daemon container for Claude Code, Codex CLI, and OpenCode subtitle translation in Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "AI Harness",
+        "item": "https://lavx.github.io/bazarr/plugins/ai-harness.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "AI Harness Plugin for Bazarr+",
+    "description": "Run Claude Code, Codex CLI, and OpenCode as isolated subtitle translation back ends inside Bazarr+.",
+    "url": "https://lavx.github.io/bazarr/plugins/ai-harness.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>AI Harness</span>
+    </nav>
+    <h1>AI Harness <span class="badge-new" aria-label="Version 0.1.1">v0.1.1</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede"><strong>AI Harness</strong> runs CLI coding-agent translators (<strong>Claude Code</strong>, <strong>Codex CLI</strong>, and <strong>OpenCode</strong>) inside an isolated managed daemon container (<code>ghcr.io/lavx/bazarr-ai-harness</code>) so <a href="ai-translator.html">AI Subtitle Translator</a> can use your existing CLI subscriptions or sign-ins without installing Node toolchains or exposing your media filesystem to the CLI binaries.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Managed Service (<code>bazarr.service.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.1</dd></div>
+        <div><dt>Runtime</dt><dd>OCI daemon (<code>ghcr.io/lavx/bazarr-ai-harness</code>)</dd></div>
+        <div><dt>Permissions</dt><dd><code>docker</code>, <code>network</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>v2.8.0</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_harness" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="ai-translator.html">Used by: AI Subtitle Translator</a>
+        <a class="plugin-pill" href="context-memory.html">Pairs with: Per-Title Context Memory</a>
+        <a class="plugin-pill" href="ai-repair.html">Pairs with: AI Subtitle Repair</a>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>Instead of paying separately per token on an API key when you already subscribe to Claude, ChatGPT / Codex, or an OpenCode provider, <strong>AI Harness</strong> wraps <code>claude -p</code>, <code>codex exec</code>, and <code>opencode run</code> behind a clean internal HTTP service with capability <code>ai_harness.v1</code>.</p>
+      <ul>
+        <li><strong>Filesystem isolation:</strong> the harness container never mounts your movie, series, or Bazarr+ config directories. It receives subtitle cue text over an isolated internal network and returns translated lines only.</li>
+        <li><strong>Zero host ports:</strong> when managed by Bazarr+, the container runs on a private bridge network with no exposed host ports and stops automatically when idle.</li>
+        <li><strong>Failover-ready back ends:</strong> Claude Code, Codex CLI, and OpenCode connections sit directly in your ordered <strong>Translation &gt; Engine</strong> failover chain alongside OpenRouter, Gemini, and OpenAI-compatible endpoints.</li>
+      </ul>
+
+      <h2 id="requirements">How it works and requirements</h2>
+      <p>You can run AI Harness in either of two modes:</p>
+      <ul>
+        <li><strong>Bazarr-managed container (recommended on Docker):</strong> install <strong>AI Harness</strong> from <strong>Plugin Hub &gt; Marketplace</strong> with <code>BAZARR_MANAGED_CONTAINERS=true</code> and a Docker socket or socket proxy configured on Bazarr+. Bazarr+ pulls the digest-pinned <code>ghcr.io/lavx/bazarr-ai-harness</code> image, mounts a dedicated credential volume for CLI sign-ins, and starts/stops the daemon automatically.</li>
+        <li><strong>Standalone container:</strong> run <code>ghcr.io/lavx/bazarr-ai-harness</code> in your own Docker Compose stack and point Bazarr+ at it with <code>AI_HARNESS_URL</code> (no Docker socket access required on Bazarr+).</li>
+      </ul>
+
+      <h2 id="configuration">Configuration</h2>
+      <ol class="steps">
+        <li>Install <strong>AI Harness</strong> from <strong>Plugin Hub &gt; Marketplace</strong> (or set <code>AI_HARNESS_URL</code> for a standalone container).</li>
+        <li>Open <strong>Translation &gt; Engine</strong> (<code>/translation?tab=engine</code>) and click <strong>Add a back end</strong>.</li>
+        <li>Select <strong>Claude Code</strong>, <strong>Codex CLI</strong>, or <strong>OpenCode</strong>, complete the guided sign-in / credential step, pick a model, and click <strong>Test</strong>.</li>
+        <li>Order the harness back end where you want it in your failover chain (for example, primary CLI subscription first, falling back to an OpenRouter flash model if the CLI hits a rate or quota limit).</li>
+      </ol>
+
+      <h2 id="tradeoffs">Performance and tradeoffs</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Dimension</th><th>AI Harness (CLI back end)</th><th>Direct API (OpenRouter / Gemini / OpenAI)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Billing model</td><td>Uses existing CLI subscription or account quota.</td><td>Pay-per-token API billing (or free tiers / local Ollama).</td></tr>
+            <tr><td>Startup latency</td><td>Higher per-batch startup overhead from CLI process invocation.</td><td>Lowest latency and highest batch throughput.</td></tr>
+            <tr><td>Context Memory &amp; AI Repair</td><td class="good">Full support (via <a href="ai-translator.html">AI Subtitle Translator</a>).</td><td class="good">Full support (via <a href="ai-translator.html">AI Subtitle Translator</a>).</td></tr>
+            <tr><td>Best fit</td><td>Using included Claude/Codex/OpenCode quotas with API failover behind it.</td><td>Large bulk backfills where fast parallel batches matter most.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="ai-translator.html">
+          <strong>AI Subtitle Translator</strong>
+          <span>Core in-process translation engine with ordered failover and spending caps.</span>
+        </a>
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Injects verified names, glossaries, and T/V register into AI Harness translations.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/managed-services.html#ai-harness">
+          <strong>Guide: Managed Services (AI Harness)</strong>
+          <span>Full Compose setup, authentication persistence, and standalone <code>AI_HARNESS_URL</code> usage.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/ai-translation.html">
+          <strong>Guide: AI Translation Setup</strong>
+          <span>Back end failover ordering, Auto Translate, and cost controls.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin pagination">
+        <a href="ai-translator.html">&larr; Previous: AI Subtitle Translator</a>
+        <a href="google-translate.html">Next: Google Translate &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

@@ -54,6 +54,7 @@ import { notification } from "@/modules/notification";
 import { SourcesDrawer } from "@/pages/Settings/Providers/hub/SourcesDrawer";
 import { explainFailure } from "./components/failure";
 import { LogDialog } from "./components/LogDialog";
+import { PluginDetailsModal } from "./components/PluginDetailsModal";
 import { RemoveDialog } from "./components/RemoveDialog";
 import { ActivityPanel } from "./ActivityPanel";
 import {
@@ -177,6 +178,7 @@ const PluginHubView: FunctionComponent = () => {
   const runGated = useGatedAction();
   const [working, setWorking] = useState<string | null>(null);
   const [logOf, setLogOf] = useState<PluginRow | null>(null);
+  const [detailsOf, setDetailsOf] = useState<PluginRow | null>(null);
   const [removing, setRemoving] = useState<PluginRow | null>(null);
   const [removeProblem, setRemoveProblem] = useState("");
   const [sourcesOpened, setSourcesOpened] = useState(false);
@@ -471,6 +473,15 @@ const PluginHubView: FunctionComponent = () => {
     rememberTrigger(row);
     setLogOf(row);
   };
+  const showDetails = (row: PluginRow) => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && !active.closest('[role="menu"], [role="menuitem"]')) {
+      lastTrigger.current = active;
+    } else {
+      rememberTrigger(row);
+    }
+    setDetailsOf(row);
+  };
   const actions = {
     sandbox,
     onInstall: install,
@@ -488,6 +499,7 @@ const PluginHubView: FunctionComponent = () => {
     onLog: showLog,
     onRemove: askRemove,
     onDismissReview: (row: PluginRow) => dismissReview.mutate(row.id),
+    onDetails: showDetails,
   };
 
   if (catalog.isLoading && !catalog.data) {
@@ -682,6 +694,12 @@ const PluginHubView: FunctionComponent = () => {
       <LogDialog
         row={logOf}
         onClose={() => setLogOf(null)}
+        onClosed={restoreFocus}
+      />
+      <PluginDetailsModal
+        row={detailsOf}
+        sandbox={sandbox}
+        onClose={() => setDetailsOf(null)}
         onClosed={restoreFocus}
       />
       <SourcesDrawer

@@ -23,6 +23,7 @@ from radarr.history import history_log_movie
 from sonarr.history import history_log
 from app.jobs_queue import jobs_queue, JobCancelled, JobFailed
 
+from ..core import subrip_cues
 from ..core.translator_utils import (
     load_translation_input,
     validate_source_translation_input,
@@ -466,14 +467,24 @@ class OpenRouterTranslatorService:
                         f"No translated text was returned for {missing_lines} of {lines_list_len} cues."
                     )
 
+                subrip = subs.format == "srt"
                 for i, line in enumerate(subs):
                     if i in translation_map and translation_map[i].strip():
-                        line.text = translation_map[i]
+                        if subrip:
+                            if translation_map[i] != lines_list[i]:
+                                line.text = subrip_cues.translated_cue_text(
+                                    line.text, translation_map[i]
+                                )
+                        else:
+                            line.text = translation_map[i]
 
                 require_source_translation(
                     self.source, lines_list, (line.plaintext for line in subs)
                 )
-                subs.save(temporary)
+                if subrip:
+                    subrip_cues.save_subrip(subs, temporary)
+                else:
+                    subs.save(temporary)
                 translated = (
                     "partially translated" if self.partial_error else "translated"
                 )

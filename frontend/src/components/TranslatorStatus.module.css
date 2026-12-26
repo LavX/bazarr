@@ -39,8 +39,6 @@
 .statCard {
   transition: var(--bz-transition-lift);
   cursor: default;
-  border-left-width: 3px;
-  border-left-style: solid;
 }
 
 .statCard:hover {
@@ -54,12 +52,14 @@
 
 @keyframes completionGlow {
   from {
-    border-left-color: #69db7c;
-    box-shadow: inset 3px 0 8px rgba(105, 219, 124, 0.3);
+    background-color: color-mix(
+      in srgb,
+      var(--bz-stat-completed) 14%,
+      transparent
+    );
   }
   to {
-    border-left-color: var(--bz-stat-completed);
-    box-shadow: none;
+    background-color: transparent;
   }
 }
 

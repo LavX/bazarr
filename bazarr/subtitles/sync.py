@@ -4,7 +4,6 @@
 import logging
 from contextlib import nullcontext
 import gc
-import os
 import sys
 from media_servers.events import publication_callback
 
@@ -31,6 +30,7 @@ from subtitles.tools.subsync_engines import (
     REASON_SOURCE_CHANGED,
     REASON_DESTINATION_CHANGED,
     REASON_DESTINATION_AMBIGUOUS,
+    apply_mode_best_effort,
     is_sync_engine_output,
     subtitle_source_version,
     subtitle_write_locks,
@@ -325,7 +325,7 @@ def _prepare_source_overwrite(staged_path):
     if not sys.platform.startswith('win') and settings.general.chmod_enabled:
         mode = int(settings.general.chmod, 8)
         if mode:
-            os.chmod(staged_path, mode)
+            apply_mode_best_effort(staged_path, mode)
 
 
 def _finish_source_tool_sync(subsync, completed, source_tool, srt_lang, hi, forced, overwrite_version):

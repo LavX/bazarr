@@ -103,7 +103,10 @@ describe("custom provider settings", () => {
     await waitFor(() => expect(staged[ORDER]).toEqual(["novita"]));
     expect(fetcher).toHaveBeenCalledWith(
       "https://openrouter.ai/api/v1/models/test/routing-free%3Afree/endpoints",
-      expect.objectContaining({ credentials: "omit" }),
+      expect.objectContaining({
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      }),
     );
     const input = screen.getByRole("combobox", {
       name: "Selected providers (custom slugs)",

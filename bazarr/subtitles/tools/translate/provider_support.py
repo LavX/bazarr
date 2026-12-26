@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Sequence
 
-from charset_normalizer import detect as detect_charset
 from guess_language import guess_language
 import pysubs2
+
+from subtitles.tools.translate.core import subrip_cues
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,6 @@ _SPECIAL_TARGET_CODES = {
     ("zho", "TW"): "zt",
     ("spa", "MX"): "mx",
 }
-_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
 
 
 @dataclass
@@ -214,19 +214,13 @@ def _target_to_codes(target_language: Any) -> tuple[str | None, str | None, bool
     return target_code, alpha2, is_hi
 
 
-def _decode_bytes(raw: bytes) -> str:
+def _decode_bytes(raw: bytes, language: str | None = None) -> str:
     if not raw:
         return ""
-    detected = detect_charset(raw)
-    encoding = detected.get("encoding") if isinstance(detected, dict) else None
-    for candidate in (encoding, "utf-8-sig", "utf-8", "cp1252", "latin-1"):
-        if not candidate:
-            continue
-        try:
-            return raw.decode(candidate, errors="strict")
-        except (LookupError, UnicodeDecodeError):
-            continue
-    return raw.decode("utf-8", errors="ignore")
+    from subtitles.encoding import decode_subtitle_bytes
+
+    text, _ = decode_subtitle_bytes(raw, language=language)
+    return text
 
 
 def _clean_dialogue_line(line: str) -> str:
@@ -772,20 +766,16 @@ def extract_embedded_stream(
     return None
 
 
-def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
-    plain = cue.plaintext
-    if not plain.strip():
-        return plain
-    styled = _SUBRIP_STYLE_MARKER.sub(
-        lambda m: f"<{m.group(1)}>" if m.group(2) == "1" else f"</{m.group(1)}>",
-        cue.text,
-    )
-    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
-        return plain
-    return pysubs2.SSAEvent(text=styled).plaintext
+_subrip_worker_text = subrip_cues.worker_text
 
 
-def _load_pysubs2(source_path: str) -> pysubs2.SSAFile | None:
+def _load_pysubs2(
+    source_path: str, language: str | None = None
+) -> pysubs2.SSAFile | None:
+    from io import StringIO
+
+    from subtitles.encoding import decode_subtitle_bytes
+
     try:
         with open(source_path, "rb") as handle:
             raw = handle.read()
@@ -793,20 +783,18 @@ def _load_pysubs2(source_path: str) -> pysubs2.SSAFile | None:
         return None
     if not raw:
         return None
-    detected = detect_charset(raw[:_DEFAULT_SAMPLE_BYTES])
-    encoding = detected.get("encoding") if isinstance(detected, dict) else None
-    for candidate in (encoding, "utf-8-sig", "utf-8", "cp1252", "latin-1"):
-        if not candidate:
-            continue
-        try:
-            text = raw.decode(candidate, errors="strict")
-            return pysubs2.SSAFile.from_string(text)
-        except (LookupError, UnicodeDecodeError, Exception):
-            continue
+    try:
+        text, _ = decode_subtitle_bytes(raw, language=language)
+        return pysubs2.SSAFile.from_file(StringIO(text, newline=None))
+    except Exception:
+        pass
     try:
         return pysubs2.load(source_path)
     except Exception:
         return None
+
+
+_DEFAULT_LOAD_PYSUBS2 = _load_pysubs2
 
 
 def _video_context(video: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -925,7 +913,11 @@ def translate_candidate_to_bytes(
             )
             return None
 
-    subs = _load_pysubs2(source_path)
+    subs = (
+        _load_pysubs2(source_path, language=effective_lang)
+        if _load_pysubs2 is _DEFAULT_LOAD_PYSUBS2
+        else _load_pysubs2(source_path)
+    )
     if subs is None:
         return None
     source_lines = [
@@ -960,10 +952,13 @@ def translate_candidate_to_bytes(
         return None
     translated_lines, engine_name, complete_cb, failed_cb = (*result, None)[:4]
     try:
+        subrip = subs.format == "srt"
         for cue, orig, text in zip(subs, source_lines, translated_lines):
             if text.strip() and text != orig:
-                cue.text = text
-        raw_srt = subs.to_string("srt")
+                cue.text = (
+                    subrip_cues.translated_cue_text(cue.text, text) if subrip else text
+                )
+        raw_srt = subrip_cues.to_subrip(subs) if subrip else subs.to_string("srt")
         if complete_cb is not None:
             complete_cb()
         return raw_srt.encode("utf-8"), engine_name

@@ -43,3 +43,7 @@ updates:
       # fixtures. Lift together with the dev-requirements.txt pin.
       - dependency-name: "pytest"
         versions: [">=9.2.0"]
+      # knowit 0.7.0 calls MediaInfo._get_library_paths(os_is_nt), which
+      # pymediainfo 8.0.0 removed. Lift together with the requirements.txt pin.
+      - dependency-name: "pymediainfo"
+        versions: [">=8.0.0"]

@@ -10,6 +10,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { EmptyState } from "@/components/hub/EmptyState";
 import { KIND_PURPOSE, PluginRow, TypeFilter } from "./model";
 import { PluginCard, PluginCardProps } from "./PluginCard";
+import pageStyles from "./PluginHub.module.scss";
 import styles from "@/components/hub/hub.module.scss";
 
 export interface CardActions extends Pick<
@@ -24,6 +25,7 @@ export interface CardActions extends Pick<
   | "onLog"
   | "onRemove"
   | "onDismissReview"
+  | "onDetails"
 > {
   updating: string | null;
   /** The plugin a turn on or off, a repair or a removal is on its way for. */
@@ -42,7 +44,7 @@ const Grid: FunctionComponent<{ rows: PluginRow[] } & CardActions> = ({
   needsConsent,
   ...actions
 }) => (
-  <div className={styles.cardGrid}>
+  <div className={pageStyles.pluginGrid}>
     {rows.map((row) => (
       <PluginCard
         key={`${row.key}-${row.version}`}
@@ -86,7 +88,7 @@ export const MarketplacePanel: FunctionComponent<
   <Stack gap="md">
     <Header
       title="Browse the catalog"
-      description="Translators, translator back ends, transcribers, and services from your configured catalogs. Subtitle providers are in the Subtitle Hub."
+      description="Translators, transcribers, post-processors, workflows, extensions, and services from your configured catalogs. Subtitle providers are in the Subtitle Hub."
       action={localAction}
     />
     {rows.length > 0 ? (

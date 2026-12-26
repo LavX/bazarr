@@ -255,6 +255,7 @@ declare namespace Settings {
     lingarr_url: string;
     lingarr_token: string;
     translator_info: boolean;
+    use_context_memory?: boolean;
     translator_type: string;
     openrouter_url?: string;
     openrouter_api_key?: string;

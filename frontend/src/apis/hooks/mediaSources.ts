@@ -107,20 +107,15 @@ export function useValidateServerSourceRoots(
     queryFn: ({ signal }) =>
       withInlineErrors(async () => {
         if (sourceId !== undefined && libraryId !== undefined) {
-          await api.mediaSources.previewServerRoots(
+          const { warnings } = await api.mediaSources.previewServerRootsDetails(
             sourceId,
             libraryId,
             roots,
             signal,
           );
-        } else {
-          await api.mediaSources.validateServerRoots(
-            roots,
-            contentKind,
-            signal,
-          );
+          return warnings;
         }
-        return true;
+        return api.mediaSources.validateServerRoots(roots, contentKind, signal);
       }),
     enabled,
     placeholderData: undefined,

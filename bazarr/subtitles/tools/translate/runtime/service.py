@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,7 +35,9 @@ from subtitles.tools.subsync_engines import (
     validate_subtitle_versions,
 )
 
+from ..core import subrip_cues
 from ..core.translator_utils import (
+    EmptySourceTranslation,
     load_translation_input,
     add_translator_info,
     create_process_result,
@@ -47,29 +48,18 @@ from ..core.translator_utils import (
     translation_write_kwargs,
     validate_source_translation_input,
 )
-from .failure import MESSAGES
+from .failure import (
+    MESSAGES,
+    PUBLISH_FAILED,
+    is_permanent_publish_error,
+    publish_failed_exhausted_message,
+    publish_failed_permanent_message,
+)
 from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, LegacyResult
 from .jobs import line_digest, target_key
 
 logger = logging.getLogger(__name__)
-_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
-
-
-def _subrip_style_tag(match: re.Match[str]) -> str:
-    tag, enabled = match.groups()
-    return f"<{tag}>" if enabled == "1" else f"</{tag}>"
-
-
-def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
-    plain = cue.plaintext
-    if not plain.strip():
-        return plain
-    # pysubs2 reads supported SRT tags as SSA overrides. Convert only those standalone
-    # markers for the worker, keeping the original cue for an untranslated fallback.
-    styled = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
-    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
-        return plain
-    return pysubs2.SSAEvent(text=styled).plaintext
+_subrip_worker_text = subrip_cues.worker_text
 
 
 class TranslationRuntimeError(JobFailed):
@@ -175,6 +165,134 @@ def _media_context(
     except Exception:
         logger.exception("Problem with getting the media information for a translation")
     return {key: value for key, value in context.items() if value is not None}
+
+
+def _resolve_optional_context_prompt(
+    *,
+    media_type: str,
+    radarr_id: Any,
+    sonarr_episode_id: Any,
+    arr_instance_id: Any,
+    sports_operation: Any,
+    source: Any,
+    media: dict[str, Any],
+    source_language: str,
+    target_language: str,
+    lines: list[str],
+    job_id: int | None = None,
+    check_cancel: Any = None,
+) -> str | None:
+    """Query an optional active context_memory.v1 plugin for a title prompt when enabled.
+
+    Returns None when disabled in settings, when no context_memory.v1 plugin is active,
+    when the title has no stored active context entries, or if the optional plugin fails.
+    """
+    from app.config import settings
+    from app.jobs_queue import JobCancelled
+
+    if check_cancel is not None:
+        check_cancel()
+    if not bool(getattr(settings.translator, "use_context_memory", True)):
+        return None
+    target: dict[str, Any] | None = None
+    if source is not None:
+        target = {"media_type": "source", "id": source.item_id}
+    elif sports_operation is not None:
+        event_id = getattr(getattr(sports_operation, "context", None), "event_id", None)
+        if event_id is not None:
+            target = {"media_type": "sports", "id": event_id}
+            if arr_instance_id is not None:
+                target["arr_instance_id"] = arr_instance_id
+    elif media_type == "episode" and sonarr_episode_id is not None:
+        target = {"media_type": "episode", "id": sonarr_episode_id}
+        if arr_instance_id is not None:
+            target["arr_instance_id"] = arr_instance_id
+    elif radarr_id is not None:
+        target = {"media_type": "movie", "id": radarr_id}
+        if arr_instance_id is not None:
+            target["arr_instance_id"] = arr_instance_id
+    if target is None:
+        return None
+    try:
+        from provider_hub.host_ops import HostCallError, host_plugins_call
+    except Exception:
+        logger.warning(
+            "Optional context_memory.v1 lookup skipped during translation",
+            exc_info=True,
+        )
+        return None
+    try:
+        listed = host_plugins_call(
+            {"op": "list", "provides": "context_memory.v1"},
+            5.0,
+            caller_id="__host__",
+            job_id=job_id,
+        )
+        if check_cancel is not None:
+            check_cancel()
+        plugins = listed.get("plugins") if isinstance(listed, dict) else []
+        cm_id = next(
+            (
+                str(item.get("id") or "").strip()
+                for item in (plugins or [])
+                if isinstance(item, dict) and str(item.get("id") or "").strip()
+            ),
+            "",
+        )
+        if not cm_id:
+            return None
+        res = host_plugins_call(
+            {
+                "op": "call",
+                "plugin_id": cm_id,
+                "target_op": "run",
+                "timeout": 15.0,
+                "request": {
+                    "op": "translate_with_context",
+                    "dry_run": True,
+                    "target": target,
+                    "media": media,
+                    "source_lang": source_language,
+                    "target_lang": target_language,
+                    "source_cues": lines,
+                },
+            },
+            15.0,
+            caller_id="__host__",
+            job_id=job_id,
+        )
+        if check_cancel is not None:
+            check_cancel()
+        if not isinstance(res, dict):
+            return None
+        pack = res.get("context_pack")
+        if not isinstance(pack, dict):
+            return None
+        has_context = any(isinstance(v, list) and len(v) > 0 for v in pack.values())
+        if not has_context:
+            return None
+        prompt = res.get("system_prompt_preview")
+        if isinstance(prompt, str) and prompt.strip():
+            return prompt
+        return None
+    except JobCancelled:
+        raise
+    except HostCallError as exc:
+        if getattr(exc, "code", "") == "cancelled":
+            raise JobCancelled("Cancelled", job_id=job_id) from exc
+        logger.warning(
+            "Optional context_memory.v1 lookup failed during translation (code=%s): %s",
+            getattr(exc, "code", ""),
+            exc,
+            exc_info=True,
+        )
+        return None
+    except Exception:
+        logger.warning(
+            "Optional context_memory.v1 lookup failed during translation",
+            exc_info=True,
+        )
+        return None
 
 
 class RuntimeTranslatorService:
@@ -377,6 +495,15 @@ class RuntimeTranslatorService:
                 hi=self.hi,
             )
         )
+        media_ctx = _media_context(
+            self.media_type,
+            self.radarr_id,
+            self.sonarr_series_id,
+            self.sonarr_episode_id,
+            self.arr_instance_id,
+            self.sports_operation,
+            **({"source": self.source} if self.source is not None else {}),
+        )
         spec = JobSpec(
             source_key=self.source_key,
             target_key=target_key(self.orig_to_lang, self.forced, self.hi),
@@ -385,14 +512,20 @@ class RuntimeTranslatorService:
             target_language=self.orig_to_lang,
             source_name=language_from_alpha2(self.from_lang) or None,
             target_name=language_from_alpha2(self.orig_to_lang) or None,
-            media=_media_context(
-                self.media_type,
-                self.radarr_id,
-                self.sonarr_series_id,
-                self.sonarr_episode_id,
-                self.arr_instance_id,
-                self.sports_operation,
-                **({"source": self.source} if self.source is not None else {}),
+            media=media_ctx,
+            context_prompt_resolver=lambda: _resolve_optional_context_prompt(
+                media_type=self.media_type,
+                radarr_id=self.radarr_id,
+                sonarr_episode_id=self.sonarr_episode_id,
+                arr_instance_id=self.arr_instance_id,
+                sports_operation=self.sports_operation,
+                source=self.source,
+                media=media_ctx,
+                source_language=self.from_lang,
+                target_language=self.orig_to_lang,
+                lines=lines,
+                job_id=self._job_id,
+                check_cancel=self._check,
             ),
             history_media=history_media,
             pinned_connection_id=self.pinned_connection_id,
@@ -438,6 +571,21 @@ class RuntimeTranslatorService:
                 raise TranslationRuntimeError(
                     MESSAGES[recorded], recorded, retry_later=True
                 ) from error
+            if (
+                isinstance(error, Exception)
+                and recorded == "failed"
+                and not isinstance(
+                    error, (SubtitleDestinationChanged, EmptySourceTranslation)
+                )
+            ):
+                message = (
+                    publish_failed_permanent_message(error)
+                    if is_permanent_publish_error(error)
+                    else publish_failed_exhausted_message()
+                )
+                raise TranslationRuntimeError(
+                    message, PUBLISH_FAILED, retry_later=False
+                ) from error
             raise error
         try:
             return self._record(outcome, translated)
@@ -473,10 +621,18 @@ class RuntimeTranslatorService:
             allow_empty=not bool(self.sports_operation),
             **write_kwargs,
         ) as temporary:
+            subrip = subs.format == "srt"
             for line, source, text in zip(subs, source_lines, outcome.lines):
                 if text.strip() and text != source:
-                    line.text = text
-            subs.save(temporary)
+                    line.text = (
+                        subrip_cues.translated_cue_text(line.text, text)
+                        if subrip
+                        else text
+                    )
+            if subrip:
+                subrip_cues.save_subrip(subs, temporary)
+            else:
+                subs.save(temporary)
             translated = "partially translated" if self.partial_error else "translated"
             add_translator_info(
                 temporary, f"# Subtitles {translated} with {outcome.engine_name} #"

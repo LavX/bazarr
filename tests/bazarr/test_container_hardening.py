@@ -1044,3 +1044,34 @@ def test_get_binary_rejects_untrusted_urls_and_redirects(
 
     with pytest.raises(binaries.BinaryNotFound):
         binaries.get_binary("ffmpeg")
+
+
+def test_get_binary_rejects_checksum_mismatch_without_writing_file(
+    monkeypatch, tmp_path
+):
+    from utilities import binaries
+
+    good_payload = b"#!/bin/sh\nexit 0\n"
+    tampered_payload = b"#!/bin/sh\necho pwned\n"
+    _stub_binary(monkeypatch, tmp_path, good_payload)
+
+    monkeypatch.setattr(
+        binaries.requests,
+        "get",
+        lambda url, *a, **kw: SimpleNamespace(content=tampered_payload),
+    )
+
+    with pytest.raises(binaries.BinaryNotFound):
+        binaries.get_binary("ffmpeg")
+
+    exe = (
+        tmp_path
+        / "config"
+        / "managed"
+        / "bin"
+        / "Linux"
+        / "x86_64"
+        / "ffmpeg"
+        / "ffmpeg"
+    )
+    assert not exe.exists(), "tampered binary must never be written or made executable"

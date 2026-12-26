@@ -448,15 +448,17 @@ def test_a_failed_mode_change_leaves_the_original_untouched(
     monkeypatch.setattr(settings.general, "chmod_enabled", False)
     original = tmp_path / "Film.en.srt"
     original.write_bytes(b"old")
+    # Give the original a distinct mode so apply_mode_best_effort actually invokes chmod.
+    original.chmod(0o600)
     real_chmod = os.chmod
 
     def refuse_staging(path, *args, **kwargs):
         if os.path.basename(path).startswith(".bazarr-new-"):
-            raise OSError(1, "Operation not permitted")
+            raise OSError(errno.EIO, "Input/output error")
         return real_chmod(path, *args, **kwargs)
 
     monkeypatch.setattr(new_subtitle.os, "chmod", refuse_staging)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError) as caught:
         new_subtitle.write_new_subtitle(
             str(tmp_path / "Film.mkv"),
             [(str(original), b"new")],
@@ -466,6 +468,7 @@ def test_a_failed_mode_change_leaves_the_original_untouched(
             replace=True,
         )
 
+    assert caught.value.errno == errno.EIO
     assert original.read_bytes() == b"old"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Film.en.srt"]
     assert published == []
@@ -580,3 +583,273 @@ def test_a_restore_refuses_a_dangling_symlink(tmp_path):
     assert new_subtitle._restore_backup(str(backup), str(target)) is False
     assert os.path.islink(target)
     assert backup.read_bytes() == b"original"
+
+
+_UNSUPPORTED_CHMOD_ERRNOS = [
+    code
+    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+]
+
+
+def test_replacement_skips_chmod_when_mode_already_matches(
+    tmp_path, published, monkeypatch
+):
+    from app.config import settings
+    from subtitles import new_subtitle
+
+    monkeypatch.setattr(settings.general, "chmod_enabled", False)
+    original = tmp_path / "Film.en.srt"
+    original.write_bytes(b"old")
+    chmod_calls = []
+    real_chmod = os.chmod
+
+    def spy_chmod(path, mode, *args, **kwargs):
+        chmod_calls.append((path, mode))
+        return real_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "chmod", spy_chmod)
+    new_subtitle.write_new_subtitle(
+        str(tmp_path / "Film.mkv"),
+        [(str(original), b"new")],
+        "movie",
+        7,
+        operation="edit",
+        replace=True,
+    )
+
+    assert original.read_bytes() == b"new"
+    # Only the mkstemp backup (0o600) may differ from original's umask mode;
+    # the staged replacement file already matches and must never call chmod.
+    assert not any(
+        os.path.basename(path).startswith(".bazarr-new-") for path, _ in chmod_calls
+    )
+
+
+@pytest.mark.parametrize("err_code", _UNSUPPORTED_CHMOD_ERRNOS)
+def test_replacement_proceeds_when_chmod_is_unsupported(
+    tmp_path, published, monkeypatch, err_code
+):
+    from app.config import settings
+    from subtitles import new_subtitle
+
+    monkeypatch.setattr(settings.general, "chmod_enabled", False)
+    original = tmp_path / "Film.en.srt"
+    original.write_bytes(b"old")
+    original.chmod(0o600)
+
+    def refuse_chmod(path, mode, *args, **kwargs):
+        raise OSError(err_code, os.strerror(err_code), path)
+
+    monkeypatch.setattr(os, "chmod", refuse_chmod)
+    new_subtitle.write_new_subtitle(
+        str(tmp_path / "Film.mkv"),
+        [(str(original), b"new")],
+        "movie",
+        7,
+        operation="edit",
+        replace=True,
+    )
+
+    assert original.read_bytes() == b"new"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Film.en.srt"]
+    assert len(published) == 1
+
+
+def test_restore_backup_without_hard_links_proceeds_when_chmod_is_unsupported(
+    tmp_path, monkeypatch
+):
+    from subtitles import new_subtitle
+
+    backup = tmp_path / ".bazarr-replaced-one.tmp"
+    backup.write_bytes(b"original")
+    backup.chmod(0o600)
+    target = tmp_path / "Film.en.srt"
+    monkeypatch.setattr(new_subtitle.os, "link", _no_hard_links)
+
+    def refuse_chmod(path, mode, *args, **kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted", path)
+
+    monkeypatch.setattr(os, "chmod", refuse_chmod)
+    assert new_subtitle._restore_backup(str(backup), str(target)) is True
+    assert target.read_bytes() == b"original"
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("err_code", _UNSUPPORTED_CHMOD_ERRNOS)
+@pytest.mark.parametrize("explicit_mode", [None, 0o640])
+def test_staged_subtitle_write_tolerates_unsupported_chmod(
+    tmp_path, monkeypatch, err_code, explicit_mode
+):
+    from subtitles.tools.subsync_engines import write_subtitle_file
+
+    video = tmp_path / "Film.mkv"
+    destination = tmp_path / "Film.en.srt"
+    destination.write_bytes(b"old subtitle")
+    destination.chmod(0o600)
+
+    def refuse_chmod(path, mode, *args, **kwargs):
+        raise OSError(err_code, os.strerror(err_code), path)
+
+    monkeypatch.setattr(os, "chmod", refuse_chmod)
+    write_subtitle_file(
+        str(video),
+        str(destination),
+        b"new subtitle",
+        mode=explicit_mode,
+    )
+
+    assert destination.read_bytes() == b"new subtitle"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Film.en.srt"]
+
+
+def test_staged_subtitle_write_reraises_eio_and_leaves_original_intact(
+    tmp_path, monkeypatch
+):
+    from subtitles.tools.subsync_engines import write_subtitle_file
+
+    video = tmp_path / "Film.mkv"
+    destination = tmp_path / "Film.en.srt"
+    destination.write_bytes(b"old subtitle")
+    destination.chmod(0o600)
+
+    def fail_io(path, mode, *args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error", path)
+
+    monkeypatch.setattr(os, "chmod", fail_io)
+    with pytest.raises(OSError) as caught:
+        write_subtitle_file(str(video), str(destination), b"new subtitle")
+
+    assert caught.value.errno == errno.EIO
+    assert destination.read_bytes() == b"old subtitle"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Film.en.srt"]
+
+
+def test_apply_mode_best_effort_skips_matching_mode_and_tolerates_eperm(
+    tmp_path, monkeypatch
+):
+    from subtitles.tools.subsync_engines import (
+        apply_mode_best_effort,
+        copy_mode_best_effort,
+    )
+
+    target = tmp_path / "Film.en.srt"
+    target.write_bytes(b"hello")
+    current_mode = stat.S_IMODE(target.stat().st_mode)
+
+    called = []
+    monkeypatch.setattr(os, "chmod", lambda p, m: called.append((p, m)))
+    assert apply_mode_best_effort(str(target), current_mode) is True
+    assert called == []
+
+    source = tmp_path / "Other.en.srt"
+    source.write_bytes(b"world")
+    different_mode = 0o600 if current_mode != 0o600 else 0o644
+
+    def refuse_eperm(path, mode):
+        raise PermissionError(errno.EPERM, "Operation not permitted", path)
+
+    monkeypatch.setattr(os, "chmod", refuse_eperm)
+    assert apply_mode_best_effort(str(target), different_mode) is False
+
+    # copy_mode_best_effort propagates EIO when modes differ.
+    monkeypatch.undo()
+    source.chmod(different_mode)
+    monkeypatch.setattr(
+        os,
+        "chmod",
+        lambda path, mode: (_ for _ in ()).throw(
+            OSError(errno.EIO, "Input/output error", path)
+        ),
+    )
+    with pytest.raises(OSError) as caught:
+        copy_mode_best_effort(str(source), str(target))
+    assert caught.value.errno == errno.EIO
+
+
+def test_post_write_chmod_helpers_tolerate_eperm_and_reraise_eio(tmp_path, monkeypatch):
+    from app.config import settings
+    from subtitles.sync import _prepare_source_overwrite
+    from utilities.post_processing import set_chmod
+
+    target = tmp_path / "Film.en.srt"
+    target.write_bytes(b"hello")
+    target.chmod(0o600)
+    monkeypatch.setattr(settings.general, "chmod_enabled", True)
+    monkeypatch.setattr(settings.general, "chmod", "0644")
+
+    monkeypatch.setattr(
+        os,
+        "chmod",
+        lambda path, mode: (_ for _ in ()).throw(
+            PermissionError(errno.EPERM, "Operation not permitted", path)
+        ),
+    )
+    # Neither post-processing set_chmod nor sync overwrite prep fails on EPERM.
+    set_chmod(str(target))
+    _prepare_source_overwrite(str(target))
+
+    monkeypatch.setattr(
+        os,
+        "chmod",
+        lambda path, mode: (_ for _ in ()).throw(
+            OSError(errno.EIO, "Input/output error", path)
+        ),
+    )
+    with pytest.raises(OSError) as caught:
+        set_chmod(str(target))
+    assert caught.value.errno == errno.EIO
+
+    with pytest.raises(OSError) as caught:
+        _prepare_source_overwrite(str(target))
+    assert caught.value.errno == errno.EIO
+
+
+def test_save_subtitles_and_postprocess_subtitles_tolerate_chmod_eperm(
+    tmp_path, monkeypatch
+):
+    from api.subtitles import subtitles as subtitles_api
+    from app.config import settings
+    from subliminal_patch.core import save_subtitles
+    from subliminal_patch.subtitle import Subtitle
+    from subzero.language import Language
+
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"video")
+    target = tmp_path / "Film.en.srt"
+    target.write_bytes(b"1\n00:00:01,000 --> 00:00:02,000\nOld\n")
+    target.chmod(0o600)
+
+    monkeypatch.setattr(settings.general, "chmod_enabled", True)
+    monkeypatch.setattr(settings.general, "chmod", "0644")
+    monkeypatch.setattr(settings.general, "subfolder", "current")
+    monkeypatch.setattr(
+        os,
+        "chmod",
+        lambda path, mode: (_ for _ in ()).throw(
+            PermissionError(errno.EPERM, "Operation not permitted", path)
+        ),
+    )
+
+    sub = Subtitle(Language("eng"))
+    sub.content = b"1\n00:00:01,000 --> 00:00:02,000\nNew\n"
+    saved = save_subtitles(str(video), [sub], chmod=0o644)
+    assert len(saved) == 1
+    assert target.read_bytes() == sub.content
+
+    reindexed = []
+    monkeypatch.setattr(
+        subtitles_api,
+        "store_subtitles_movie",
+        lambda *args, **kwargs: reindexed.append(args),
+    )
+    monkeypatch.setattr(subtitles_api, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(
+        subtitles_api.path_mappings,
+        "path_replace_reverse_instance",
+        lambda path, *args, **kwargs: path,
+    )
+    subtitles_api.postprocess_subtitles(
+        str(target), str(video), "movie", None, 1, arr_instance_id=None
+    )
+    assert len(reindexed) == 1

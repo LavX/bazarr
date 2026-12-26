@@ -4,6 +4,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import {
   Autocomplete,
@@ -73,7 +74,8 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
   serviceModeActive = false,
   onActionDone,
 }) => {
-  const optionsMutation = usePluginFieldOptions(pluginId);
+  const { mutateAsync: fetchOptions } = usePluginFieldOptions(pluginId);
+  const [loadingOptions, setLoadingOptions] = useState(false);
   const actionMutation = usePluginAction(pluginId);
   const trackedJob = useTrackedPluginJob({ onDone: onActionDone });
   const current = typeof value === "string" ? value : "";
@@ -86,15 +88,26 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
   );
   const selected = options.find((option) => option.value === effective);
 
-  const downloadAction = field.download_action
-    ? actions[field.download_action]
-    : undefined;
-  const deleteAction = field.delete_action
-    ? actions[field.delete_action]
-    : undefined;
+  const isChoice = field.type === "choice";
+  const downloadAction =
+    !isChoice && field.download_action
+      ? actions[field.download_action]
+      : undefined;
+  const deleteAction =
+    !isChoice && field.delete_action ? actions[field.delete_action] : undefined;
 
   const latestDepsRef = useRef(depsKey);
   latestDepsRef.current = depsKey;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadOptions = useCallback(
     (announce: boolean, previous?: PluginFieldOption[]) => {
@@ -102,64 +115,80 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
         return;
       }
       const requestDeps = depsKey;
-      optionsMutation.mutate(
-        { field: field.key, draft: buildDraft() },
-        {
-          onSuccess: (list) => {
-            if (list.length > 0) {
-              onFetched(requestDeps, list);
-            }
-            // A value picked from the old list that the new context does not offer is replaced by
-            // what the new list recommends. A value the user typed is left alone.
-            if (
-              latestDepsRef.current === requestDeps &&
-              previous &&
-              list.length > 0 &&
-              current !== "" &&
-              previous.some((option) => option.value === current) &&
-              !list.some((option) => option.value === current)
-            ) {
-              const recommended = list.find((option) => option.recommended);
-              onChange(
-                recommended?.value ?? (field.free_text ? "" : list[0].value),
-              );
-            }
-            if (!announce) {
-              return;
-            }
-            notifications.show(
-              list.length > 0
-                ? {
-                    title: "Options Updated",
-                    message: `Loaded ${list.length} options for ${field.label}.`,
-                    color: "green",
-                  }
-                : {
-                    title: "No Live Options Returned",
-                    message: field.free_text
-                      ? "Keeping the preset list. You can also type any value."
-                      : "Keeping the preset list.",
-                    color: "blue",
-                  },
+      const seq = ++requestSeqRef.current;
+      setLoadingOptions(true);
+      // Use mutateAsync rather than per-call mutate callbacks so React StrictMode's
+      // simulated unmount and remount during options_autoload does not detach the
+      // MutationObserver and drop onSuccess or leave isPending stuck.
+      void fetchOptions({ field: field.key, draft: buildDraft() }).then(
+        (list) => {
+          if (!mountedRef.current || seq !== requestSeqRef.current) {
+            return;
+          }
+          setLoadingOptions(false);
+          if (list.length > 0) {
+            onFetched(requestDeps, list);
+          }
+          // A value picked from the old list that the new context does not offer is replaced by
+          // what the new list recommends. A value the user typed is left alone.
+          const activeValue = currentRef.current;
+          if (
+            latestDepsRef.current === requestDeps &&
+            previous &&
+            list.length > 0 &&
+            activeValue !== "" &&
+            previous.some((option) => option.value === activeValue) &&
+            !list.some((option) => option.value === activeValue)
+          ) {
+            const recommended = list.find((option) => option.recommended);
+            onChange(
+              recommended?.value ?? (field.free_text ? "" : list[0].value),
             );
-          },
-          onError: (error: unknown) => {
-            if (!announce) {
-              return;
-            }
-            notifications.show({
-              title: "Option Lookup Failed",
-              message: extractErrorMessage(
-                error,
-                `Could not fetch options for ${field.label}.`,
-              ),
-              color: "red",
-            });
-          },
+          }
+          if (!announce) {
+            return;
+          }
+          const hasPresets = (field.options?.length ?? 0) > 0;
+          notifications.show(
+            list.length > 0
+              ? {
+                  title: "Options Updated",
+                  message: `Loaded ${list.length} options for ${field.label}.`,
+                  color: "green",
+                }
+              : {
+                  title: "No Live Options Returned",
+                  message: hasPresets
+                    ? field.free_text
+                      ? "Keeping the preset list. You can also type any value."
+                      : "Keeping the preset list."
+                    : field.free_text
+                      ? "No options available. You can type any value."
+                      : "No options available.",
+                  color: "blue",
+                },
+          );
+        },
+        (error: unknown) => {
+          if (!mountedRef.current || seq !== requestSeqRef.current) {
+            return;
+          }
+          setLoadingOptions(false);
+          if (!announce) {
+            return;
+          }
+          notifications.show({
+            title: "Option Lookup Failed",
+            message: extractErrorMessage(
+              error,
+              `Could not fetch options for ${field.label}.`,
+            ),
+            color: "red",
+          });
         },
       );
     },
-    [buildDraft, current, depsKey, field, onChange, onFetched, optionsMutation],
+    [buildDraft, depsKey, fetchOptions, field, onChange, onFetched],
   );
 
   // Autoload once per mount, again after an action changed what is on disk, and again when a value
@@ -277,6 +306,9 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
 
   const selectedSize = formatBytes(selected?.size_bytes);
 
+  const placeholder =
+    field.placeholder ?? (isChoice ? "Select an option" : undefined);
+
   return (
     <Stack gap={4}>
       <Group align="flex-end" gap="sm" wrap="nowrap">
@@ -284,7 +316,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
           <Autocomplete
             style={{ flex: 1, minWidth: 0 }}
             label={field.label}
-            placeholder={field.placeholder}
+            placeholder={placeholder}
             required={field.required}
             data={options.map((option) => option.value)}
             value={current}
@@ -294,8 +326,9 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
           <Select
             style={{ flex: 1, minWidth: 0 }}
             label={field.label}
-            placeholder={field.placeholder}
+            placeholder={placeholder}
             required={field.required}
+            nothingFoundMessage={isChoice ? "No options available" : undefined}
             data={options.map((option) => ({
               value: option.value,
               label: option.label,
@@ -315,8 +348,8 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
             variant="default"
             leftSection={<FontAwesomeIcon icon={faRotate} />}
             onClick={() => loadOptions(true)}
-            loading={optionsMutation.isPending}
-            disabled={disabled || optionsMutation.isPending}
+            loading={loadingOptions}
+            disabled={disabled || loadingOptions}
           >
             Fetch
           </Button>
@@ -345,7 +378,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
           </Button>
         )}
       </Group>
-      {optionsMutation.isPending && (
+      {loadingOptions && (
         <Message>
           {serviceModeActive
             ? `Loading ${field.label.toLowerCase()} options from the managed container (starting the container if idle)...`
@@ -363,7 +396,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
           <Message>{trackedJob.message}</Message>
         </Stack>
       )}
-      {selected?.downloaded && (
+      {!isChoice && selected?.downloaded && (
         <Message>
           {`"${selected.value}" is stored locally${selectedSize ? ` (${selectedSize})` : ""} and ready for offline use.`}
         </Message>

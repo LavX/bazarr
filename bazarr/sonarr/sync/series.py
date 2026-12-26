@@ -13,6 +13,7 @@ from app.config import settings
 from subtitles.indexer.series import list_missing_subtitles  # noqa: F401
 from sonarr.rootfolder import check_sonarr_rootfolder
 from app.database import (
+    TableEpisodes,
     TableShows,
     TableLanguagesProfiles,
     database,
@@ -184,6 +185,18 @@ def update_series(
             .all()
         )
 
+        initial_empty_instance = (
+            len(current_shows_db) == 0
+            and database.execute(
+                scoped(
+                    select(TableEpisodes.id).limit(1),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
+            is None
+        )
+
         current_shows_sonarr = set()
 
         series_count = len(series)
@@ -335,6 +348,7 @@ def update_series(
                     episodes_data=episodes_data,
                     arr_instance_id=arr_instance_id,
                     arr_client=arr_client,
+                    initial_empty_instance=initial_empty_instance,
                 )
                 del episodes_data
                 # A series whose episode or episode-file answer could not be

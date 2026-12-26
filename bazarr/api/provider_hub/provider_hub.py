@@ -280,8 +280,10 @@ class ProviderHubLocalInstallations(Resource):
 @api_ns_provider_hub.route("provider-hub/installations/<string:provider_id>")
 class ProviderHubInstallation(Resource):
     @authenticate
+    @require_password_confirmation
     @api_ns_provider_hub.response(202, "Uninstall queued as a job")
     @api_ns_provider_hub.response(401, "Not Authenticated")
+    @api_ns_provider_hub.response(403, "Password confirmation required")
     @api_ns_provider_hub.response(404, "Provider not found")
     def delete(self, provider_id):
         provider = _provider(provider_id)

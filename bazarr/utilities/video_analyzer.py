@@ -1,9 +1,12 @@
 # coding=utf-8
 import ast
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import os
 import pickle
 import re
+from stat import S_ISREG
 
 from app.config import settings
 from app.database import (
@@ -659,12 +662,15 @@ def parse_video_metadata(
                 if content:
                     video_path = content
                     logging.debug(f"Stream URL extracted from .strm file: {video_path}")  # noqa: G004
+        except PermissionError:
+            pass
         except Exception:
             logging.exception(f"Failed to read content of .strm file: {file}")  # noqa: G004
 
-    # see if file exists (perhaps offline)
-    if not video_path.lower().startswith("http") and not os.path.exists(video_path):
-        logging.error(f'Video file "{video_path}" cannot be found for analysis')  # noqa: G004
+    # see if file exists and is readable (perhaps offline or denied)
+    if not video_path.lower().startswith("http") and not _ensure_local_video_readable(
+        video_path
+    ):
         return None
 
     # if we have ffprobe available
@@ -729,6 +735,82 @@ def parse_video_metadata(
             )
         )
     return data
+
+
+_permission_error_sink: ContextVar[dict[str, str | None] | None] = ContextVar(
+    "video_analyzer_permission_errors", default=None
+)
+
+
+@contextmanager
+def capture_permission_errors(errors=None):
+    """Collect paths denied with PermissionError while reading media in this scope."""
+    sink = {} if errors is None else errors
+    token = _permission_error_sink.set(sink)
+    try:
+        yield sink
+    finally:
+        _permission_error_sink.reset(token)
+
+
+def record_permission_error(path, detail=None):
+    sink = _permission_error_sink.get()
+    if sink is not None and path:
+        sink.setdefault(path, detail)
+
+
+def was_permission_denied(path):
+    sink = _permission_error_sink.get()
+    return sink is not None and path in sink
+
+
+def _identity_hint():
+    if hasattr(os, "geteuid") and hasattr(os, "getegid"):
+        return f" (uid={os.geteuid()}, gid={os.getegid()})"
+    return ""
+
+
+def _log_permission_denied(display_path, error):
+    detail = error.strerror or str(error)
+    record_permission_error(display_path, detail)
+    logging.error(
+        "BAZARR cannot read video file %s: %s. Check file permissions and the user and group Bazarr+ runs as%s.",
+        display_path,
+        detail,
+        _identity_hint(),
+    )
+
+
+def _ensure_local_video_readable(video_path):
+    if not os.path.exists(video_path):
+        try:
+            os.stat(video_path)
+        except PermissionError as error:
+            _log_permission_denied(video_path, error)
+            return False
+        except (OSError, ValueError):
+            pass
+        logging.error(f'Video file "{video_path}" cannot be found for analysis')  # noqa: G004
+        return False
+    try:
+        info = os.stat(video_path)
+    except PermissionError as error:
+        _log_permission_denied(video_path, error)
+        return False
+    except (OSError, ValueError):
+        # Leave other errors (including tests that stub os.path.exists) to the probe.
+        return True
+    if not S_ISREG(info.st_mode):
+        return True
+    try:
+        with open(video_path, "rb"):
+            pass
+    except PermissionError as error:
+        _log_permission_denied(video_path, error)
+        return False
+    except (OSError, ValueError):
+        pass
+    return True
 
 
 def languages_from_colon_seperated_string(lang):

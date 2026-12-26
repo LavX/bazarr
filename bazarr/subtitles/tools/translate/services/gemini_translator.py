@@ -33,6 +33,7 @@ from languages.get_languages import (
     language_from_alpha2,
     language_from_alpha3,
 )
+from ..core import subrip_cues
 from ..core.translator_utils import (
     load_translation_input,
     validate_source_translation_input,
@@ -218,7 +219,12 @@ class GeminiTranslatorService:
                     if not self.sports_operation:
                         self._check_saved_progress()
                     if self.source is not None:
-                        self._translate_with_gemini(source_text=subs.to_string("srt"))
+                        source_srt = (
+                            subrip_cues.to_subrip(subs)
+                            if subs.format == "srt"
+                            else subs.to_string("srt")
+                        )
+                        self._translate_with_gemini(source_text=source_srt)
                     else:
                         self._translate_with_gemini()
                     if self.sports_operation and (
@@ -700,12 +706,15 @@ class GeminiTranslatorService:
 
         written = set()
         for line in translated_lines:
+            idx = int(line["index"])
+            original = translated_subtitle[idx].content
             if _dominant_strong_direction(line["content"]) == "rtl":
-                translated_subtitle[
-                    int(line["index"])
-                ].content = f"\u202b{line['content']}\u202c"
+                translated_text = f"\u202b{line['content']}\u202c"
             else:
-                translated_subtitle[int(line["index"])].content = line["content"]
+                translated_text = line["content"]
+            translated_subtitle[idx].content = subrip_cues.translated_cue_text(
+                original, translated_text
+            )
             written.add(line["index"])
         return len(written)
 
@@ -768,7 +777,10 @@ class GeminiTranslatorService:
                     total = len(original_subtitle)
                     batch = [
                         SubtitleObject(
-                            index=str(i), content=original_subtitle[i].content
+                            index=str(i),
+                            content=subrip_cues.split_leading_overrides(
+                                original_subtitle[i].content
+                            )[1],
                         )
                     ]
                     i += 1
@@ -786,7 +798,10 @@ class GeminiTranslatorService:
                         if i < total and len(batch) < self.batch_size:
                             batch.append(
                                 SubtitleObject(
-                                    index=str(i), content=original_subtitle[i].content
+                                    index=str(i),
+                                    content=subrip_cues.split_leading_overrides(
+                                        original_subtitle[i].content
+                                    )[1],
                                 )
                             )
                             i += 1

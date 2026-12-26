@@ -161,23 +161,29 @@ it("stays silent while a searchable catalog provider is enabled", async () => {
   expect(readinessNotice()).toBeNull();
 });
 
+it("stays silent for an active, enabled provider from a community or local source", async () => {
+  serve(["catalog-example"], [install({ trusted: false })]);
+  const { user } = open();
+  await settle(user);
+  expect(readinessNotice()).toBeNull();
+});
+
 it("calls a provider built in only when the Hub has never heard of it", async () => {
   serve(["bsplayer"], []);
   const { user } = open();
   await enterDetail(user);
   const notice = await findReadinessNotice();
   expect(notice).toHaveTextContent(/bsplayer is not a catalog provider/);
-  expect(notice).toHaveTextContent(/installed, trusted catalog providers only/);
+  expect(notice).toHaveTextContent(/installed catalog providers only/);
 });
 
-// The three installed states the old copy called built-in and could not know.
+// The two installed states the old copy called built-in and could not know.
 it.each([
   [
     "waiting for a restart",
     { needs_restart: true },
     /Catalog Example is waiting for a restart/,
   ],
-  ["not trusted", { trusted: false }, /Catalog Example is not trusted/],
   ["not active", { state: "error" }, /Catalog Example is not active \(error\)/],
 ])(
   "does not call a provider built in when it is installed but %s",
@@ -221,11 +227,11 @@ it("keeps each group on its own number", async () => {
   serve(
     ["bsplayer", "catalog-example", "catalog-two"],
     [
-      install({ trusted: false }),
+      install({ needs_restart: true }),
       install({
         provider_id: "catalog-two",
         name: "Catalog Two",
-        trusted: false,
+        needs_restart: true,
       }),
     ],
   );
@@ -234,12 +240,12 @@ it("keeps each group on its own number", async () => {
   const notice = await findReadinessNotice();
   expect(notice).toHaveTextContent(/bsplayer is not a catalog provider\./);
   expect(notice).toHaveTextContent(
-    /Catalog Example and Catalog Two are not trusted\./,
+    /Catalog Example and Catalog Two are waiting for a restart\./,
   );
 });
 
 it("names a provider the way the Hub names it, not by its raw id", async () => {
-  serve(["catalog-example"], [install({ trusted: false })]);
+  serve(["catalog-example"], [install({ needs_restart: true })]);
   const { user } = open();
   await enterDetail(user);
   const notice = await findReadinessNotice();

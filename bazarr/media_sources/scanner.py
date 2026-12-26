@@ -20,6 +20,7 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
 from media_servers.http import MediaServerError
+from utilities.video_analyzer import capture_permission_errors
 
 from . import groups as group_rules
 from . import identify, identity, repository
@@ -56,6 +57,8 @@ class LibraryScan:
     held: int = 0
     skipped: int = 0
     deferred: int = 0
+    permission_denied: int = 0
+    library_name: str = ""
     item_ids: list = field(default_factory=list)
     retry: bool = False
 
@@ -178,12 +181,14 @@ def scanning_ids():
         )
 
 
-def _notify_scan_state():
+def _notify_scan_state(*, include_badges=False):
     try:
         from app.event_handler import event_stream, socketio
 
         if socketio.server is not None:
             event_stream(type="source-item", payload=None)
+            if include_badges:
+                event_stream(type="badges")
     except Exception:
         logging.debug(
             "BAZARR could not emit source scan state notification", exc_info=True
@@ -210,7 +215,7 @@ def _track_scan(*, source_id=None, library_id=None):
                 _active_library_scans[library_id] -= 1
                 if _active_library_scans[library_id] <= 0:
                     _active_library_scans.pop(library_id, None)
-        _notify_scan_state()
+        _notify_scan_state(include_badges=library_id is not None)
 
 
 def library_lock(library_id):
@@ -1055,17 +1060,64 @@ def _scan_library_snapshot(
     ownership_index = SourceOutputOwnerIndex()
     total_items = len(result.item_ids)
     step = max(1, total_items // 20) if total_items else 1
-    for idx, item_id in enumerate(result.item_ids, 1):
-        if cancel is not None:
-            cancel()
-        if progress is not None and (idx == 1 or idx == total_items or idx % step == 0):
-            progress(f"Indexing subtitles ({idx}/{total_items})...", idx, total_items)
-        if server:
-            index_item(item_id, session, ownership_index, write_transaction=write)
-        else:
-            index_item(item_id, session, ownership_index)
+    with capture_permission_errors() as index_permission_errors:
+        for idx, item_id in enumerate(result.item_ids, 1):
+            if cancel is not None:
+                cancel()
+            if progress is not None and (
+                idx == 1 or idx == total_items or idx % step == 0
+            ):
+                progress(
+                    f"Indexing subtitles ({idx}/{total_items})...", idx, total_items
+                )
+            if server:
+                index_item(item_id, session, ownership_index, write_transaction=write)
+            else:
+                index_item(item_id, session, ownership_index)
 
-    return refuse(result.status, _summary(result, matching, listing))
+    denied_paths = dict.fromkeys(
+        (*listing.permission_denied, *index_permission_errors.keys())
+    )
+    if denied_paths:
+        result.permission_denied = len(denied_paths)
+        if result.status == "ok":
+            result.status = "partial"
+
+    scan_result = refuse(
+        result.status, _summary(result, matching, listing, denied_paths=denied_paths)
+    )
+    written_ids = set(result.item_ids)
+    imported_ids = {
+        item_id for item_id, _found in (inserted or ()) if item_id in written_ids
+    }
+    for row_obj, _found, _handover in decisions.repathed:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    for row_obj, _found in decisions.path_only:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    if imported_ids:
+        items = []
+        for imp_id in sorted(imported_ids):
+            rec = repository.get_item(imp_id, session)
+            if (
+                rec is not None
+                and getattr(rec, "path", None)
+                and rec.path not in denied_paths
+            ):
+                items.append(
+                    {
+                        "media_type": "source",
+                        "id": imp_id,
+                        "arr_instance_id": None,
+                        "video_path": rec.path,
+                    }
+                )
+        if items:
+            from provider_hub.hooks.events import enqueue_media_imported_batch
+
+            enqueue_media_imported_batch(items)
+    return scan_result
 
 
 def _write_library(
@@ -1155,7 +1207,7 @@ def _write_library(
     return inserted, refused_groups
 
 
-def _summary(result, matching, listing):
+def _summary(result, matching, listing, *, denied_paths=None):
     count = (
         result.unchanged
         + result.updated
@@ -1201,6 +1253,19 @@ def _summary(result, matching, listing):
         summary += f"; {listing.unavailable} listed video file(s) unavailable locally"
     if listing.skipped_names:
         summary += f"; {listing.skipped_names} file(s) with a name that is not valid UTF-8 were skipped"
+    if denied_paths:
+        sample_paths = list(denied_paths)
+        count_denied = len(sample_paths)
+        shown = ", ".join(sample_paths[:3])
+        remainder = count_denied - 3
+        if remainder > 0:
+            shown = f"{shown}, and {remainder} more (see bazarr.log)"
+        else:
+            shown = f"{shown} (see bazarr.log)"
+        summary += (
+            f"; {count_denied} path{'s' if count_denied != 1 else ''} could not be read "
+            f"due to permissions: {shown}. Check file permissions and the user and group Bazarr+ runs as"
+        )
     return f"{summary}. {result.message}".strip() if result.message else summary
 
 
@@ -1479,6 +1544,8 @@ def _carried_settings(directory, decisions, state, session):
             title=old.title,
             sort_title=old.sort_title,
             parsed_title=old.parsed_title,
+            original_title=old.original_title,
+            alternative_titles=old.alternative_titles,
             year=old.year,
             tvdb_id=old.tvdb_id,
             tmdb_id=old.tmdb_id,
@@ -1576,6 +1643,20 @@ def _identified(library, found):
     )
 
 
+def _preserve_existing_titles(row, values):
+    """Keep previously enriched titles when a media-server rescan keeps the same TMDB ID."""
+    if (
+        values.get("identity_source") == "media_server"
+        and values.get("tmdb_id")
+        and values.get("tmdb_id") == row.tmdb_id
+    ):
+        if not values.get("original_title") and row.original_title:
+            values["original_title"] = row.original_title
+        if not values.get("alternative_titles") and row.alternative_titles:
+            values["alternative_titles"] = row.alternative_titles
+    return values
+
+
 def _group_of(found, group_for_dir):
     return group_for_dir.get(found.group_key) if found.group_key is not None else None
 
@@ -1586,10 +1667,19 @@ def _server_identity_changed(row, hints):
     expected = {key: getattr(hints, key) for key in ("imdb_id", "tmdb_id", "tvdb_id")}
     if row.kind == "episode":
         expected.update(
-            episode_title=hints.title, season=hints.season, episode=hints.episode
+            episode_title=hints.title,
+            original_title=hints.original_title,
+            season=hints.season,
+            episode=hints.episode,
         )
     elif row.kind == "movie" and identify.has_provider_id(hints):
-        expected.update(title=hints.title, year=str(hints.year) if hints.year else None)
+        expected.update(
+            title=hints.title,
+            original_title=hints.original_title,
+            year=str(hints.year) if hints.year else None,
+        )
+    elif row.kind == "movie" and hints.original_title:
+        expected["original_title"] = hints.original_title
     elif row.kind == "sports_event":
         expected.update(event_date=hints.premiere_date)
     return any(
@@ -1606,7 +1696,7 @@ def _write_unchanged(
             (
                 row,
                 found,
-                _identified(library, found)
+                _preserve_existing_titles(row, _identified(library, found))
                 if _server_identity_changed(row, found.hints)
                 else {},
             )
@@ -1676,7 +1766,7 @@ def _write_repathed(
     prepared = []
     for row, found, handover in repathed:
         group_id = _group_of(found, group_for_dir) if grouped else None
-        identified = _identified(library, found)
+        identified = _preserve_existing_titles(row, _identified(library, found))
         prepared.append((row, found, handover, group_id, identified))
     if decisions.server:
         local = [entry for entry in prepared if not entry[2]]
@@ -1868,7 +1958,8 @@ def _write_path_only(
     library, decisions, group_for_dir, result, session, cancel, outer_releases
 ):
     pending = [
-        (row, found, _identified(library, found)) for row, found in decisions.path_only
+        (row, found, _preserve_existing_titles(row, _identified(library, found)))
+        for row, found in decisions.path_only
     ]
 
     def update(connection, row, found, identified):
@@ -2088,15 +2179,34 @@ def _identify_pending(
                 if found.hints.external_id
                 else {}
             )
+        _preserve_existing_titles(row, values)
+        missing_titles = (
+            not values.get("original_title")
+            and not row.original_title
+            and not values.get("alternative_titles")
+            and not row.alternative_titles
+        )
         if (
-            not values.get("poster")
-            and not row.poster
-            and values.get("tmdb_id")
+            values.get("tmdb_id")
             and library.content_kind == "movie"
+            and (
+                (not values.get("poster") and not row.poster)
+                or missing_titles
+                or values.get("tmdb_id") != row.tmdb_id
+            )
         ):
-            poster = identify.poster_for_tmdb("movie", values["tmdb_id"])
-            if poster:
-                values["poster"] = poster
+            enrichment = identify.tmdb_enrichment("movie", values["tmdb_id"])
+            identify.merge_tmdb_enrichment(
+                values,
+                enrichment,
+                current_title=values.get("title") or row.title,
+                existing_original=row.original_title
+                if values.get("tmdb_id") == row.tmdb_id
+                else None,
+                existing_alternatives=row.alternative_titles
+                if values.get("tmdb_id") == row.tmdb_id
+                else None,
+            )
         if row.kind == "episode" and not _EPISODE_STATE_FIELDS.isdisjoint(values):
             current = repository.get_item(row.id, session)
             if (
@@ -2115,23 +2225,34 @@ def _identify_pending(
     if library.content_kind == "movie":
         inserted_ids = {item_id for item_id, _ in inserted}
         for row in repository.library_items(library.id, session):
+            needs_inserted_enrichment = row.id in inserted_ids and (
+                not row.poster or not row.alternative_titles
+            )
+            missing_titles = not row.original_title and not row.alternative_titles
             if (
-                row.id in inserted_ids
-                and row.tmdb_id
-                and not row.poster
+                row.tmdb_id
+                and (needs_inserted_enrichment or missing_titles)
                 and row.identity_source != "user"
             ):
                 if cancel is not None:
                     cancel()
-                poster = identify.poster_for_tmdb("movie", row.tmdb_id)
-                if poster:
+                enrichment = identify.tmdb_enrichment("movie", row.tmdb_id)
+                updates = {}
+                identify.merge_tmdb_enrichment(
+                    updates,
+                    enrichment,
+                    current_title=row.title,
+                    existing_original=row.original_title,
+                    existing_alternatives=row.alternative_titles,
+                )
+                if updates:
                     with write_direct(session) as connection:
                         repository.update_item(
                             row.id,
                             connection,
                             owner_library_id=library.id,
                             only_automatic=True,
-                            poster=poster,
+                            **updates,
                         )
         for row in repository.pending_movies(library.id, session):
             if cancel is not None:
@@ -2225,12 +2346,31 @@ def _identify_pending(
                 )
         else:
             values = {}
-        if not values.get("poster") and not group.poster:
-            tmdb_id = values.get("tmdb_id") or group.tmdb_id
-            if tmdb_id:
-                poster = identify.poster_for_tmdb("show", tmdb_id)
-                if poster:
-                    values["poster"] = poster
+        tmdb_id = values.get("tmdb_id") or group.tmdb_id
+        tmdb_changed = bool(
+            values.get("tmdb_id") and values["tmdb_id"] != group.tmdb_id
+        )
+        missing_titles = (
+            not values.get("original_title")
+            and not group.original_title
+            and not values.get("alternative_titles")
+            and not group.alternative_titles
+        )
+        if tmdb_id and (
+            (not values.get("poster") and not group.poster)
+            or missing_titles
+            or tmdb_changed
+        ):
+            enrichment = identify.tmdb_enrichment("show", tmdb_id)
+            identify.merge_tmdb_enrichment(
+                values,
+                enrichment,
+                current_title=values.get("title") or group.title,
+                existing_original=None if tmdb_changed else group.original_title,
+                existing_alternatives=None
+                if tmdb_changed
+                else group.alternative_titles,
+            )
         if hints and hints.external_id:
             values["external_id"] = hints.external_id
         changes = {
@@ -2429,6 +2569,8 @@ def run_scan(source_id, library_id=None, *, cancel=None, session=None, progress=
                         shadow_context=shadow_context,
                         progress=progress,
                     )
+                    if not outcome.library_name:
+                        outcome.library_name = library.name or library.locator
                     results.append(outcome)
                     if outcome.status != "ok":
                         status = "partial"
@@ -2491,12 +2633,35 @@ def scan_media_source(
                 scan_media_source(
                     source_id, result.library_id, retry_on_configuration_change=False
                 )
+    if len(results) > 1:
+        parts = [
+            f"{result.library_name}: {result.message}"
+            if result.library_name
+            else result.message
+            for result in results
+            if result.message
+        ]
+        summary_message = ". ".join(part.rstrip(".") for part in parts)
+    else:
+        summary_message = ", ".join(
+            result.message for result in results if result.message
+        )
+    statuses = {result.status for result in results}
+    if "error" in statuses:
+        severity = "error"
+    elif statuses & {"partial", "root_missing", "unavailable"}:
+        severity = "warning"
+    else:
+        severity = None
     jobs_queue.update_job_progress(
         job_id=job_id,
         progress_value="max",
-        progress_message=", ".join(f"{result.message}" for result in results)
-        or "Nothing to scan",
+        progress_message=summary_message or "Nothing to scan",
     )
+    if severity is not None:
+        set_severity = getattr(jobs_queue, "set_job_severity", None)
+        if callable(set_severity):
+            set_severity(job_id, severity)
     return None
 
 

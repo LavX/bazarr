@@ -360,17 +360,20 @@ describe("Movies Detail Table, bitmap row", () => {
       screen.getByRole("menuitem", { name, hidden: true });
     expect(item("OCR to text...")).toBeEnabled();
     expect(item("Extract to file")).toBeEnabled();
-    for (const name of [
-      "Sync...",
-      "Remove HI Tags",
-      "Translate...",
-      "View",
-      "Edit",
-      "Download",
-      "Search",
-    ]) {
+    for (const name of ["Translate...", "View", "Edit", "Download", "Search"]) {
       expect(item(name)).toBeDisabled();
     }
+    await user.hover(item("Sync & Timing"));
+    expect(
+      await screen.findByRole("menuitem", { name: "Sync...", hidden: true }),
+    ).toBeDisabled();
+    await user.hover(item("Cleanup & Style"));
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "Remove HI Tags",
+        hidden: true,
+      }),
+    ).toBeDisabled();
     expect(item("Hide track...")).toBeEnabled();
     expect(
       screen.queryByRole("menuitem", { name: "Delete...", hidden: true }),

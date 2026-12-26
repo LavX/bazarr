@@ -181,3 +181,203 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* Spacious responsive grid dedicated to Plugin Hub cards (avoids cramped 5-column walls). */
+.pluginGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 20px;
+}
+
+/* Inline warning callout shown on a card only when an installed plugin has an unmet requirement. */
+.capabilityAlerts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capabilityAlert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--bz-radius-md);
+  background: color-mix(in srgb, var(--bz-stat-processing) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--bz-text-secondary);
+}
+
+.capabilityAlertIcon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--bz-stat-processing);
+}
+
+.capabilityAlertName {
+  font-weight: 600;
+  color: var(--bz-text-primary);
+}
+
+/* Quiet links and Details bar right above the card footer divider. */
+.cardLinksRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 22px;
+}
+
+.cardLinksGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+
+.cardLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bz-text-secondary);
+  text-decoration: none;
+  transition: color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+.cardLink:hover {
+  color: var(--bz-text-primary);
+  text-decoration: none;
+}
+
+.detailsButton {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  margin-left: auto;
+  border-radius: var(--bz-radius-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bz-text-tertiary);
+  cursor: pointer;
+  transition:
+    color var(--bz-duration-normal) var(--bz-ease-standard),
+    background-color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+.detailsButton:hover {
+  color: var(--bz-text-primary);
+  background: var(--bz-hover-bg);
+}
+
+.detailsButton:focus-visible {
+  outline: 2px solid var(--bz-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Plugin details modal */
+.detailsTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.detailsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.detailsMeta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bz-text-tertiary);
+}
+
+.detailsDescription {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--bz-text-secondary);
+}
+
+.detailsLinks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.detailsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--bz-border-card);
+}
+
+.detailsSectionTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bz-text-primary);
+}
+
+.permissionsList {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.permissionRow {
+  display: grid;
+  gap: 2px;
+}
+
+.permissionName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bz-text-primary);
+}
+
+.permissionIconEnforced {
+  color: var(--bz-stat-completed);
+}
+
+.permissionIconDeclared {
+  color: var(--bz-text-tertiary);
+}
+
+.permissionHint {
+  padding-left: 22px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--bz-text-tertiary);
+}
+
+.detailsFooter {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--bz-border-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardLink,
+  .detailsButton {
+    transition: none;
+  }
+}

@@ -163,4 +163,39 @@ describe("Sports events Table, an open badge menu", () => {
     expect(screen.getByRole("menu", { hidden: true })).toBe(menu);
     expectSameNodes(contents, cellContents(row));
   });
+
+  it("opens Whisper transcribe modal from a missing sports subtitle badge", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({ general: { theme: "auto" }, auth: {} }),
+      ),
+      http.get("/api/plugins", () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: "whisper",
+              enabled: true,
+              capabilities: ["subtitle.transcribe"],
+            },
+          ],
+        }),
+      ),
+    );
+    const ev = {
+      ...makeEvent(1),
+      missing_subtitles: ["hu"],
+    } as unknown as SportsEvent;
+    mountTable([ev]);
+
+    const missingBadge = await screen.findByText(/^hu$/i);
+    await user.click(missingBadge);
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Transcribe with WhisperAI...",
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
 });

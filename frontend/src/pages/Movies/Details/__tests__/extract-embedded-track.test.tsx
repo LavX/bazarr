@@ -79,7 +79,7 @@ async function openMenu(codec: string | null) {
   await screen.findByText("Video File Subtitle Track");
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   await user.click(await screen.findByLabelText("Subtitle Actions"));
-  await screen.findByText("Remove HI Tags");
+  await screen.findByText("Cleanup & Style");
   return user;
 }
 
@@ -153,7 +153,10 @@ describe("Movies Detail Table, Extract to file", () => {
     );
     const user = await openMenu("subrip");
 
-    await user.click(item("Sync..."));
+    await user.hover(item("Sync & Timing"));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Sync...", hidden: true }),
+    );
     await user.click(await screen.findByRole("button", { name: "Sync" }));
 
     await waitFor(() => expect(requests).toHaveLength(1));
@@ -173,7 +176,13 @@ describe("Movies Detail Table, Extract to file", () => {
     );
     const user = await openMenu(null);
 
-    await user.click(item("Remove HI Tags"));
+    await user.hover(item("Cleanup & Style"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Remove HI Tags",
+        hidden: true,
+      }),
+    );
 
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].action).toBe("remove_HI");

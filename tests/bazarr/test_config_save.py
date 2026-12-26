@@ -2124,6 +2124,80 @@ def test_a_system_secret_sent_back_as_the_mask_keeps_the_stored_value(
     )  # pragma: allowlist secret
 
 
+@pytest.mark.parametrize(
+    "section,field",
+    [
+        ("general", "flask_secret_key"),
+        ("general", "secrets_encryption_key"),
+        ("compat_endpoint", "jwt_secret"),
+        ("compat_endpoint", "file_id_secret"),
+        ("plex", "encryption_key"),
+    ],
+)
+@pytest.mark.parametrize(
+    "submitted",
+    ["attacker-secret-value", ["attacker-secret-value"], "", [""], "null"],
+    ids=["scalar", "list", "empty", "empty-list", "null-sentinel"],
+)
+def test_system_secrets_cannot_be_overwritten_via_save_settings(
+    monkeypatch, section, field, submitted
+):
+    from app import config
+
+    saved = _settings_save_harness(monkeypatch)
+    section_obj = getattr(config.settings, section)
+    original = f"stored-{section}-{field}"
+    monkeypatch.setattr(section_obj, field, original)
+
+    config.save_settings([(f"settings-{section}-{field}", submitted)])
+    config.save_settings([(f"settings-{section.upper()}-{field.upper()}", submitted)])
+
+    assert len(saved) == 2
+    assert getattr(section_obj, field) == original
+
+
+def test_system_secrets_cannot_be_overwritten_via_settings_api(monkeypatch):
+    from flask import Flask
+    from api import api_bp
+    from api.system import settings as settings_api
+    from app import config
+
+    _settings_save_harness(monkeypatch)
+    monkeypatch.setattr(settings_api, "validate_metadata_settings", lambda items: None)
+    monkeypatch.setattr(settings_api, "_write_settings_rows", lambda *args: None)
+    monkeypatch.setattr(settings_api, "_after_settings_rows", lambda *args: True)
+    monkeypatch.setitem(config.settings.auth, "apikey", "test-api-key")
+    monkeypatch.setitem(config.settings.auth, "type", None)
+
+    originals = {
+        ("general", "flask_secret_key"): "stored-flask-signing-key",
+        ("general", "secrets_encryption_key"): "stored-master-encryption-key",
+        ("compat_endpoint", "jwt_secret"): "stored-compat-jwt-secret",
+        ("compat_endpoint", "file_id_secret"): "stored-compat-file-id-secret",
+        ("plex", "encryption_key"): "stored-plex-encryption-key",
+    }
+    for (section, field), value in originals.items():
+        monkeypatch.setattr(getattr(config.settings, section), field, value)
+
+    app = Flask(__name__)
+    app.config["TESTING"] = True
+    app.register_blueprint(api_bp)
+    client = app.test_client()
+
+    payload = {
+        f"settings-{section}-{field}": "attacker-controlled-secret"
+        for section, field in originals
+    }
+    resp = client.post(
+        "/api/system/settings",
+        data=payload,
+        headers={"X-API-KEY": "test-api-key"},
+    )
+    assert resp.status_code == 204
+    for (section, field), original in originals.items():
+        assert getattr(getattr(config.settings, section), field) == original
+
+
 def test_the_refusal_names_the_section_and_the_field(monkeypatch):
     from dynaconf.validator import ValidationError
     from app import config

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import React from "react";
+import { act } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   findActiveCueIndex,
   getActiveCueText,
@@ -7,7 +10,93 @@ import {
   formatTime,
   renderSubtitleHtml,
 } from "@/pages/SubtitleEditor/VideoPreview";
-import { cueColor, formatMs } from "@/pages/SubtitleEditor/WaveformTimeline";
+import WaveformTimeline, {
+  cueColor,
+  formatMs,
+} from "@/pages/SubtitleEditor/WaveformTimeline";
+import { customRender } from "@/tests";
+import server from "@/tests/mocks/node";
+
+type Listener = (...args: unknown[]) => void;
+
+interface MockRegionsInstance {
+  on: ReturnType<typeof vi.fn>;
+  un: ReturnType<typeof vi.fn>;
+  clearRegions: ReturnType<typeof vi.fn>;
+  addRegion: ReturnType<typeof vi.fn>;
+  emit: (event: string, ...args: unknown[]) => void;
+}
+
+interface MockWaveSurferInstance {
+  on: ReturnType<typeof vi.fn>;
+  load: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+  zoom: ReturnType<typeof vi.fn>;
+  getDuration: ReturnType<typeof vi.fn>;
+  seekTo: ReturnType<typeof vi.fn>;
+  emit: (event: string, ...args: unknown[]) => void;
+}
+
+const mockState = vi.hoisted(() => ({
+  waveSurfers: [] as MockWaveSurferInstance[],
+  regionsList: [] as MockRegionsInstance[],
+}));
+
+vi.mock("wavesurfer.js", () => ({
+  default: {
+    create: vi.fn(() => {
+      const listeners = new Map<string, Set<Listener>>();
+      const instance: MockWaveSurferInstance = {
+        on: vi.fn((event: string, cb: Listener) => {
+          const set = listeners.get(event) ?? new Set<Listener>();
+          set.add(cb);
+          listeners.set(event, set);
+        }),
+        load: vi.fn().mockResolvedValue(undefined),
+        destroy: vi.fn(),
+        zoom: vi.fn(),
+        getDuration: vi.fn(() => 60),
+        seekTo: vi.fn(),
+        emit: (event: string, ...args: unknown[]) => {
+          listeners.get(event)?.forEach((cb) => cb(...args));
+        },
+      };
+      mockState.waveSurfers.push(instance);
+      return instance;
+    }),
+  },
+}));
+
+vi.mock("wavesurfer.js/dist/plugins/regions.esm.js", () => ({
+  default: {
+    create: vi.fn(() => {
+      const listeners = new Map<string, Set<Listener>>();
+      const instance: MockRegionsInstance = {
+        on: vi.fn((event: string, cb: Listener) => {
+          const set = listeners.get(event) ?? new Set<Listener>();
+          set.add(cb);
+          listeners.set(event, set);
+        }),
+        un: vi.fn((event: string, cb: Listener) => {
+          listeners.get(event)?.delete(cb);
+        }),
+        clearRegions: vi.fn(),
+        addRegion: vi.fn(),
+        emit: (event: string, ...args: unknown[]) => {
+          listeners.get(event)?.forEach((cb) => cb(...args));
+        },
+      };
+      mockState.regionsList.push(instance);
+      return instance;
+    }),
+  },
+}));
+
+vi.mock("wavesurfer.js/dist/plugins/timeline.esm.js", () => ({
+  default: {
+    create: vi.fn(() => ({})),
+  },
+}));
 
 // ---------------------------------------------------------------------------
 // VideoPreview: formatTime
@@ -326,40 +415,139 @@ describe("cueColor", () => {
 });
 
 // ---------------------------------------------------------------------------
-// WaveformTimeline: region event handler re-registration
+// WaveformTimeline: region event handler and region sync re-registration
 // ---------------------------------------------------------------------------
-describe("region event handler dependency on ready state", () => {
-  // This is a structural verification, not a runtime test.
-  // The region event handlers useEffect (line ~209) must include `ready` in its
-  // dependency array so that handlers are re-registered after WaveSurfer is
-  // recreated (which resets `ready` to false, then back to true).
-  //
-  // Without `ready` in the deps, changing the media source (peaksUrl) destroys
-  // and recreates WaveSurfer + regions plugin, but the event handler effect
-  // would not re-run, leaving click and drag handlers pointing at the old
-  // destroyed plugin instance.
+describe("WaveformTimeline ready lifecycle", () => {
+  const sampleCues = [
+    { id: "cue-1", startMs: 1000, endMs: 3000, text: "First line" },
+    { id: "cue-2", startMs: 4000, endMs: 6500, text: "Second line" },
+  ];
 
-  it("documents that region event handlers depend on ready state", () => {
-    // We verify this by reading the source. The useEffect at line ~209 has deps:
-    //   [cues, onSelect, onTimingChange, ready]
-    //
-    // The `ready` dependency is critical:
-    // 1. peaksUrl changes -> init effect destroys WaveSurfer, sets ready=false
-    // 2. New WaveSurfer created, new regions plugin created
-    // 3. WaveSurfer fires "ready" -> sets ready=true
-    // 4. Because `ready` is in deps, event handler effect re-runs
-    // 5. Handlers bind to the NEW regions plugin instance
-    //
-    // If `ready` were missing from deps, step 4 would not happen,
-    // and region clicks/drags would silently fail.
-    expect(true).toBe(true);
+  beforeEach(() => {
+    mockState.waveSurfers.length = 0;
+    mockState.regionsList.length = 0;
+    server.use(
+      http.get("/api/editor/peaks", () =>
+        HttpResponse.json({ peaks: [0.1, 0.5, 0.2], duration: 60 }),
+      ),
+    );
   });
 
-  // Complementary check: the regions sync effect also depends on `ready`
-  it("documents that region sync depends on ready state", () => {
-    // The region sync useEffect (line ~189) has deps: [regionKey, ready]
-    // This ensures regions are re-drawn after WaveSurfer recreation.
-    // Without `ready`, new cue regions would never appear after source change.
-    expect(true).toBe(true);
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("re-syncs cue regions on the new plugin instance after media source changes", () => {
+    const onSelect = vi.fn();
+    const { rerender } = customRender(
+      React.createElement(WaveformTimeline, {
+        mediaType: "movie",
+        mediaId: 101,
+        cues: sampleCues,
+        selectedIndex: 0,
+        onSelect,
+      }),
+    );
+
+    expect(mockState.waveSurfers).toHaveLength(1);
+    expect(mockState.regionsList).toHaveLength(1);
+    expect(mockState.regionsList[0].addRegion).not.toHaveBeenCalled();
+
+    act(() => {
+      mockState.waveSurfers[0].emit("ready");
+    });
+    expect(mockState.regionsList[0].clearRegions).toHaveBeenCalledTimes(1);
+    expect(mockState.regionsList[0].addRegion).toHaveBeenCalledTimes(2);
+
+    // Changing mediaId recreates WaveSurfer and RegionsPlugin.
+    rerender(
+      React.createElement(WaveformTimeline, {
+        mediaType: "movie",
+        mediaId: 202,
+        cues: sampleCues,
+        selectedIndex: 0,
+        onSelect,
+      }),
+    );
+
+    expect(mockState.waveSurfers[0].destroy).toHaveBeenCalledTimes(1);
+    expect(mockState.waveSurfers).toHaveLength(2);
+    expect(mockState.regionsList).toHaveLength(2);
+    expect(mockState.regionsList[1].addRegion).not.toHaveBeenCalled();
+
+    act(() => {
+      mockState.waveSurfers[1].emit("ready");
+    });
+
+    expect(mockState.regionsList[1].clearRegions).toHaveBeenCalledTimes(1);
+    expect(mockState.regionsList[1].addRegion).toHaveBeenCalledTimes(2);
+    expect(mockState.regionsList[1].addRegion).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ id: "cue-1", start: 1, end: 3 }),
+    );
+    expect(mockState.regionsList[1].addRegion).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ id: "cue-2", start: 4, end: 6.5 }),
+    );
+  });
+
+  it("re-binds region click and drag handlers to the new RegionsPlugin instance after ready", () => {
+    const onSelect = vi.fn();
+    const onTimingChange = vi.fn();
+    const { rerender } = customRender(
+      React.createElement(WaveformTimeline, {
+        mediaType: "movie",
+        mediaId: 101,
+        cues: sampleCues,
+        selectedIndex: 0,
+        onSelect,
+        onTimingChange,
+      }),
+    );
+
+    act(() => {
+      mockState.waveSurfers[0].emit("ready");
+    });
+
+    rerender(
+      React.createElement(WaveformTimeline, {
+        mediaType: "movie",
+        mediaId: 202,
+        cues: sampleCues,
+        selectedIndex: 0,
+        onSelect,
+        onTimingChange,
+      }),
+    );
+
+    act(() => {
+      mockState.waveSurfers[1].emit("ready");
+    });
+
+    // Old plugin instance listeners were detached.
+    const stopOld = vi.fn();
+    mockState.regionsList[0].emit(
+      "region-clicked",
+      { id: "cue-2" },
+      { stopPropagation: stopOld },
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // New plugin instance receives click and timing updates.
+    const stopNew = vi.fn();
+    mockState.regionsList[1].emit(
+      "region-clicked",
+      { id: "cue-2" },
+      { stopPropagation: stopNew },
+    );
+    expect(stopNew).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(1);
+
+    mockState.regionsList[1].emit("region-updated", {
+      id: "cue-1",
+      start: 1.25,
+      end: 3.75,
+    });
+    expect(onTimingChange).toHaveBeenCalledWith(0, 1250, 3750);
   });
 });

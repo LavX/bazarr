@@ -32,6 +32,7 @@ class IdentityHints:
     """What a kind knows about an item or a group without parsing a file name. A folder kind gives none."""
 
     title: Optional[str] = None
+    original_title: Optional[str] = None
     year: Optional[int] = None
     season: Optional[int] = None
     episode: Optional[int] = None
@@ -82,6 +83,8 @@ class Listing:
     ambiguous_paths: set = field(default_factory=set)
     unmapped: int = 0
     unavailable: int = 0
+    #: Local paths rejected with EACCES or EPERM during discovery.
+    permission_denied: list = field(default_factory=list)
 
     def __iter__(self):
         return iter(self.files)

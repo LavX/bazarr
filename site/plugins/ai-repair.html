@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Subtitle Repair - Bazarr+ Plugins</title>
+  <meta name="description" content="Official AI Subtitle Repair plugin v0.1.0 for Bazarr+. Fix Whisper ASR hallucinations, OCR look-alikes, punctuation, line wrapping, and proper noun misspellings with optional Per-Title Context Memory and verified 3-column Altered Carbon S01E03 benchmarks.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/ai-repair.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI Subtitle Repair - Bazarr+ Plugins">
+  <meta property="og:description" content="Zero-network subtitle post-processor fixing Whisper ASR hallucinations, OCR errors, and proper noun misspellings via your configured AI Translator back ends.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/ai-repair.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ AI Subtitle Repair plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AI Subtitle Repair - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Zero-network subtitle post-processor fixing Whisper ASR hallucinations, OCR errors, and proper noun misspellings in Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "AI Subtitle Repair",
+        "item": "https://lavx.github.io/bazarr/plugins/ai-repair.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "AI Subtitle Repair Plugin",
+    "description": "Zero-network AI Subtitle Repair post-processor for Bazarr+ with 3-column Bare Whisper vs AI Repair vs Context Memory benchmarks and 10-title edit matrix.",
+    "url": "https://lavx.github.io/bazarr/plugins/ai-repair.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>AI Subtitle Repair</span>
+    </nav>
+    <h1>AI Subtitle Repair <span class="badge-new" aria-label="Version 0.1.0">v0.1.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">A zero-network subtitle post-processor that repairs speech-to-text hallucinations, OCR look-alike errors (<code>l/I/1</code>, <code>rn/m</code>), broken punctuation, line wrapping, and phonetic proper-noun misspellings while keeping timestamps and ASS/SRT tags intact. It calls through your existing <a href="ai-translator.html">AI Subtitle Translator</a> back ends via <code>host.ai_transform.v1</code> and optionally queries <a href="context-memory.html">Per-Title Context Memory</a> for canonical names, teams, venues, and jargon.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Post-Processor (<code>bazarr.post_processor.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.0</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker (<code>pysubs2==1.9.1</code>)</dd></div>
+        <div><dt>Permissions</dt><dd>None (zero network, zero <code>data_dir</code>)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_repair" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="whisper.html">WhisperAI</a>
+        <a class="plugin-pill" href="context-memory.html">Per-Title Context Memory</a>
+        <a class="plugin-pill" href="ai-translator.html">AI Subtitle Translator</a>
+        <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
+      </div>
+
+      <h2 id="profiles">Repair profiles and configuration</h2>
+      <p>Run AI Subtitle Repair on demand from any subtitle row's <strong>Tools</strong> menu (including a dry-run diff preview before writing), in bulk from batch operations, or automatically inside <a href="workflow.html">Subtitle Workflows</a>.</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting / Profile</th><th>Default</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Use Per-Title Context Memory</strong></td><td><code>true</code></td><td>Queries <code>context_memory.v1</code> via <code>host.plugins.v1</code> when installed to inject canonical spellings without translating into another language. Degrades silently when Context Memory is not installed.</td></tr>
+            <tr><td><strong>ASR Cleanup</strong> (<code>asr_cleanup</code>)</td><td>Default profile</td><td>Fixes speech-to-text punctuation, capitalization, sentence boundaries, and phonetic proper-noun errors from <a href="whisper.html">WhisperAI</a>.</td></tr>
+            <tr><td><strong>Whisper Hallucination Cleanup</strong></td><td>Preset</td><td>Detects and strips repeat loops and silence phantom phrases produced by speech-to-text models.</td></tr>
+            <tr><td><strong>OCR Cleanup</strong> (<code>ocr_cleanup</code>)</td><td>Preset</td><td>Repairs bitmap OCR look-alikes, broken diacritics, and stray punctuation from PGS/VobSub tracks.</td></tr>
+            <tr><td><strong>Formatting and Timing</strong> / <strong>Comprehensive</strong></td><td>Presets</td><td>Balances line wrapping, CPS pacing, and full multi-pass cleanup while shielding inline styling tags.</td></tr>
+            <tr><td><strong>Connection / Model Override</strong></td><td>Host default</td><td>Follows your AI Subtitle Translator priority order by default, or pins a dedicated fast model just for repair.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note">
+        <strong>Runtime slow-batch advisory:</strong> For long ASR and sports tracks (1,000+ cues), fast non-reasoning models are strongly recommended. Live telemetry measures batch throughput (for example <strong>1.59s/batch</strong> on fast flash models) and surfaces a runtime advisory if a reasoning-heavy model stalls batch latency.
+      </div>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">AI Subtitle Repair - Settings, repair profiles, and Context Memory toggle</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/ai-repair-settings.webp">
+          <img src="../screenshots/plugins/ai-repair-settings.png" alt="AI Subtitle Repair settings page showing Connection and Model Override pickers, Use Per-Title Context Memory toggle, Repair Profile presets, and cleanup switches" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="benchmarks">Benchmarks</h2>
+      <p>Across 10 diverse full titles (5,720 cues, 7 source languages), AI Subtitle Repair paired with Per-Title Context Memory recovered canonical character, franchise, and team spellings (such as <code>Bancroft</code>, <code>Kovacs</code>, <code>Laurens</code>, <code>Niander Wallace</code>, <code>Sisi</code>, and <code>San Jose Sharks</code>) that bare Whisper and unguided repair left mangled.</p>
+
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#whisper-and-repair">
+          <strong>3-Column Whisper vs AI Repair Diffs</strong>
+          <span>Full Altered Carbon S01E03 comparison showing Bare Whisper, AI Repair (No CM), and AI Repair (With CM) cue by cue.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title Stage 2 Edit &amp; Speed Matrix</strong>
+          <span>Measured edit counts, wall-clock speeds, and notable context-driven fixes across 7 languages.</span>
+        </a>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="whisper.html">
+          <strong>WhisperAI</strong>
+          <span>Generate local or GPU speech-to-text subtitles that AI Subtitle Repair cleans into broadcast-ready SRTs.</span>
+        </a>
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Supply verified cast names, teams, venues, and jargon to AI Subtitle Repair automatically.</span>
+        </a>
+        <a class="crosslink-card" href="workflow.html">
+          <strong>Subtitle Workflows</strong>
+          <span>Chain <code>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</code> automatically with conditional gates.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/subtitle-processing.html">
+          <strong>Guide: Subtitle Processing</strong>
+          <span>Sync, OCR, embedded track tools, and post-processing workflows in Bazarr+.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="context-sources.html">&larr; External Context Sources</a>
+        <a href="workflow.html">Subtitle Workflows &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

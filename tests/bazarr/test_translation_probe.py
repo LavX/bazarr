@@ -766,9 +766,20 @@ def test_a_request_timeout_before_usage_returns_a_clear_timeout_message(app_serv
     assert "within 45 seconds" in result["message"]
 
 
+@pytest.mark.parametrize(
+    ("backend_type", "model", "destination"),
+    [
+        ("openrouter", "z-ai/glm-5.3-flash", "https://openrouter.ai"),
+        (
+            "gemini",
+            "gemini-3.1-flash-lite",
+            "https://generativelanguage.googleapis.com",
+        ),
+    ],
+)
 @pytest.mark.parametrize("configured_limit", [None, 8000, 0, 250])
 def test_openrouter_probe_clamps_max_tokens_to_probe_output_limit(
-    monkeypatch, configured_limit
+    monkeypatch, backend_type, model, destination, configured_limit
 ):
     from subtitles.tools.translate.runtime import probe, workers
     from subtitles.tools.translate.runtime.settings_service import ProbeRequest
@@ -787,10 +798,10 @@ def test_openrouter_probe_clamps_max_tokens_to_probe_output_limit(
         request = ProbeRequest(
             instance_id=1,
             connection_id=2,
-            backend_type="openrouter",
-            model="z-ai/glm-5.3-flash",
+            backend_type=backend_type,
+            model=model,
             values=values,
-            destinations=frozenset({"https://openrouter.ai"}),
+            destinations=frozenset({destination}),
             input_token_limit=4096,
             output_token_limit=512,
             timeout_seconds=30.0,

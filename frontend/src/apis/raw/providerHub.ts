@@ -257,21 +257,21 @@ class ProviderHubApi extends BaseApi {
 
   async uninstall(providerId: string) {
     const response = await this.delete<ProviderHubJobRef>(
-      `/installations/${providerId}`,
+      `/installations/${encodeURIComponent(providerId)}`,
     );
     return response.data;
   }
 
   async repair(providerId: string) {
     const response = await this.postRaw<ProviderHubJobRef>(
-      `/installations/${providerId}/repair`,
+      `/installations/${encodeURIComponent(providerId)}/repair`,
     );
     return response.data;
   }
 
   async test(providerId: string) {
     const response = await this.postRaw<ProviderHubTestResult>(
-      `/providers/${providerId}/test`,
+      `/providers/${encodeURIComponent(providerId)}/test`,
     );
     return response.data;
   }

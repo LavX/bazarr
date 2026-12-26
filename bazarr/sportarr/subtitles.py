@@ -745,6 +745,29 @@ def save_sports_subtitle(
             outcome.refresh(candidate, database, cancel)
             return outcome.finish()
     try:
+        from provider_hub.hooks.events import (
+            enqueue_post_download_events,
+            serialize_file_version,
+        )
+        from subtitles.tools.subsync_engines import subtitle_source_version
+
+        enqueue_post_download_events(
+            media_type="sports",
+            item_id=context.event_id,
+            subtitle_path=saved[0].storage_path,
+            language=result.language_code.split(":")[0],
+            hi=bool(subtitle.language.hi),
+            forced=bool(subtitle.language.forced),
+            provider=result.provider,
+            percent_score=round(result.score * 100 / MAX_SCORES["movie"], 2),
+            is_upgrade=bool(is_upgrade),
+            is_manual=bool(is_manual),
+            profile_id=context.profile_id,
+            arr_instance_id=context.arr_instance_id,
+            source_version=serialize_file_version(
+                subtitle_source_version(context.mapped_path)
+            ),
+        )
         trigger_saved(
             profile_operation,
             saved[0].storage_path,
