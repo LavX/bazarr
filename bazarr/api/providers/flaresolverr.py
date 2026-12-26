@@ -31,7 +31,7 @@ class ProvidersFlareSolverr(Resource):
     @api_ns_providers_flaresolverr.response(200, "Success")
     @api_ns_providers_flaresolverr.response(401, "Not Authenticated")
     def post(self):
-        """Look for a FlareSolverr container next to Bazarr again
+        """Look for a FlareSolverr or Trawl container next to Bazarr again
 
         Reports what answered. It never writes the setting."""
         return {"data": flaresolverr_status(settings, refresh=True)}
@@ -44,7 +44,7 @@ class ProvidersFlareSolverrTest(Resource):
     @api_ns_providers_flaresolverr.response(200, "Success")
     @api_ns_providers_flaresolverr.response(401, "Not Authenticated")
     def post(self):
-        """Test a FlareSolverr address, typed or saved
+        """Test a FlareSolverr or Trawl address, typed or saved
 
         Body: {"url": "<address>"}, as JSON or as a form field. Answers with ok, a code (ok, not_flaresolverr, unreachable,
         timeout, tls, invalid_address), a short message, the version when it answered and the source

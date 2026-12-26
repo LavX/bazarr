@@ -242,6 +242,7 @@ python3 docker/supervisor.py --config ./data
 ### OpenSubtitles.org and FlareSolverr Leases
 - The native **OpenSubtitles.org** Subtitle Hub plugin scrapes in-process using `ai-cloudscraper` with inline Anubis solving (no VIP account or XML-RPC key needed).
 - Configure a global FlareSolverr address once under **Subtitle Hub > My Providers > FlareSolverr** (`FLARESOLVERR_URL`) or install managed **FlareSolverr** in **Plugin Hub** (`BAZARR_MANAGED_CONTAINERS=true`). Bazarr+ shares leases across all 9 FlareSolverr-capable official providers plus third-party `flaresolverr.v1` plugins using precedence: per-provider override > global URL > managed lease. See [`docs/managed-services.md`](docs/managed-services.md).
+- [Trawl](https://github.com/germondai/trawl) works in place of FlareSolverr: enter its address (`http://trawl:8191/v1`) in the same field or in `FLARESOLVERR_URL`.
 
 ### Security Hardening & Credential Scrubbing
 - AES encryption at rest (`secret_store`) for all stored keys, keys auto-migrated and rotatable.
