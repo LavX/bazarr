@@ -4,6 +4,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
+import json
 from typing import Optional
 
 from sqlalchemy import select, text
@@ -54,6 +55,10 @@ class SourceItemContext:
     )
     parsed_title: Optional[str] = None
     group_parsed_title: Optional[str] = None
+    original_title: Optional[str] = None
+    alternative_titles: tuple[str, ...] = ()
+    group_original_title: Optional[str] = None
+    group_alternative_titles: tuple[str, ...] = ()
 
     def same_item(self, current):
         """SQLite may reuse the integer id of a deleted item."""
@@ -76,6 +81,21 @@ def _year(value):
         return int(str(value)[:4]) if value else None
     except ValueError:
         return None
+
+
+def _parse_alternative_titles(value) -> tuple[str, ...]:
+    if not value:
+        return ()
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            return ()
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(
+        item.strip() for item in value if isinstance(item, str) and item.strip()
+    )
 
 
 def _provider_title(item):
@@ -162,6 +182,18 @@ def _context_for_item(item, target):
         source_name=source.name if source is not None else None,
         parsed_title=item.parsed_title,
         group_parsed_title=group.parsed_title if group is not None else None,
+        original_title=getattr(item, "original_title", None),
+        alternative_titles=_parse_alternative_titles(
+            getattr(item, "alternative_titles", None)
+        ),
+        group_original_title=getattr(group, "original_title", None)
+        if group is not None
+        else None,
+        group_alternative_titles=_parse_alternative_titles(
+            getattr(group, "alternative_titles", None)
+        )
+        if group is not None
+        else (),
     )
 
 

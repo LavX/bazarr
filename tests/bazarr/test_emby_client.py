@@ -91,7 +91,7 @@ def test_collection_requests_premiere_date(http_fixture):
         assert listing.complete and listing.items["12"]["PremiereDate"] == premiere
         assert client.lookup_item_ids(("12",)) == {"12"}
     listed, lookup = [parse_qs(urlsplit(record["path"]).query) for record in records]
-    assert listed["Fields"] == ["Path,ProviderIds,PremiereDate"]
+    assert listed["Fields"] == ["Path,ProviderIds,OriginalTitle,PremiereDate"]
     assert "Fields" not in lookup
 
 

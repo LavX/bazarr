@@ -9,7 +9,7 @@ PAGE_SIZE = 500
 LOOKUP_SIZE = 100
 _MAX_PAGES = 20_000
 # Episode indexes, SeriesId, production year and premiere date are base DTO fields.
-_FIELDS = "Path,ProviderIds"
+_FIELDS = "Path,ProviderIds,OriginalTitle"
 
 
 def item_id(value):

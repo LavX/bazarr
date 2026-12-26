@@ -1544,6 +1544,8 @@ def _carried_settings(directory, decisions, state, session):
             title=old.title,
             sort_title=old.sort_title,
             parsed_title=old.parsed_title,
+            original_title=old.original_title,
+            alternative_titles=old.alternative_titles,
             year=old.year,
             tvdb_id=old.tvdb_id,
             tmdb_id=old.tmdb_id,
@@ -1641,6 +1643,20 @@ def _identified(library, found):
     )
 
 
+def _preserve_existing_titles(row, values):
+    """Keep previously enriched titles when a media-server rescan keeps the same TMDB ID."""
+    if (
+        values.get("identity_source") == "media_server"
+        and values.get("tmdb_id")
+        and values.get("tmdb_id") == row.tmdb_id
+    ):
+        if not values.get("original_title") and row.original_title:
+            values["original_title"] = row.original_title
+        if not values.get("alternative_titles") and row.alternative_titles:
+            values["alternative_titles"] = row.alternative_titles
+    return values
+
+
 def _group_of(found, group_for_dir):
     return group_for_dir.get(found.group_key) if found.group_key is not None else None
 
@@ -1651,10 +1667,19 @@ def _server_identity_changed(row, hints):
     expected = {key: getattr(hints, key) for key in ("imdb_id", "tmdb_id", "tvdb_id")}
     if row.kind == "episode":
         expected.update(
-            episode_title=hints.title, season=hints.season, episode=hints.episode
+            episode_title=hints.title,
+            original_title=hints.original_title,
+            season=hints.season,
+            episode=hints.episode,
         )
     elif row.kind == "movie" and identify.has_provider_id(hints):
-        expected.update(title=hints.title, year=str(hints.year) if hints.year else None)
+        expected.update(
+            title=hints.title,
+            original_title=hints.original_title,
+            year=str(hints.year) if hints.year else None,
+        )
+    elif row.kind == "movie" and hints.original_title:
+        expected["original_title"] = hints.original_title
     elif row.kind == "sports_event":
         expected.update(event_date=hints.premiere_date)
     return any(
@@ -1671,7 +1696,7 @@ def _write_unchanged(
             (
                 row,
                 found,
-                _identified(library, found)
+                _preserve_existing_titles(row, _identified(library, found))
                 if _server_identity_changed(row, found.hints)
                 else {},
             )
@@ -1741,7 +1766,7 @@ def _write_repathed(
     prepared = []
     for row, found, handover in repathed:
         group_id = _group_of(found, group_for_dir) if grouped else None
-        identified = _identified(library, found)
+        identified = _preserve_existing_titles(row, _identified(library, found))
         prepared.append((row, found, handover, group_id, identified))
     if decisions.server:
         local = [entry for entry in prepared if not entry[2]]
@@ -1933,7 +1958,8 @@ def _write_path_only(
     library, decisions, group_for_dir, result, session, cancel, outer_releases
 ):
     pending = [
-        (row, found, _identified(library, found)) for row, found in decisions.path_only
+        (row, found, _preserve_existing_titles(row, _identified(library, found)))
+        for row, found in decisions.path_only
     ]
 
     def update(connection, row, found, identified):
@@ -2153,15 +2179,34 @@ def _identify_pending(
                 if found.hints.external_id
                 else {}
             )
+        _preserve_existing_titles(row, values)
+        missing_titles = (
+            not values.get("original_title")
+            and not row.original_title
+            and not values.get("alternative_titles")
+            and not row.alternative_titles
+        )
         if (
-            not values.get("poster")
-            and not row.poster
-            and values.get("tmdb_id")
+            values.get("tmdb_id")
             and library.content_kind == "movie"
+            and (
+                (not values.get("poster") and not row.poster)
+                or missing_titles
+                or values.get("tmdb_id") != row.tmdb_id
+            )
         ):
-            poster = identify.poster_for_tmdb("movie", values["tmdb_id"])
-            if poster:
-                values["poster"] = poster
+            enrichment = identify.tmdb_enrichment("movie", values["tmdb_id"])
+            identify.merge_tmdb_enrichment(
+                values,
+                enrichment,
+                current_title=values.get("title") or row.title,
+                existing_original=row.original_title
+                if values.get("tmdb_id") == row.tmdb_id
+                else None,
+                existing_alternatives=row.alternative_titles
+                if values.get("tmdb_id") == row.tmdb_id
+                else None,
+            )
         if row.kind == "episode" and not _EPISODE_STATE_FIELDS.isdisjoint(values):
             current = repository.get_item(row.id, session)
             if (
@@ -2180,23 +2225,34 @@ def _identify_pending(
     if library.content_kind == "movie":
         inserted_ids = {item_id for item_id, _ in inserted}
         for row in repository.library_items(library.id, session):
+            needs_inserted_enrichment = row.id in inserted_ids and (
+                not row.poster or not row.alternative_titles
+            )
+            missing_titles = not row.original_title and not row.alternative_titles
             if (
-                row.id in inserted_ids
-                and row.tmdb_id
-                and not row.poster
+                row.tmdb_id
+                and (needs_inserted_enrichment or missing_titles)
                 and row.identity_source != "user"
             ):
                 if cancel is not None:
                     cancel()
-                poster = identify.poster_for_tmdb("movie", row.tmdb_id)
-                if poster:
+                enrichment = identify.tmdb_enrichment("movie", row.tmdb_id)
+                updates = {}
+                identify.merge_tmdb_enrichment(
+                    updates,
+                    enrichment,
+                    current_title=row.title,
+                    existing_original=row.original_title,
+                    existing_alternatives=row.alternative_titles,
+                )
+                if updates:
                     with write_direct(session) as connection:
                         repository.update_item(
                             row.id,
                             connection,
                             owner_library_id=library.id,
                             only_automatic=True,
-                            poster=poster,
+                            **updates,
                         )
         for row in repository.pending_movies(library.id, session):
             if cancel is not None:
@@ -2290,12 +2346,31 @@ def _identify_pending(
                 )
         else:
             values = {}
-        if not values.get("poster") and not group.poster:
-            tmdb_id = values.get("tmdb_id") or group.tmdb_id
-            if tmdb_id:
-                poster = identify.poster_for_tmdb("show", tmdb_id)
-                if poster:
-                    values["poster"] = poster
+        tmdb_id = values.get("tmdb_id") or group.tmdb_id
+        tmdb_changed = bool(
+            values.get("tmdb_id") and values["tmdb_id"] != group.tmdb_id
+        )
+        missing_titles = (
+            not values.get("original_title")
+            and not group.original_title
+            and not values.get("alternative_titles")
+            and not group.alternative_titles
+        )
+        if tmdb_id and (
+            (not values.get("poster") and not group.poster)
+            or missing_titles
+            or tmdb_changed
+        ):
+            enrichment = identify.tmdb_enrichment("show", tmdb_id)
+            identify.merge_tmdb_enrichment(
+                values,
+                enrichment,
+                current_title=values.get("title") or group.title,
+                existing_original=None if tmdb_changed else group.original_title,
+                existing_alternatives=None
+                if tmdb_changed
+                else group.alternative_titles,
+            )
         if hints and hints.external_id:
             values["external_id"] = hints.external_id
         changes = {

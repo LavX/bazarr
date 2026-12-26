@@ -1356,6 +1356,8 @@ class TableSourceGroups(Base):
     title = mapped_column(Text, nullable=False)
     sort_title = mapped_column(Text, nullable=False)
     parsed_title = mapped_column(Text)
+    original_title = mapped_column(Text)
+    alternative_titles = mapped_column(Text)
     year = mapped_column(Text)
     # The show's own ids, never an episode's. tmdb_id is Text like table_movies.tmdbId.
     tvdb_id = mapped_column(Integer)
@@ -1468,6 +1470,8 @@ class TableSourceItems(Base):
     title = mapped_column(Text, nullable=False)
     sort_title = mapped_column(Text, nullable=False)
     parsed_title = mapped_column(Text)
+    original_title = mapped_column(Text)
+    alternative_titles = mapped_column(Text)
     # For a sports event, the season year, or the provider year when the event has no date.
     year = mapped_column(Text)
     episode_title = mapped_column(Text)

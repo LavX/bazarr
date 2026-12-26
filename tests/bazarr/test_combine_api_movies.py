@@ -117,6 +117,9 @@ for _mod, _obj in _patches.items():
     # the module under test imports its decorators.
     sys.modules[_mod] = _obj
 
+_module_isolation.ensure_package_stub("api", "bazarr", "api")
+_module_isolation.ensure_package_stub("api.movies", "bazarr", "api", "movies")
+
 # Drop any cached api.movies.movies_subtitles so the re-import below
 # resolves `authenticate` against the mocked api.utils, not the real one
 # loaded eagerly via api/__init__.py during an earlier test.
