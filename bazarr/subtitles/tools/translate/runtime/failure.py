@@ -19,6 +19,7 @@ Pure functions and small value types. Nothing here touches a database.
 
 from __future__ import annotations
 
+import errno
 import math
 from typing import Any
 
@@ -105,6 +106,54 @@ MESSAGES = {
     DESTINATION_CHANGED: "A subtitle for this language arrived while the translation ran, so nothing was written.",
     DESTINATION_IS_LINK: "The subtitle to write is a link, which a translation does not replace.",
 }
+
+# Filesystem write failures that retrying cannot fix without a host or permission change.
+_PERMANENT_PUBLISH_ERRNOS = frozenset(
+    code
+    for name in (
+        "EPERM",
+        "EACCES",
+        "EROFS",
+        "EISDIR",
+        "ENOTDIR",
+        "ENAMETOOLONG",
+        "ELOOP",
+    )
+    if (code := getattr(errno, name, None)) is not None
+)
+
+# Maximum consecutive publish attempts before a transient write failure ends the job.
+MAX_PUBLISH_ATTEMPTS = 5
+
+
+def is_permanent_publish_error(error: BaseException) -> bool:
+    """Whether a publication write failure is a permanent filesystem error."""
+    if isinstance(error, PermissionError):
+        return True
+    return isinstance(error, OSError) and error.errno in _PERMANENT_PUBLISH_ERRNOS
+
+
+def publish_failed_detail(error: BaseException) -> str:
+    """Short, path-free detail string for a publication failure."""
+    if isinstance(error, OSError) and error.strerror:
+        return f"{type(error).__name__}: {error.strerror}"
+    return type(error).__name__
+
+
+def publish_failed_permanent_message(error: BaseException) -> str:
+    reason = (
+        error.strerror
+        if isinstance(error, OSError) and error.strerror
+        else type(error).__name__
+    )
+    return f"The translation finished but the subtitle could not be written ({reason})."
+
+
+def publish_failed_exhausted_message(max_attempts: int = MAX_PUBLISH_ATTEMPTS) -> str:
+    return (
+        "The translation finished but the subtitle could not be written "
+        f"after {max_attempts} attempts."
+    )
 
 
 class AttemptFailure(Exception):

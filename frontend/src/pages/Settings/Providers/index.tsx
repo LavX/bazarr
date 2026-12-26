@@ -259,7 +259,11 @@ const AntiCaptchaSection: FunctionComponent = () => (
         label="Account Key"
         settingKey="settings-anticaptcha-anti_captcha_key"
       />
-      <Anchor href="http://getcaptchasolution.com/eixxo1rsnw">
+      <Anchor
+        href="https://anti-captcha.com"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         Anti-Captcha.com
       </Anchor>
       <Message>Link to subscribe</Message>
@@ -273,7 +277,13 @@ const AntiCaptchaSection: FunctionComponent = () => (
         label="Password"
         settingKey="settings-deathbycaptcha-password"
       />
-      <Anchor href="https://www.deathbycaptcha.com">DeathByCaptcha.com</Anchor>
+      <Anchor
+        href="https://www.deathbycaptcha.com"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        DeathByCaptcha.com
+      </Anchor>
       <Message>Link to subscribe</Message>
     </CollapseBox>
     <CollapseBox
@@ -281,7 +291,13 @@ const AntiCaptchaSection: FunctionComponent = () => (
       on={(value) => value === "captchaai"}
     >
       <Password label="API Key" settingKey="settings-captchaai-captchaai_key" />
-      <Anchor href="https://captchaai.com">CaptchaAI.com</Anchor>
+      <Anchor
+        href="https://captchaai.com"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        CaptchaAI.com
+      </Anchor>
       <Message>Link to subscribe</Message>
     </CollapseBox>
     <CollapseBox
@@ -292,7 +308,13 @@ const AntiCaptchaSection: FunctionComponent = () => (
         label="API Key"
         settingKey="settings-twocaptcha-twocaptcha_key"
       />
-      <Anchor href="https://2captcha.com">2Captcha.com</Anchor>
+      <Anchor
+        href="https://2captcha.com"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        2Captcha.com
+      </Anchor>
       <Message>Link to subscribe</Message>
     </CollapseBox>
   </Stack>

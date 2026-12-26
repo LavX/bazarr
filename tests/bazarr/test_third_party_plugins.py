@@ -660,3 +660,244 @@ def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_s
     assert installed["source_id"] == "community_b"
     assert wiped == [("detached_tr", False)]
     assert ensured == ["detached_tr"]
+
+
+def test_local_same_version_reinstall_and_replace_preserves_settings(
+    isolated_hub, monkeypatch
+):
+    from provider_hub import plugin_host, service
+    from provider_hub.state import load_state, mutate_state
+    from subtitles.tools.translate.runtime import legacy_migration, plugin_update
+
+    monkeypatch.setattr(
+        legacy_migration, "settle_legacy_selection", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(plugin_update, "bring_up_to_date", lambda *a, **kw: None)
+
+    fixed_source = {"type": "local", "commit": "0" * 40}
+
+    def build_pkg(version: str, marker: str):
+        payloads = {
+            "custom_translator.py": (
+                "from bazarr_plugin_sdk.translator.v1 import TranslatorPlugin\n"
+                f"MARKER = {marker!r}\n"
+                "class CommunityTranslator(TranslatorPlugin):\n"
+                "    def describe(self):\n"
+                "        return {'backend_types': ['custom']}\n"
+                "    async def translate(self, request, ctx):\n"
+                "        return {'lines': request['lines']}\n"
+            ).encode("utf-8")
+        }
+        manifest, _ = _translator_manifest(
+            plugin_id="dev_local_tr", version=version, files=payloads
+        )
+        manifest["source"] = dict(fixed_source)
+        return manifest, _make_zip(manifest, payloads)
+
+    monkeypatch.setattr(plugin_host, "_config_dir", lambda: isolated_hub.tmp_path)
+    m1, pkg1 = build_pkg("0.1.0", "first")
+    d1 = service.local_install_consent(pkg1)["digest"]
+    first = service.stage_install_local(pkg1, consent_digest=d1, replace=True)
+    assert first["active_version"] == "0.1.0"
+    assert m1["bundle_sha256"][:12] in first["active_path"]
+
+    # Persist user settings in both the installation row and plugin_settings JSON.
+    mutate_state(
+        lambda state: state["installations"]["dev_local_tr"].update(
+            {"config": {"custom_opt": "keep-me"}}
+        )
+    )
+    plugin_host.write_stored("dev_local_tr", {"tone": "neutral"})
+
+    # Same version and same 40-zero commit, edited file (different bundle_sha256).
+    m2, pkg2 = build_pkg("0.1.0", "second")
+    assert m2["bundle_sha256"] != m1["bundle_sha256"]
+    d2 = service.local_install_consent(pkg2)["digest"]
+    replaced = service.stage_install_local(pkg2, consent_digest=d2, replace=True)
+    assert replaced["active_version"] == "0.1.0"
+    assert replaced["active_path"] != first["active_path"]
+    assert m2["bundle_sha256"][:12] in replaced["active_path"]
+    assert "second" in (
+        Path(replaced["active_path"]) / "custom_translator.py"
+    ).read_text(encoding="utf-8")
+    stored_row = load_state()["installations"]["dev_local_tr"]
+    assert stored_row["config"] == {"custom_opt": "keep-me"}
+    assert json.loads(
+        plugin_host.settings_path("dev_local_tr").read_text(encoding="utf-8")
+    ) == {"tone": "neutral"}
+
+    # Uninstall then re-upload edited build at the same version succeeds.
+    assert service.remove_installation("dev_local_tr", keep_data=True) is True
+    m3, pkg3 = build_pkg("0.1.0", "third")
+    d3 = service.local_install_consent(pkg3)["digest"]
+    reinstalled = service.stage_install_local(pkg3, consent_digest=d3, replace=True)
+    assert reinstalled["active_version"] == "0.1.0"
+    assert m3["bundle_sha256"][:12] in reinstalled["active_path"]
+
+    # Upgrade and downgrade with replace=True both succeed cleanly.
+    _m4, pkg4 = build_pkg("0.2.0", "newer")
+    up = service.stage_install_local(
+        pkg4, consent_digest=service.local_install_consent(pkg4)["digest"], replace=True
+    )
+    assert up["active_version"] == "0.2.0"
+    _m5, pkg5 = build_pkg("0.0.9", "older")
+    down = service.stage_install_local(
+        pkg5, consent_digest=service.local_install_consent(pkg5)["digest"], replace=True
+    )
+    assert down["active_version"] == "0.0.9"
+
+    # A stale unreferenced mismatched directory at the target leaf is cleaned up.
+    assert service.remove_installation("dev_local_tr", keep_data=False) is True
+    stale_dir = Path(reinstalled["active_path"])
+    (stale_dir / "custom_translator.py").write_text("corrupted", encoding="utf-8")
+    recovered = service.stage_install_local(
+        pkg3, consent_digest=service.local_install_consent(pkg3)["digest"], replace=True
+    )
+    assert "third" in (
+        Path(recovered["active_path"]) / "custom_translator.py"
+    ).read_text(encoding="utf-8")
+
+
+def test_local_subtitle_provider_replace_preserves_enabled_and_config(
+    isolated_hub, monkeypatch
+):
+    from plugin_platform_helpers import provider_manifest_v2
+    from provider_hub import registry, service
+    from provider_hub.kinds import subtitle_provider as sp_kind
+    from provider_hub.state import load_state, mutate_state
+
+    enabled_list: list[str] = []
+
+    def fake_set_enabled(pid: str, enabled: bool) -> bool:
+        if enabled and pid not in enabled_list:
+            enabled_list.append(pid)
+        elif not enabled and pid in enabled_list:
+            enabled_list.remove(pid)
+        return True
+
+    monkeypatch.setattr(sp_kind, "set_bazarr_provider_enabled", fake_set_enabled)
+    monkeypatch.setattr(sp_kind, "bazarr_enabled_providers", lambda: list(enabled_list))
+
+    def build_sub(marker: str):
+        code = (
+            "from subliminal_patch.providers import Provider\n"
+            f"MARKER = {marker!r}\n"
+            "class LocalSubProvider(Provider):\n"
+            "    languages = set()\n"
+            "    video_types = ()\n"
+            "    def initialize(self): pass\n"
+            "    def terminate(self): pass\n"
+            "    def query(self, *a, **k): return []\n"
+            "    def list_subtitles(self, video, languages): return []\n"
+            "    def download_subtitle(self, subtitle): pass\n"
+        ).encode("utf-8")
+        manifest = provider_manifest_v2(
+            "local_rep_sub", "0.1.0", file_payloads={"provider.py": code}
+        )
+        manifest["source"] = {"type": "local", "commit": "0" * 40}
+        return _make_zip(manifest, {"provider.py": code}, manifest_name="provider.json")
+
+    try:
+        pkg1 = build_sub("v1")
+        service.stage_install_local(pkg1, replace=True)
+        assert "local_rep_sub" in enabled_list
+        mutate_state(
+            lambda state: state["installations"]["local_rep_sub"].update(
+                {"config": {"user_note": "keep"}}
+            )
+        )
+
+        pkg2 = build_sub("v2")
+        replaced = service.stage_install_local(pkg2, replace=True)
+        assert "local_rep_sub" in enabled_list
+        assert load_state()["installations"]["local_rep_sub"]["config"] == {
+            "user_note": "keep"
+        }
+        assert "v2" in (Path(replaced["active_path"]) / "provider.py").read_text(
+            encoding="utf-8"
+        )
+
+        # When disabled before replace, it stays disabled after replace.
+        enabled_list.clear()
+        pkg3 = build_sub("v3")
+        service.stage_install_local(pkg3, replace=True)
+        assert "local_rep_sub" not in enabled_list
+    finally:
+        registry.unregister_provider_class("local_rep_sub")
+
+
+def test_plugins_local_route_parses_replace_flag(tmp_path, monkeypatch):
+    from flask import Flask
+
+    from api import api_bp, password_confirm
+    from app.config import settings
+    from provider_hub import consent, jobs as hub_jobs, service
+    from provider_hub.kinds import translator as translator_kind
+
+    monkeypatch.setitem(settings.auth, "type", None)
+    monkeypatch.setitem(settings.auth, "apikey", "test-api-key")
+    monkeypatch.setitem(settings.general, "flask_secret_key", "test-secret")
+    monkeypatch.setattr(password_confirm, "password_confirmation_live", lambda: True)
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json"))
+    )
+    uploads_dir = tmp_path / "uploads"
+    monkeypatch.setattr(service, "local_package_uploads_dir", lambda: uploads_dir)
+    translator_kind.register_translator_kind()
+    monkeypatch.setattr(consent, "sandbox_status", lambda: {})
+
+    manifest, payloads = _translator_manifest(
+        plugin_id="api_replace_plugin", omit_source=True
+    )
+    package = _make_zip(manifest, payloads, manifest_name="plugin.json")
+    digest = service.local_install_consent(package)["digest"]
+
+    queued: list[tuple[str | None, bool]] = []
+    monkeypatch.setattr(
+        hub_jobs,
+        "queue_install_local_plugin",
+        lambda path, filename=None, consent=None, replace=False: (
+            queued.append((consent, replace)) or "job-replace"
+        ),
+    )
+
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = "test-secret"
+    app.config["TESTING"] = True
+    app.register_blueprint(api_bp)
+    client = app.test_client()
+    headers = {"X-API-KEY": "test-api-key"}
+
+    for raw_value, expected in [
+        ("true", True),
+        ("1", True),
+        ("false", False),
+        ("0", False),
+    ]:
+        resp = client.post(
+            "/api/plugins/installations/local",
+            data={
+                "package": (io.BytesIO(package), "custom.zip"),
+                "consent": digest,
+                "replace": raw_value,
+            },
+            content_type="multipart/form-data",
+            headers=headers,
+        )
+        assert resp.status_code == 202
+        assert queued[-1] == (digest, expected)
+
+    before_bad = set(uploads_dir.iterdir()) if uploads_dir.exists() else set()
+    bad = client.post(
+        "/api/plugins/installations/local",
+        data={
+            "package": (io.BytesIO(package), "custom.zip"),
+            "consent": digest,
+            "replace": "maybe",
+        },
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert bad.status_code == 400
+    after_bad = set(uploads_dir.iterdir()) if uploads_dir.exists() else set()
+    assert after_bad == before_bad

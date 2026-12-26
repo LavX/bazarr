@@ -882,7 +882,7 @@ def test_a_schema_two_provider_update_asks_again_before_staging(
 
 @pytest.mark.parametrize(
     "manifest,expected_preview",
-    [(provider_manifest_v1, 404), (provider_manifest_v2, 200)],
+    [(provider_manifest_v1, 200), (provider_manifest_v2, 200)],
 )
 def test_a_provider_update_with_no_new_access_still_stages_without_consent(
     client,
@@ -1778,3 +1778,291 @@ def test_oci_and_archive_permissions_stay_declared_in_summary_and_update_delta(
         {"name": "data_dir", "mark": "declared"},
         {"name": "network", "mark": "declared"},
     ]
+
+
+def test_update_delta_requires_consent_for_added_external_requirements(
+    world, monkeypatch
+):
+    from provider_hub import service
+    from provider_hub.consent import delta_text
+
+    old = _plugin("addon", "1.0.0", requires=["host.media.v1"])
+    same = _plugin("addon", "1.1.0", requires=["host.media.v1"])
+    _update_world(world, old, same)
+    unchanged = _delta()
+    assert unchanged["needs_consent"] is False
+    assert unchanged["added"]["external_requirements"] == []
+
+    # Self-provided capabilities do not count as new external requirements.
+    self_provided = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "addon.self.v1"],
+        provides=["addon.self.v1"],
+    )
+    _update_world(world, old, self_provided)
+    assert _delta()["needs_consent"] is False
+    assert _delta()["added"]["external_requirements"] == []
+
+    # Adding a host capability or non-host requirement triggers consent and updates digest.
+    added_manifest = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "llm.openai.v1", "host.events.v1"],
+    )
+    _update_world(world, old, added_manifest)
+    delta = _delta()
+    assert delta["needs_consent"] is True
+    assert delta["added"]["external_requirements"] == [
+        "host.events.v1",
+        "llm.openai.v1",
+    ]
+    assert delta["digest"] != unchanged["digest"]
+    text = delta_text(delta)
+    assert "host.events.v1" in text and "llm.openai.v1" in text
+
+    different_manifest = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "host.jobs.v1"],
+    )
+    _update_world(world, old, different_manifest)
+    assert _delta()["digest"] != delta["digest"]
+
+    _update_world(world, old, added_manifest)
+    staged = []
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
+    refused = service.apply_update("addon")
+    assert staged == []
+    assert "host.events.v1" in refused["last_error"]
+    service.apply_update("addon", consent_digest=delta["digest"])
+    assert staged == ["1.1.0"]
+
+
+def test_update_delta_and_summary_cover_schema1_legacy_capability_flags(
+    world, monkeypatch
+):
+    from provider_hub import service
+    from provider_hub.closure import Closure, Member
+    from provider_hub.consent import delta_text, install_summary
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+
+    v1_plain = provider_manifest_v1("legacysub", "1.0.0")
+    v1_same = provider_manifest_v1("legacysub", "1.1.0")
+    _update_world(world, v1_plain, v1_same)
+    unchanged = service.update_consent("legacysub")
+    assert unchanged is not None
+    assert unchanged["needs_consent"] is False
+    assert unchanged["added"]["external_requirements"] == []
+
+    v1_flagged = provider_manifest_v1(
+        "legacysub",
+        "1.2.0",
+        host_workflow=True,
+        host_translation=True,
+        anti_captcha=True,
+    )
+    _update_world(world, v1_plain, v1_flagged)
+    delta = service.update_consent("legacysub")
+    assert delta is not None
+    assert delta["needs_consent"] is True
+    assert delta["added"]["external_requirements"] == [
+        "host.captcha.v1",
+        "host.plugins.v1",
+        "host.translation.v1",
+    ]
+    assert delta["digest"] != unchanged["digest"]
+    text = delta_text(delta)
+    assert "host.plugins.v1" in text and "host.captcha.v1" in text
+
+    staged = []
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
+    refused = service.apply_update("legacysub")
+    assert staged == []
+    assert "host.plugins.v1" in refused["last_error"]
+    service.apply_update("legacysub", consent_digest=delta["digest"])
+    assert staged == ["1.2.0"]
+
+    # Migrating a legacy flag to an equivalent schema-2 requires entry asks nothing new.
+    v1_wf = provider_manifest_v1("legacysub", "1.2.0", host_workflow=True)
+    v2_wf = provider_manifest_v2("legacysub", "2.0.0", requires=["host.plugins.v1"])
+    _update_world(world, v1_wf, v2_wf)
+    migrated = service.update_consent("legacysub")
+    assert migrated is not None
+    assert migrated["needs_consent"] is False
+    assert migrated["added"]["external_requirements"] == []
+
+    # install_summary reflects legacy flags in external_requirements and digest.
+    summary_plain = install_summary(
+        Closure(
+            members=[Member(_entry(v1_plain), parse_plugin_manifest(v1_plain), "root")]
+        ),
+        lambda src: {"id": src},
+    )
+    summary_wf = install_summary(
+        Closure(members=[Member(_entry(v1_wf), parse_plugin_manifest(v1_wf), "root")]),
+        lambda src: {"id": src},
+    )
+    assert summary_plain["external_requirements"] == []
+    assert summary_wf["external_requirements"] == ["host.plugins.v1"]
+    assert summary_wf["digest"] != summary_plain["digest"]
+
+
+def test_update_delta_requires_consent_for_added_ui_panels(world):
+    from provider_hub.consent import delta_text
+
+    ui_files = {"ui/index.html": "b" * 64}
+    base = _plugin("addon", "1.0.0", files=ui_files)
+    with_settings = _plugin(
+        "addon",
+        "1.1.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+        },
+    )
+    _update_world(world, base, with_settings)
+    delta_settings = _delta()
+    assert delta_settings["needs_consent"] is True
+    assert delta_settings["added"]["ui_panels"] == ["settings_panel"]
+    assert "settings_panel" in delta_text(delta_settings)
+
+    # Keeping the same panel asks nothing new.
+    _update_world(world, with_settings, with_settings | {"version": "1.1.1"})
+    unchanged = _delta()
+    assert unchanged["needs_consent"] is False
+    assert unchanged["added"]["ui_panels"] == []
+
+    # Adding a media_panel triggers consent and changes the digest.
+    with_both = _plugin(
+        "addon",
+        "1.2.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {"label": "Inspector", "media_types": ["movie"]},
+        },
+    )
+    _update_world(world, with_settings, with_both)
+    delta_media = _delta()
+    assert delta_media["needs_consent"] is True
+    assert delta_media["added"]["ui_panels"] == ["media_panel"]
+    assert delta_media["digest"] != unchanged["digest"]
+    assert "media_panel" in delta_text(delta_media)
+
+
+def test_update_delta_ui_panel_tokens_and_digest_compat(world):
+    from provider_hub.consent import delta_text
+
+    ui_files = {
+        "ui/index.html": "b" * 64,
+        "ui/page.html": "c" * 64,
+        "ui/widget.html": "d" * 64,
+    }
+    base = _plugin("addon", "1.0.0", files=ui_files)
+    legacy_one = _plugin(
+        "addon",
+        "1.1.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {"label": "Inspector", "media_types": ["movie"]},
+        },
+    )
+    legacy_four = _plugin(
+        "addon",
+        "1.1.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {
+                "label": "Inspector",
+                "media_types": ["movie", "series", "source", "sports"],
+            },
+        },
+    )
+    _update_world(world, base, legacy_one)
+    delta_one = _delta()
+    _update_world(world, base, legacy_four)
+    delta_four = _delta()
+    assert delta_one["added"]["ui_panels"] == ["media_panel", "settings_panel"]
+    assert delta_four["added"]["ui_panels"] == ["media_panel", "settings_panel"]
+    assert delta_four["digest"] == delta_one["digest"]
+
+    _update_world(world, legacy_one, legacy_four | {"version": "1.1.1"})
+    assert _delta()["needs_consent"] is False
+
+    with_extra_media = _plugin(
+        "addon",
+        "1.2.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {
+                "label": "Inspector",
+                "media_types": [
+                    "movie",
+                    "series",
+                    "source",
+                    "sports",
+                    "episode",
+                    "sports_event",
+                ],
+            },
+        },
+    )
+    _update_world(world, legacy_four, with_extra_media)
+    delta_extra = _delta()
+    assert delta_extra["needs_consent"] is True
+    assert delta_extra["added"]["ui_panels"] == [
+        "media_panel:episode",
+        "media_panel:sports_event",
+    ]
+    extra_text = delta_text(delta_extra)
+    assert "episode detail panel" in extra_text
+    assert "sports event detail panel" in extra_text
+
+    with_slots = _plugin(
+        "addon",
+        "1.3.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": with_extra_media["ui"]["media_panel"],
+            "pages": [{"id": "board", "label": "Board", "entry": "ui/page.html"}],
+            "widgets": [{"id": "stats", "label": "Stats", "entry": "ui/widget.html"}],
+        },
+    )
+    _update_world(world, with_extra_media, with_slots)
+    delta_slots = _delta()
+    assert delta_slots["needs_consent"] is True
+    assert delta_slots["added"]["ui_panels"] == [
+        "dashboard_widget:stats",
+        "page:board",
+    ]
+    slots_text = delta_text(delta_slots)
+    assert "dashboard widget (stats)" in slots_text
+    assert "sidebar page (board)" in slots_text
+
+    _update_world(world, with_slots, with_slots | {"version": "1.3.1"})
+    still_same = _delta()
+    assert still_same["needs_consent"] is False
+    assert still_same["added"]["ui_panels"] == []

@@ -1,6 +1,7 @@
 """Automatic provider selection for an immutable, owned sports file."""
 
 import ast
+import contextvars
 import inspect
 import logging
 import os
@@ -161,7 +162,12 @@ def _provider_result(
     # otherwise leak a slot permanently, and four of those would deadlock every
     # later sports search.
     try:
-        Thread(target=run, name="sports-provider-search", daemon=True).start()
+        Thread(
+            target=contextvars.copy_context().run,
+            args=(run,),
+            name="sports-provider-search",
+            daemon=True,
+        ).start()
         started = True
     finally:
         if not started:
@@ -339,6 +345,14 @@ def search_event(
                 pool.terminate()
                 raise OSError("Could not analyze sports video")
             candidate_sink = []
+            from provider_hub.capabilities import (
+                cancel_event_for,
+                host_search_context,
+                was_transcriber_attempted,
+            )
+            from subtitles.language_profiles import get_profile_plugin_options
+
+            attempted_transcriber_keys: set[tuple[str, str]] = set()
             if whisper_only:
                 selected = []
             else:
@@ -350,16 +364,25 @@ def search_event(
                 extra = (
                     {"fallback_allowed": fallback_allowed} if supports_fallback else {}
                 )
-                selected = _provider_result(
-                    video,
-                    language_set,
-                    pool,
-                    threshold,
-                    profile,
-                    cancel,
-                    candidate_sink=candidate_sink,
-                    **extra,
-                )
+                with host_search_context(
+                    is_upgrade=upgraded_from_id is not None,
+                    job_id=getattr(cancel, "job_id", None),
+                    cancel_event=cancel_event_for(check=cancel),
+                    attempted_transcriber_keys=attempted_transcriber_keys,
+                    profile_id=context.profile_id,
+                    profile_options=get_profile_plugin_options(profile),
+                    target_language=next(iter(language_set), None),
+                ):
+                    selected = _provider_result(
+                        video,
+                        language_set,
+                        pool,
+                        threshold,
+                        profile,
+                        cancel,
+                        candidate_sink=candidate_sink,
+                        **extra,
+                    )
             if (
                 not selected
                 and fallback_allowed
@@ -367,7 +390,9 @@ def search_event(
                 and not (code or "").endswith(":forced")
             ):
                 whisper_target = next(iter(language_set), None)
-                if whisper_target is not None:
+                if whisper_target is not None and not was_transcriber_attempted(
+                    attempted_transcriber_keys, context.mapped_path, whisper_target
+                ):
                     whisper_subs = whisper_fallback_subtitle(
                         video,
                         whisper_target,
@@ -376,6 +401,32 @@ def search_event(
                     )
                     if whisper_subs:
                         selected = whisper_subs
+            if not selected and upgraded_from_id is None:
+                try:
+                    from provider_hub.hooks.events import emit_plugin_event
+
+                    emit_plugin_event(
+                        "subtitle_missing",
+                        {
+                            "media_type": "sports",
+                            "id": context.event_id,
+                            "video_path": context.mapped_path,
+                            "language": str(code or "").split(":", 1)[0],
+                            "hi": str(code or "").endswith(":hi"),
+                            "forced": str(code or "").endswith(":forced"),
+                            "profile_id": context.profile_id,
+                            "arr_instance_id": context.arr_instance_id,
+                            "attempted_transcriber_keys": set(
+                                attempted_transcriber_keys
+                            ),
+                        },
+                    )
+                except Exception:
+                    logging.debug(
+                        "BAZARR Could not emit subtitle_missing event for sports event %s",
+                        context.event_id,
+                        exc_info=True,
+                    )
             if not selected and language is None and upgraded_from_id is None:
                 # Series and movies report this from generate_subtitles, which the
                 # sports path bypasses, so the "subtitles exist but only for another

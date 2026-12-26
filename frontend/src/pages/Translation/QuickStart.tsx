@@ -14,6 +14,7 @@ import {
 } from "@/apis/hooks/translation";
 import { StatusBadge } from "@/components/hub/StatusBadge";
 import type { TranslationEngine, TranslationState } from "@/types/translation";
+import { safeHttpUrl } from "@/utilities/url";
 import ConsentModal from "./ConsentModal";
 import { LEGACY_NOTE, LegacyMark, OfficialMark } from "./EnginePanel";
 import {
@@ -121,6 +122,7 @@ export const KeyStart: FunctionComponent<{
     return null;
   }
   const model = picked.type.fields.find((field) => field.key === "model");
+  const secretHelpUrl = safeHttpUrl(picked.secret.help_url);
   const keyLabel = `${picked.type.label} key`;
   const keyError = missing
     ? "Type the key first."
@@ -170,9 +172,9 @@ export const KeyStart: FunctionComponent<{
             {typeof model?.default === "string" && model.default
               ? `Starts with the ${model.default} model. You can change it later. `
               : ""}
-            {picked.secret.help_url && (
+            {secretHelpUrl && (
               <Anchor
-                href={picked.secret.help_url}
+                href={secretHelpUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 size="xs"

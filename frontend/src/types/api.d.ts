@@ -55,6 +55,7 @@ declare namespace Language {
     originalFormat: boolean | null;
     tag: string | undefined;
     combine?: CombineRule | null;
+    plugin_options?: Record<string, string> | null;
   }
 }
 

@@ -220,8 +220,15 @@ def shell_template():
         template.write_text(
             '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Bazarr+</title>\n  </head>\n'
             "  <body>\n    <noscript>You need to enable JavaScript to run this app.</noscript>\n"
-            '    <div id="root"></div>\n    <script>\n      try {\n'
-            "        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n"
+            '    <div id="root"></div>\n'
+            '    <script id="bazarr-server-inject" type="application/json">\n'
+            "      {{BAZARR_SERVER_INJECT | tojson | safe}}\n"
+            "    </script>\n"
+            "    <script>\n      try {\n"
+            '        const injectEl = document.getElementById("bazarr-server-inject");\n'
+            "        if (injectEl && injectEl.textContent) {\n"
+            "          window.Bazarr = JSON.parse(injectEl.textContent);\n"
+            "        }\n"
             "      } catch (error) {}\n    </script>\n  </body>\n</html>\n",
             encoding="utf-8",
         )
@@ -1225,7 +1232,11 @@ def test_the_real_application_refuses_a_foreign_host_everywhere(
 
 def _shell_payload(body):
     """The settings the shell was injected with, parsed out of the page."""
-    found = re.search(r"JSON\.parse\(`(.*)`\)", body, re.DOTALL)
+    found = re.search(
+        r'<script\s+id="bazarr-server-inject"\s+type="application/json">\s*(.*?)\s*</script>',
+        body,
+        re.DOTALL,
+    )
     assert found, "the page carries no injected payload"
     return json.loads(found.group(1))
 

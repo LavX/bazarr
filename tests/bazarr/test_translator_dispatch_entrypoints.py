@@ -623,6 +623,61 @@ def test_file_translation_carries_srt_markup_through_the_worker_and_preserves_ti
     assert media.source.read_text(encoding="utf-8") == source
 
 
+def test_file_translation_preserves_ass_positioning_overrides_and_partial_fallbacks(
+    env, media, monkeypatch
+):
+    r"""LavX/bazarr#1041: leading {\an8}/{\pos(...)} survive AI translation, including
+    simultaneous cues, inline italics, and untranslated partial fallback cues."""
+    import pysubs2
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings.translator, "translator_info", False)
+    source = (
+        "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}SIGN AT TOP\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nBottom dialogue.\n\n"
+        "3\n00:00:03,000 --> 00:00:04,000\n{\\an8}<i>Narrator on top</i>\n\n"
+        "4\n00:00:05,000 --> 00:00:06,000\n{\\pos(320,50)}<i>Two{\\r} ordinary.\n"
+    )
+    media.source.write_text(source, encoding="utf-8")
+    env.ai_engine()
+    env.scripts[PLUGIN] = {"*": [{"partial": [3]}]}
+    service = build_service(env, media)
+
+    assert service.translate() == str(media.dest)
+
+    after = pysubs2.load(media.dest, keep_html_tags=True)
+    assert [cue.text for cue in after] == [
+        r"{\an8}[fr] SIGN AT TOP",
+        "[fr] Bottom dialogue.",
+        r"{\an8}[fr] <i>Narrator on top</i>",
+        r"{\pos(320,50)}<i>Two</i> ordinary.",
+    ]
+    assert (after[0].start, after[0].end) == (after[1].start, after[1].end)
+
+
+def test_file_translation_leaves_non_srt_ass_format_untouched(env, media, monkeypatch):
+    import pysubs2
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings.translator, "translator_info", False)
+    ass_source = media.source.with_suffix(".ass")
+    ass_dest = media.dest.with_suffix(".ass")
+    subs = pysubs2.SSAFile()
+    subs.append(pysubs2.SSAEvent(start=1000, end=2000, text=r"{\an8}Sign"))
+    subs.save(str(ass_source), format_="ass")
+    env.ai_engine()
+
+    service = build_service(
+        env, media, source_srt_file=str(ass_source), dest_srt_file=str(ass_dest)
+    )
+    assert service.translate() == str(ass_dest)
+    loaded = pysubs2.load(str(ass_dest))
+    assert loaded.format == "ass"
+    assert [cue.text for cue in loaded] == ["[fr] Sign"]
+
+
 def test_file_translation_allows_a_complete_result_to_omit_a_formatting_only_cue(
     env, media, monkeypatch
 ):
@@ -1518,6 +1573,69 @@ def test_a_subtitle_that_cannot_be_written_leaves_the_job_awaiting_a_retry_and_s
     assert len(env.checkpoints()) == 1, "the batches wait for the retry"
     row = env.history(job)
     assert (row["status"], row["error_class"]) == ("awaiting_retry", "publish_failed")
+
+
+def test_a_permanent_publish_error_raises_non_retryable_failure_and_ends_the_job(
+    env, media, monkeypatch
+):
+    import errno as errno_mod
+    from subtitles.tools.translate.runtime import service
+
+    env.ai_engine()
+
+    def broken(*args, **kwargs):
+        raise PermissionError(errno_mod.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(service, "staged_subtitle_write", broken)
+    with pytest.raises(service.TranslationRuntimeError) as caught:
+        build_service(env, media).translate(job_id=None)
+    assert (
+        caught.value.reason,
+        caught.value.retry_later,
+        caught.value.retryable,
+    ) == ("publish_failed", False, False)
+    assert isinstance(caught.value.__cause__, PermissionError)
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
+
+
+def test_exhausted_transient_publish_failures_end_the_job_as_non_retryable(
+    env, media, monkeypatch
+):
+    import errno as errno_mod
+    from subtitles.tools.translate.runtime import failure as fail
+    from subtitles.tools.translate.runtime import service
+
+    env.ai_engine()
+
+    def broken(*args, **kwargs):
+        raise OSError(errno_mod.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "staged_subtitle_write", broken)
+    for _ in range(fail.MAX_PUBLISH_ATTEMPTS - 1):
+        with pytest.raises(service.TranslationRuntimeError) as caught:
+            build_service(env, media).translate(job_id=None)
+        assert (caught.value.reason, caught.value.retry_later) == (
+            "publish_failed",
+            True,
+        )
+        assert env.last_job().state == "awaiting_retry"
+
+    with pytest.raises(service.TranslationRuntimeError) as caught:
+        build_service(env, media).translate(job_id=None)
+    assert (
+        caught.value.reason,
+        caught.value.retry_later,
+        caught.value.retryable,
+    ) == ("publish_failed", False, False)
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
 
 
 class _EditsDuring:

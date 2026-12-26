@@ -95,7 +95,7 @@ def assert_safe_outbound(url: str) -> None:
 
 
 def resolve_safe_url(url: str, max_redirects: int = 5, timeout: float = 10.0) -> str:
-    """Walk the redirect chain via HEAD with SSRF validation at every hop.
+    """Walk the redirect chain with SSRF validation at every hop.
 
     The provider's HTTP client follows redirects automatically inside
     `download_subtitle()`, so a public advertised URL that 30x-redirects to
@@ -106,8 +106,9 @@ def resolve_safe_url(url: str, max_redirects: int = 5, timeout: float = 10.0) ->
 
     Behaviour:
       - input URL is validated by assert_safe_outbound first
-      - HEAD failure (connection error, timeout, etc.) returns the input URL
-        unchanged: cannot probe further, but the initial guard already passed
+      - HEAD failure (RequestException) or 405/501 falls back to a streamed
+        GET with allow_redirects=False (closed immediately without reading the
+        body); if the fallback also fails, raises UnsafeURLError (fail closed)
       - 30x without Location header is treated as unsafe (raises)
       - relative Location values are resolved via urljoin against the current
         URL before validation
@@ -118,19 +119,38 @@ def resolve_safe_url(url: str, max_redirects: int = 5, timeout: float = 10.0) ->
     current = url
     session = _get_walker_session()
     for _ in range(max_redirects):
+        response = None
         try:
             response = session.head(current, allow_redirects=False, timeout=timeout)
         except requests.RequestException:
-            # HEAD probe failed entirely. Cannot walk further.
-            # Caller's existing post-download guard remains as defense
-            # in depth.
-            return current
-        status = response.status_code
-        if status < 300 or status >= 400:
-            return current
-        location = response.headers.get("Location")
-        if not location:
-            raise UnsafeURLError(f"redirect at {current!r} missing Location header")
+            response = None
+        if response is None or response.status_code in (405, 501):
+            if response is not None:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+            try:
+                response = session.get(
+                    current,
+                    allow_redirects=False,
+                    stream=True,
+                    timeout=timeout,
+                )
+            except (AttributeError, requests.RequestException) as exc:
+                raise UnsafeURLError(
+                    f"unable to verify redirect chain for {current!r}"
+                ) from exc
+        try:
+            status = response.status_code
+            if status < 300 or status >= 400:
+                return current
+            location = response.headers.get("Location")
+            if not location:
+                raise UnsafeURLError(f"redirect at {current!r} missing Location header")
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
         next_url = urljoin(current, location)
         assert_safe_outbound(next_url)
         current = next_url

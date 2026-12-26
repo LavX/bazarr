@@ -730,3 +730,99 @@ it("defaults Jellyfin sports libraries to the sports content kind", async () => 
     "Sports",
   );
 });
+
+it.each(["jellyfin", "emby"] as const)(
+  "renders scan status and message on %s libraries",
+  async (kind) => {
+    const partialSource: MediaSource = {
+      ...source(kind),
+      libraries: [
+        {
+          ...movieLibrary,
+          last_scan_status: "partial",
+          last_scan_message:
+            "1 added, 0 changed, 0 removed, 1 file; 2 paths could not be read due to permissions",
+        },
+      ],
+    };
+    setup(kind, [partialSource]);
+    expect(await screen.findByText("Partial scan")).toBeVisible();
+    expect(
+      screen.getByText(/2 paths could not be read due to permissions/),
+    ).toBeVisible();
+  },
+);
+
+it("disables the scan button while a server source is scanning", async () => {
+  setup("jellyfin", [
+    {
+      ...source("jellyfin"),
+      scanning: true,
+      libraries: [{ ...movieLibrary, scanning: true }],
+    },
+  ]);
+  const scanButton = await screen.findByRole("button", {
+    name: "Scanning...",
+  });
+  expect(scanButton).toBeDisabled();
+});
+
+it("shows folder warnings when validating new server roots without blocking save", async () => {
+  const user = userEvent.setup();
+  setup("jellyfin");
+  server.use(
+    http.post(validationUrl, () =>
+      HttpResponse.json({
+        warnings: [
+          "This folder is not writable. Subtitles are written next to the media, or into the configured subfolder.",
+        ],
+      }),
+    ),
+    http.get(`${sourcesUrl}/server-libraries`, () =>
+      HttpResponse.json({
+        data: [
+          {
+            id: "movies",
+            name: "Cinema",
+            content_kind: "movie",
+            roots: [
+              { server_path: "/server/movies", local_path: "/local/movies" },
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  await screen.findByRole("region", { name: "Living room" });
+  await user.click(
+    screen.getByRole("button", { name: "Use as a library source" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(
+    await dialog.findByRole("combobox", { name: "Server library" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Cinema" }));
+  expect(await dialog.findByText(/This folder is not writable/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Add source" })).toBeEnabled();
+});
+
+it("shows folder warnings when editing existing server roots without blocking preview", async () => {
+  const user = userEvent.setup();
+  setup("jellyfin", [source("jellyfin")]);
+  server.use(
+    http.post(`${sourcesUrl}/12/libraries/6/roots/preview`, () =>
+      HttpResponse.json({
+        removed_items: 0,
+        warnings: ["This folder is not writable."],
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole("button", { name: "Edit roots" }));
+  const editDialog = within(await screen.findByRole("dialog"));
+  expect(
+    await editDialog.findByText("This folder is not writable."),
+  ).toBeVisible();
+  expect(
+    editDialog.getByRole("button", { name: "Preview changes" }),
+  ).toBeEnabled();
+});

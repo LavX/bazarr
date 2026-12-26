@@ -42,8 +42,15 @@ interface OpenRouterModel {
 function useOpenRouterModelDetails(modelId: string) {
   return useQuery({
     queryKey: ["openrouter", "models", modelId],
-    queryFn: async () => {
-      const response = await fetch("https://openrouter.ai/api/v1/models");
+    queryFn: async ({ signal }) => {
+      const response = await fetch("https://openrouter.ai/api/v1/models", {
+        signal,
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      });
+      if (!response.ok) {
+        throw new Error("Model details unavailable");
+      }
       const data = await response.json();
       // :nitro, :floor and :smartfast are routing shortcuts rather than models, so
       // they never appear in OpenRouter's model list. :smartfast is the one to watch

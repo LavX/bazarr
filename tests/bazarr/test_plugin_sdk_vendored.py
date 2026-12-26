@@ -402,3 +402,24 @@ def test_the_hosts_cancel_grace_exceeds_the_sdks_whole_cleanup_budget_with_a_mar
         sdk_budget,
         SessionLimits().cancel_grace,
     )
+
+
+def test_read_version_parses_literals_without_executing_code(tmp_path):
+    script = _load_script()
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text('__version__ = "1.2.3"\n', encoding="utf-8")
+    assert script.read_version(pkg) == "1.2.3"
+
+    (pkg / "__init__.py").write_text('__version__: str = "2.3.4"\n', encoding="utf-8")
+    assert script.read_version(pkg) == "2.3.4"
+
+    marker = tmp_path / "executed"
+    (pkg / "__init__.py").write_text(
+        f'__version__ = (__import__("pathlib").Path({str(marker)!r}).write_text("x") or "0.0.0")\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError):
+        script.read_version(pkg)
+    assert not marker.exists(), "read_version must never execute code"

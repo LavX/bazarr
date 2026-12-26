@@ -205,6 +205,7 @@ def test_oci_ai_harness_spec_and_managed_service_front_profile(tmp_path, monkeyp
     assert spec.tmpfs == (("/tmp", 512 * oci_module.MIB),)
     assert spec.memory_bytes == 1536 * oci_module.MIB
     assert spec.pids_limit == 256
+    assert spec.env["HARNESS_HOST"] == "0.0.0.0"
     assert "HARNESS_BEARER_TOKEN" not in spec.env
 
     from provider_hub import managed_services

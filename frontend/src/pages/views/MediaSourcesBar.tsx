@@ -41,6 +41,7 @@ import {
 } from "@/apis/raw/mediaSources";
 import ResponsiveMenu from "@/components/ResponsiveMenu";
 import InstanceFormModal from "@/pages/Settings/Connections/InstanceFormModal";
+import { SCAN_STATUS } from "@/pages/Settings/Connections/LibraryRows";
 import SourceFormModal, {
   type SourceEditor,
 } from "@/pages/Settings/Connections/SourceFormModal";
@@ -69,6 +70,18 @@ function pathBasename(path: string): string {
   }
   const idx = normalized.lastIndexOf("/");
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+function libraryTooltip(library: SourceLibrary, header: string): string {
+  const statusKey = library.scanning
+    ? "scanning"
+    : (library.last_scan_status ?? "");
+  const statusLabel = SCAN_STATUS[statusKey]?.label ?? library.last_scan_status;
+  const details = [
+    statusLabel && statusKey !== "ok" ? statusLabel : null,
+    library.last_scan_message,
+  ].filter(Boolean);
+  return details.length > 0 ? `${header} (${details.join(": ")})` : header;
 }
 
 function libraryDotTone(
@@ -311,7 +324,15 @@ export default function MediaSourcesBar({ mediaKind }: MediaSourcesBarProps) {
                 withArrow
               >
                 <Menu.Target>
-                  <Tooltip label={`${source.name}: ${library.locator}`}>
+                  <Tooltip
+                    multiline
+                    maw={360}
+                    styles={{ tooltip: { overflowWrap: "anywhere" } }}
+                    label={libraryTooltip(
+                      library,
+                      `${source.name}: ${library.locator}`,
+                    )}
+                  >
                     <button
                       type="button"
                       className={styles.chip}
@@ -388,7 +409,12 @@ export default function MediaSourcesBar({ mediaKind }: MediaSourcesBarProps) {
                 withArrow
               >
                 <Menu.Target>
-                  <Tooltip label={`${source.name}: ${library.locator}`}>
+                  <Tooltip
+                    multiline
+                    maw={360}
+                    styles={{ tooltip: { overflowWrap: "anywhere" } }}
+                    label={libraryTooltip(library, label)}
+                  >
                     <button
                       type="button"
                       className={styles.chip}

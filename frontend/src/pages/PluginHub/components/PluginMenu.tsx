@@ -1,6 +1,7 @@
 import { FunctionComponent } from "react";
 import { ActionIcon, Menu } from "@mantine/core";
 import {
+  faCircleInfo,
   faEllipsis,
   faFileLines,
   faPowerOff,
@@ -30,6 +31,7 @@ export interface PluginMenuProps {
   onRollback: (row: PluginRow) => void;
   onLog: (row: PluginRow) => void;
   onRemove: (row: PluginRow) => void;
+  onDetails: (row: PluginRow) => void;
 }
 
 /** An item whose label may carry the reason it cannot be used, in text a person can read without hovering. */
@@ -88,6 +90,7 @@ export const PluginMenu: FunctionComponent<PluginMenuProps> = ({
   onRollback,
   onLog,
   onRemove,
+  onDetails,
 }) => {
   const installation = row.installation;
   if (!installation || !isInstalled(installation)) {
@@ -155,6 +158,11 @@ export const PluginMenu: FunctionComponent<PluginMenuProps> = ({
           onClick={() => onRepair(row)}
         />
         <Item icon={faFileLines} label="View log" onClick={() => onLog(row)} />
+        <Item
+          icon={faCircleInfo}
+          label="Details"
+          onClick={() => onDetails(row)}
+        />
         <Menu.Divider />
         <Item
           icon={faTrash}

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google Translate Plugin - Bazarr+ Plugins</title>
+  <meta name="description" content="Official Google Translate plugin for Bazarr+: zero-key seeded baseline subtitle translator, plus an honest benchmark comparing literal machine translation against AI Subtitle Translator + Per-Title Context Memory.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/google-translate.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Google Translate Plugin - Bazarr+ Plugins">
+  <meta property="og:description" content="Zero-key seeded baseline translator in Bazarr+, with an honest comparison showing when Google Translate is enough vs when AI Subtitle Translator + Context Memory eliminates literal mistranslations.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/google-translate.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Google Translate plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Google Translate Plugin - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Zero-key baseline subtitle translator in Bazarr+ and honest comparison with Context-Aware AI translation.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Google Translate",
+        "item": "https://lavx.github.io/bazarr/plugins/google-translate.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Google Translate Plugin for Bazarr+",
+    "description": "Zero-key seeded baseline subtitle translator in Bazarr+ and an honest comparison with AI Subtitle Translator and Per-Title Context Memory.",
+    "url": "https://lavx.github.io/bazarr/plugins/google-translate.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Google Translate</span>
+    </nav>
+    <h1>Google Translate <span class="badge-new" aria-label="Version 0.1.1">v0.1.1</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede"><strong>Google Translate</strong> ships seeded in the Bazarr+ image floor as a zero-key, zero-configuration baseline translator. It is useful for quick drafts or casual everyday dialogue, while <a href="ai-translator.html">AI Subtitle Translator</a> paired with <a href="context-memory.html">Per-Title Context Memory</a> solves the literal mistranslations, pronoun drift, and terminology breaks that line-by-line machine translation cannot avoid.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Translator (<code>bazarr.translator.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.1</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker</dd></div>
+        <div><dt>Permissions</dt><dd><code>network</code> (<code>translate.google.com</code>, <code>translate.googleapis.com</code>)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>v2.8.0</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/google_translate" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="ai-translator.html">Upgrade to: AI Subtitle Translator</a>
+        <a class="plugin-pill" href="context-memory.html">Upgrade with: Per-Title Context Memory</a>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>Google Translate requires no API key, no account, and no settings. Select it on <strong>Translation &gt; Engine</strong> (<code>/translation?tab=engine</code>) whenever you want free baseline translation out of the box.</p>
+      <ul>
+        <li><strong>Strict network scope:</strong> the worker communicates only with <code>https://translate.google.com:443</code> and <code>https://translate.googleapis.com:443</code>.</li>
+        <li><strong>Rate limiting:</strong> because requests go to Google's public translation endpoints, heavy bulk batches from one IP address can be temporarily rate limited.</li>
+        <li><strong>Non-AI isolation:</strong> Google Translate does not declare <code>ai_translator.backend.v1</code>. Features that require LLM reasoning (<a href="context-memory.html">Per-Title Context Memory</a> and <a href="ai-repair.html">AI Subtitle Repair</a>) intentionally ignore non-AI engines so prompts never leak into literal translation endpoints.</li>
+      </ul>
+
+      <h2 id="configuration">Configuration</h2>
+      <p>There are no plugin-specific settings to fill in:</p>
+      <ol class="steps">
+        <li>Open <strong>Translation &gt; Engine</strong> (<code>/translation?tab=engine</code>).</li>
+        <li>Select <strong>Google Translate</strong> as your active engine (or keep <strong>AI Subtitle Translator</strong> active with free OpenRouter tiers or local Ollama models if you want context-aware translation at $0 cost).</li>
+        <li>Use <strong>Translation &gt; Defaults</strong> to configure concurrency, minimum source score, and translated subtitle score.</li>
+      </ol>
+
+      <h2 id="benchmarks">When Google Translate is enough vs AI + Context Memory</h2>
+      <p>Line-by-line neural MT works acceptably for straightforward everyday dialogue. On sci-fi, fantasy, anime, legal/medical dramas, or sports broadcasts, translating cues without title context produces literal errors and formal/informal register drift, whereas full context-aware translation costs roughly <strong>$0.01 per episode</strong> on fast flash models (or $0.00 on free-tier or local Ollama models).</p>
+
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#context-memory">
+          <strong>See Literal vs Context-Aware Cue Diffs</strong>
+          <span>Side-by-side Hungarian subtitle comparisons on Altered Carbon S01E03 (644 cues).</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title Cost &amp; Speed Benchmarks</strong>
+          <span>Measured OpenRouter costs and wall-clock speeds across 7 languages.</span>
+        </a>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="ai-translator.html">
+          <strong>AI Subtitle Translator</strong>
+          <span>LLM translation with OpenRouter, Gemini, OpenAI-compatible, Ollama, and failover chains.</span>
+        </a>
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Enforces character names, show glossaries, and T/V address register across episodes.</span>
+        </a>
+        <a class="crosslink-card" href="ai-harness.html">
+          <strong>AI Harness</strong>
+          <span>Use Claude Code, Codex CLI, or OpenCode subscriptions inside an isolated container.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/ai-translation.html">
+          <strong>Guide: AI Translation Setup</strong>
+          <span>Engine selection, Auto Translate, and monthly spending caps.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin pagination">
+        <a href="ai-harness.html">&larr; Previous: AI Harness</a>
+        <a href="context-memory.html">Next: Per-Title Context Memory &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

@@ -36,6 +36,8 @@ declare namespace System {
     action?: JobAction | null;
     /** Optional in-app route linking this job to a detailed view. */
     link?: JobLink | null;
+    /** Optional outcome severity when a completed job finished with issues. */
+    severity?: "warning" | "error" | null;
     /** The job ended at Stop instead of finishing, which its "cancelled" status also says. Kept for consumers that keyed on the flag while a stopped job still read as completed. */
     stopped?: boolean;
     /** Who started the job: "user" for one an authenticated request enqueued, "scheduled" for the scheduler's own work. Null when nothing knows. */
@@ -282,7 +284,7 @@ declare namespace System {
     /** The address providers fall back to, empty when none is configured. */
     url: string;
     source: "setting" | "env" | "none";
-    /** A FlareSolverr container that answered next to Bazarr, never used until accepted. */
+    /** A FlareSolverr or Trawl container that answered next to Bazarr, never used until accepted. */
     detected: string | null;
     /** True until the first check has finished; the answer then arrives on a later read. */
     detecting: boolean;
@@ -302,7 +304,7 @@ declare namespace System {
       | "invalid_address";
     /** A short sentence for the person. */
     message: string;
-    /** The FlareSolverr version, when it answered and reported one. */
+    /** The FlareSolverr or Trawl version, when it answered and reported one. */
     version: string | null;
     /** Which address was tested: the typed one, or the one in use when the field was empty. */
     source: "typed" | "setting" | "env" | "none";

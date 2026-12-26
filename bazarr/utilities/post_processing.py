@@ -2577,7 +2577,9 @@ def set_chmod(subtitles_path):
         else None
     )
     if chmod:
+        from subtitles.tools.subsync_engines import apply_mode_best_effort
+
         logging.debug(
             f"BAZARR setting permission to {chmod} on {subtitles_path} after custom post-processing."  # noqa: G004
         )
-        os.chmod(subtitles_path, chmod)
+        apply_mode_best_effort(subtitles_path, chmod)

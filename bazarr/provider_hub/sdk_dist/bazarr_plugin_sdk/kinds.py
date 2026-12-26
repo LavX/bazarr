@@ -16,8 +16,12 @@ from typing import Any
 
 # kind_api -> module that defines SPEC. Imported on demand so a worker loads one kind only.
 _KIND_MODULES = {
+    "bazarr.extension.v1": "bazarr_plugin_sdk.extension.v1",
+    "bazarr.post_processor.v1": "bazarr_plugin_sdk.post_processor.v1",
+    "bazarr.subtitle_provider.v1": "bazarr_plugin_sdk.subtitle_provider.v1",
     "bazarr.transcriber.v1": "bazarr_plugin_sdk.transcriber.v1",
     "bazarr.translator.v1": "bazarr_plugin_sdk.translator.v1",
+    "bazarr.workflow.v1": "bazarr_plugin_sdk.workflow.v1",
 }
 
 
@@ -25,16 +29,41 @@ _KIND_MODULES = {
 class MethodSpec:
     """One callable operation.
 
-    ``params`` are the wire argument names, all required. ``secrets`` says the
-    method takes the call's ``secrets`` object as a keyword of that name.
-    ``embed_secrets_in`` names a dict argument that receives the secrets under
-    its ``"secrets"`` key instead, for a method whose request carries them.
+    ``params`` are the required wire argument names. ``optional_params`` are
+    additional wire argument names accepted when present and forwarded only if
+    the target method accepts them or declares ``**kwargs``. ``secrets`` says
+    the method may take the call's ``secrets`` object as a keyword of that
+    name. ``embed_secrets_in`` names a dict argument that receives the secrets
+    under its ``"secrets"`` key instead, for a method whose request carries
+    them. ``optional`` marks a hook that a plugin need not implement.
     """
 
     name: str
     params: tuple[str, ...] = ()
     secrets: bool = False
     embed_secrets_in: str | None = None
+    optional_params: tuple[str, ...] = ()
+    optional: bool = False
+
+
+LIFECYCLE_METHOD_NAMES: tuple[str, ...] = (
+    "on_install",
+    "on_upgrade",
+    "on_uninstall",
+    "on_enable",
+    "on_disable",
+)
+
+
+def lifecycle_methods() -> dict[str, MethodSpec]:
+    """Return fresh optional, secret-free lifecycle hook specs."""
+    return {
+        "on_install": MethodSpec("on_install", secrets=False, optional=True),
+        "on_upgrade": MethodSpec("on_upgrade", ("from_version",), secrets=False, optional=True),
+        "on_uninstall": MethodSpec("on_uninstall", secrets=False, optional=True),
+        "on_enable": MethodSpec("on_enable", secrets=False, optional=True),
+        "on_disable": MethodSpec("on_disable", secrets=False, optional=True),
+    }
 
 
 @dataclass(frozen=True)

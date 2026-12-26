@@ -442,6 +442,9 @@ describe.each([
         within(dialog).getByRole("checkbox", { name: /archive\.de\.srt/ }),
       ).not.toBeChecked();
       await user.click(selectAction);
+      await user.hover(
+        await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+      );
       const commonFixes = await screen.findByRole("menuitem", {
         name: "Common Fixes",
       });

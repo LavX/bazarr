@@ -390,6 +390,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   expect(
     screen.queryByRole("menuitem", { name: /OCR to text|Extract to file/i }),
   ).toBeNull();
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+  );
   await user.click(
     await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
   );
@@ -405,6 +408,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   );
 
   await user.click(tools.getByRole("button", { name: "Actions" }));
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Sync & Timing" }),
+  );
   await user.click(await screen.findByRole("menuitem", { name: "Sync..." }));
   const sync = within(
     await screen.findByRole("dialog", { name: "Sync Subtitle Options" }),
@@ -1149,6 +1155,9 @@ it("invalidates Sports source queries when a source subtitle action finishes", a
       await screen.findByRole("dialog", { name: "Subtitle Tools" }),
     );
     await user.click(await tools.findByRole("button", { name: "Actions" }));
+    await user.hover(
+      await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+    );
     await user.click(
       await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
     );
@@ -1428,7 +1437,7 @@ it("renders unified season-grouped series detail with header counts, TMDB overvi
 
   // Header shows show counts, source name, and TMDB overview
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
   expect(
     await screen.findByText(/Before there were parenting blogs/),
   ).toBeVisible();
@@ -1547,7 +1556,7 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
 
   // Header shows event file/missing counts
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
 
   // Highest season (Season 2026) auto-expands with inline scored subtitle + missing pill + actions
   expect(await screen.findByText("Season 2026")).toBeVisible();
@@ -1571,4 +1580,108 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
   expect(
     await screen.findByRole("button", { name: "Classic Exhibition" }),
   ).toBeVisible();
+});
+
+it("offers full missing-subtitle alternatives on source movie rows", async () => {
+  const user = userEvent.setup();
+  openPage("movie");
+
+  const trigger = await screen.findByRole("button", {
+    name: "Missing Subtitle Actions",
+  });
+  await user.click(trigger);
+
+  expect(await screen.findByRole("menuitem", { name: "Search" })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Manual Search..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Translate..." })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Transcribe with WhisperAI..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Upload..." })).toBeEnabled();
+  expect(
+    screen.queryByRole("menuitem", { name: "Delete..." }),
+  ).not.toBeInTheDocument();
+});
+
+it("shows a translated subtitle's recorded score on source series episode rows", async () => {
+  server.use(
+    http.get("/api/sources/groups/7", () =>
+      HttpResponse.json({
+        ...movie,
+        id: 7,
+        kind: "show",
+        title: "The Goldbergs",
+        year: "2013",
+        tmdb_id: "49009",
+        episode_file_count: 1,
+        episode_missing_count: 0,
+        audio_language: ["English"],
+      }),
+    ),
+    http.get("/api/discover/metadata/shows/49009", () =>
+      HttpResponse.json({
+        data: { item: { backdrop_url: null, overview: null } },
+      }),
+    ),
+    http.get("/api/sources/items", () =>
+      HttpResponse.json({
+        data: [
+          {
+            ...movie,
+            id: 71,
+            kind: "episode",
+            group_id: 7,
+            title: "Jackie Likes Star Trek",
+            season: 5,
+            episode: 5,
+            path: "/tv/goldbergs/s05e05.mkv",
+            audio_language: ["English"],
+            subtitles: [
+              {
+                code2: "cs",
+                name: "Czech",
+                hi: false,
+                forced: false,
+                path: "/tv/goldbergs/s05e05.cs.srt",
+              },
+            ],
+            missing_subtitles: [],
+          },
+        ],
+        total: 1,
+      }),
+    ),
+    http.get("/api/sources/groups/7/history", () =>
+      HttpResponse.json({
+        data: [
+          {
+            item_id: 71,
+            history_id: 902,
+            action: 6,
+            language: {
+              code2: "cs",
+              name: "Czech",
+              hi: false,
+              forced: false,
+            },
+            provider: null,
+            score: "70.0%",
+            matches: [],
+            dont_matches: [],
+            timestamp_iso: "2026-12-15T10:05:00",
+            subtitles_path: "/tv/goldbergs/s05e05.cs.srt",
+          },
+        ],
+        total: 1,
+      }),
+    ),
+  );
+
+  openPage("series");
+  expect(
+    await screen.findByRole("button", { name: "Jackie Likes Star Trek" }),
+  ).toBeVisible();
+  expect(screen.getByText(/70%/)).toBeVisible();
 });

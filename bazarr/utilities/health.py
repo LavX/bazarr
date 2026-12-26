@@ -360,6 +360,7 @@ def get_health_issues():
     health_issues.extend(replaced_secret_issues())
     health_issues.extend(_host_allowlist_issues())
     health_issues.extend(_proxy_scheme_issues())
+    health_issues.extend(_media_source_issues())
 
     return health_issues
 
@@ -421,6 +422,60 @@ def _host_allowlist_issues():
     except Exception:
         logging.exception("BAZARR could not report the request-host health issues")
         return []
+
+
+_MEDIA_SOURCE_STATUS_LABELS = {
+    "partial": "Partial scan",
+    "root_missing": "Folder unavailable",
+    "error": "Scan failed",
+}
+
+
+def _media_source_issues():
+    """Report enabled media source libraries whose latest scan did not finish cleanly.
+
+    Never raises: a health check that throws takes the whole page with it.
+    """
+    try:
+        from app.database import TableMediaSourceLibraries, TableMediaSources
+
+        rows = database.execute(
+            select(
+                TableMediaSources.name.label("source_name"),
+                TableMediaSourceLibraries.name.label("library_name"),
+                TableMediaSourceLibraries.locator,
+                TableMediaSourceLibraries.last_scan_status,
+                TableMediaSourceLibraries.last_scan_message,
+            )
+            .join(
+                TableMediaSources,
+                TableMediaSourceLibraries.source_id == TableMediaSources.id,
+            )
+            .where(
+                TableMediaSources.enabled == 1,
+                TableMediaSourceLibraries.enabled == 1,
+                TableMediaSourceLibraries.last_scan_status.in_(
+                    tuple(_MEDIA_SOURCE_STATUS_LABELS)
+                ),
+            )
+            .order_by(TableMediaSources.name, TableMediaSourceLibraries.id)
+        ).all()
+    except Exception:
+        logging.exception("BAZARR could not report media source health issues")
+        return []
+
+    issues = []
+    for row in rows:
+        library_label = row.library_name or row.locator
+        status_label = _MEDIA_SOURCE_STATUS_LABELS[row.last_scan_status]
+        detail = (row.last_scan_message or "").strip()
+        issues.append(
+            {
+                "object": f"{row.source_name}: {library_label}",
+                "issue": f"{status_label}: {detail}" if detail else status_label,
+            }
+        )
+    return issues
 
 
 def _proxy_scheme_issues():

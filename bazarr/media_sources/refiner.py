@@ -8,6 +8,7 @@ item an arr also holds they would read the arr row. The source arm of ``get_vide
 import os
 
 from subliminal import Episode, Movie
+from subliminal_patch.utils import sanitize
 
 from subtitles.refiners.ffprobe import refine_from_metadata
 
@@ -16,12 +17,66 @@ from .analysis import cached_metadata, local_stat, streams
 from .context import SourceItemContext
 
 
+def _alternative_key(title: str) -> str:
+    sanitized = sanitize(title)
+    if sanitized:
+        return sanitized.casefold()
+    return " ".join(title.split()).casefold()
+
+
+def _iter_titles(value):
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    return tuple(value)
+
+
+def _merge_alternatives(primary, existing, candidates) -> list[str]:
+    """Return a fresh deduplicated list of alternative titles distinct from ``primary``."""
+    seen: set[str] = set()
+    if isinstance(primary, str):
+        primary_clean = primary.strip()
+        if primary_clean:
+            seen.add(_alternative_key(primary_clean))
+    prior = (
+        (existing,)
+        if isinstance(existing, str)
+        else (existing if existing is not None else ())
+    )
+    merged: list[str] = []
+    for raw in (*prior, *candidates):
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = _alternative_key(cleaned)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(cleaned)
+    return merged
+
+
 def refine_from_source(path, video, source: SourceItemContext):
     """Apply confirmed source identities and fill gaps with the scanner's parse."""
     authoritative = source.identity_source in ("user", "media_server", "tmdb")
     if isinstance(video, Episode):
+        guessed_series = video.series
         if source.group_title:
             video.series = source.group_title
+        video.alternative_series = _merge_alternatives(
+            video.series,
+            getattr(video, "alternative_series", None),
+            (
+                source.group_original_title,
+                *_iter_titles(source.group_alternative_titles),
+                source.group_parsed_title,
+                source.parsed_title,
+                guessed_series,
+            ),
+        )
         # An unresolved or multi-episode parse has no single episode number.
         video.season = source.season
         video.episode = source.episode
@@ -58,7 +113,18 @@ def refine_from_source(path, video, source: SourceItemContext):
             except OSError:
                 pass
         else:
+            guessed_title = video.title
             video.title = source.title
+            video.alternative_titles = _merge_alternatives(
+                video.title,
+                getattr(video, "alternative_titles", None),
+                (
+                    source.original_title,
+                    *_iter_titles(source.alternative_titles),
+                    source.parsed_title,
+                    guessed_title,
+                ),
+            )
             if source.year and (authoritative or not video.year):
                 video.year = source.year
             if source.imdb_id or authoritative:

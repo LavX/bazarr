@@ -188,18 +188,96 @@ def test_resolve_safe_url_redirect_without_location(monkeypatch, public_dns):
         resolve_safe_url("https://api.example.com/x")
 
 
-def test_resolve_safe_url_head_failure_returns_input(monkeypatch, public_dns):
-    """HEAD failure means we cannot probe further. The original URL was
-    already validated by the leading assert_safe_outbound, so return it
-    unchanged and let the caller's defense-in-depth handle the GET."""
+def test_resolve_safe_url_head_failure_falls_back_to_streamed_get(
+    monkeypatch, public_dns
+):
+    """When HEAD fails with RequestException, resolve_safe_url falls back to
+    a streamed GET with allow_redirects=False and closes the response."""
+    closed = []
+    get_calls = []
+
+    class _StreamResp(_FakeResp):
+        def close(self):
+            closed.append(True)
 
     class _S:
         def head(self, *a, **kw):
-            raise requests.RequestException("network down")
+            raise requests.RequestException("HEAD reset")
+
+        def get(self, url, allow_redirects=False, stream=False, timeout=None):
+            assert allow_redirects is False
+            assert stream is True
+            get_calls.append(url)
+            return _StreamResp(200)
 
     monkeypatch.setattr("utilities.url_guard._get_walker_session", lambda: _S())
     final = resolve_safe_url("https://api.example.com/x")
     assert final == "https://api.example.com/x"
+    assert get_calls == ["https://api.example.com/x"]
+    assert closed == [True]
+
+
+def test_resolve_safe_url_head_failure_get_redirect_to_metadata_blocked(
+    monkeypatch, public_dns
+):
+    """An attacker dropping HEAD cannot bypass redirect SSRF validation."""
+    closed = []
+
+    class _StreamResp(_FakeResp):
+        def close(self):
+            closed.append(True)
+
+    class _S:
+        def head(self, *a, **kw):
+            raise requests.ConnectionError("connection reset on HEAD")
+
+        def get(self, url, allow_redirects=False, stream=False, timeout=None):
+            assert allow_redirects is False
+            assert stream is True
+            return _StreamResp(
+                302, location="http://169.254.169.254/latest/meta-data/iam/"
+            )
+
+    monkeypatch.setattr("utilities.url_guard._get_walker_session", lambda: _S())
+    with pytest.raises(UnsafeURLError):
+        resolve_safe_url("https://attacker.example/drop-head")
+    assert closed == [True]
+
+
+def test_resolve_safe_url_head_405_falls_back_to_get_and_blocks_loopback(
+    monkeypatch, public_dns
+):
+    """Servers returning 405 on HEAD still have redirects validated via GET."""
+
+    class _S:
+        def head(self, *a, **kw):
+            return _FakeResp(405)
+
+        def get(self, url, allow_redirects=False, stream=False, timeout=None):
+            assert allow_redirects is False
+            assert stream is True
+            return _FakeResp(302, location="http://127.0.0.1/admin")
+
+    monkeypatch.setattr("utilities.url_guard._get_walker_session", lambda: _S())
+    with pytest.raises(UnsafeURLError):
+        resolve_safe_url("https://attacker.example/no-head")
+
+
+def test_resolve_safe_url_fails_closed_when_head_and_get_both_fail(
+    monkeypatch, public_dns
+):
+    """If neither HEAD nor streamed GET can probe the chain, fail closed."""
+
+    class _S:
+        def head(self, *a, **kw):
+            raise requests.RequestException("HEAD failed")
+
+        def get(self, *a, **kw):
+            raise requests.RequestException("GET failed")
+
+    monkeypatch.setattr("utilities.url_guard._get_walker_session", lambda: _S())
+    with pytest.raises(UnsafeURLError):
+        resolve_safe_url("https://api.example.com/x")
 
 
 def test_resolve_safe_url_initial_url_unsafe_rejected(monkeypatch):

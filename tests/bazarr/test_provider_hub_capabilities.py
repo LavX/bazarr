@@ -127,14 +127,45 @@ class TestBindings:
         )
         assert binding.ready is False and "captcha" in binding.reason
 
-    def test_an_untrusted_plugin_never_gets_the_solver(self):
+    def test_a_declaring_untrusted_plugin_gets_the_solver(self):
         settings = _settings("anti-captcha", anticaptcha={"anti_captcha_key": "k"})
         installation = _installation({"anti_captcha": True}, trusted=False)
-        assert (
-            capabilities.resolve("host.captcha.v1", installation, settings).ready
-            is False
-        )
+        binding = capabilities.resolve("host.captcha.v1", installation, settings)
+        assert (binding.ready, binding.source) == (True, "host")
+        assert list(capabilities.host_call_handlers(installation)) == [
+            "host.captcha.v1"
+        ]
+
+    def test_an_undeclared_plugin_is_reported_not_declared(self):
+        settings = _settings("anti-captcha", anticaptcha={"anti_captcha_key": "k"})
+        installation = _installation({}, trusted=False)
+        binding = capabilities.resolve("host.captcha.v1", installation, settings)
+        assert binding.ready is False
+        assert "declare" in binding.reason
+        assert "trusted" not in binding.reason
         assert capabilities.host_call_handlers(installation) == {}
+
+    def test_untrusted_plugin_gets_all_declared_host_capabilities(self):
+        declared = [
+            capabilities.AI_HARNESS,
+            capabilities.HOST_CAPTCHA,
+            capabilities.HOST_TRANSLATION,
+            capabilities.HOST_AI_TRANSFORM,
+            capabilities.HOST_MEDIA,
+            capabilities.HOST_SUBTITLES,
+            capabilities.HOST_PLUGINS,
+            capabilities.HOST_JOBS,
+        ]
+        installation = _installation({"requires": declared}, trusted=False)
+        for cap in declared:
+            assert capabilities._eligible(cap, installation) is True
+        handlers = capabilities.host_call_handlers(installation)
+        assert set(handlers) == {
+            cap for cap in declared if cap != capabilities.AI_HARNESS
+        }
+        undeclared = _installation({}, trusted=False)
+        for cap in declared:
+            assert capabilities._eligible(cap, undeclared) is False
 
     def test_a_trusted_plugin_that_did_not_declare_it_gets_no_handler(self):
         assert capabilities.host_call_handlers(_installation({}, trusted=True)) == {}
@@ -1008,27 +1039,27 @@ class TestLiveVendorCallsAreCapped:
                     captcha._slots.release()
 
 
-class TestTrustWithdrawnMidSession:
+class TestDeactivationMidSession:
     def _handler(self, monkeypatch, state):
         monkeypatch.setattr(
-            capabilities, "live_trust", lambda provider_id: state["trusted"]
+            capabilities, "live_active", lambda provider_id: state["active"]
         )
         installation = SimpleNamespace(
-            provider_id="demo", manifest={"anti_captcha": True}, trusted=True
+            provider_id="demo", manifest={"anti_captcha": True}, trusted=False
         )
         return capabilities.host_call_handlers(installation)["host.captcha.v1"]
 
-    def test_a_demotion_stops_the_next_paid_call(self, monkeypatch, fake_vendor):
+    def test_deactivation_stops_the_next_paid_call(self, monkeypatch, fake_vendor):
         monkeypatch.setattr(
             captcha,
             "vendor_credentials",
             lambda settings=None: ("AntiCaptchaProxyLess", "k"),
         )
-        state = {"trusted": True}
+        state = {"active": True}
         handler = self._handler(monkeypatch, state)
         cancelled = threading.Event()
         assert handler(dict(RECAPTCHA), 30, cancelled) == {"response": "token-123"}
-        state["trusted"] = False
+        state["active"] = False
         with pytest.raises(captcha.CaptchaCallError) as raised:
             handler(dict(RECAPTCHA), 30, cancelled)
         assert raised.value.code == "denied"
@@ -1047,7 +1078,7 @@ class TestTrustWithdrawnMidSession:
             captcha.solve_call(dict(RECAPTCHA), 30, allowed=lambda: next(flips))
         assert raised.value.code == "denied" and fake_vendor.calls == []
 
-    def test_an_unreadable_record_is_not_trust(self, monkeypatch):
+    def test_an_unreadable_record_is_neither_trusted_nor_active(self, monkeypatch):
         from provider_hub import state
 
         def boom(*args, **kwargs):
@@ -1055,17 +1086,34 @@ class TestTrustWithdrawnMidSession:
 
         monkeypatch.setattr(state, "load_state", boom)
         assert capabilities.live_trust("demo") is False
+        assert capabilities.live_active("demo") is False
 
-    def test_a_stored_untrusted_row_is_not_trust(self, monkeypatch):
+    def test_live_trust_and_live_active_reflect_stored_rows(self, monkeypatch):
         from provider_hub import state
 
-        rows = {"installations": {"demo": {"trusted": False}, "ok": {"trusted": True}}}
+        rows = {
+            "installations": {
+                "demo": {"trusted": False},
+                "ok": {"trusted": True},
+                "revoked": {"trusted": True, "revoked": True},
+                "blocked": {"trusted": True, "blocked": True},
+                "removed": {"trusted": True, "state": "removed"},
+                "disabled": {"trusted": True, "enabled": False},
+            }
+        }
         monkeypatch.setattr(state, "load_state", lambda *a, **k: rows)
         assert capabilities.live_trust("demo") is False
         assert capabilities.live_trust("ok") is True
         assert capabilities.live_trust("gone") is False
+        assert capabilities.live_active("demo") is True
+        assert capabilities.live_active("ok") is True
+        assert capabilities.live_active("revoked") is False
+        assert capabilities.live_active("blocked") is False
+        assert capabilities.live_active("removed") is False
+        assert capabilities.live_active("disabled") is False
+        assert capabilities.live_active("gone") is False
 
-    def test_a_running_worker_loses_its_grant_when_the_refresh_demotes_it(
+    def test_a_running_worker_loses_its_grant_when_deactivated(
         self, monkeypatch, worker
     ):
         import provider_hub.registry as registry
@@ -1075,11 +1123,11 @@ class TestTrustWithdrawnMidSession:
         )
         registry._HOST_CALL_CLIENTS["demo"] = __import__("weakref").WeakSet([client])
         try:
-            monkeypatch.setattr(capabilities, "live_trust", lambda provider_id: True)
-            registry.revoke_untrusted_host_calls()
-            assert client._host_calls  # still trusted: kept
-            monkeypatch.setattr(capabilities, "live_trust", lambda provider_id: False)
-            registry.revoke_untrusted_host_calls()
+            monkeypatch.setattr(capabilities, "live_active", lambda provider_id: True)
+            registry.revoke_inactive_host_calls()
+            assert client._host_calls  # still active: kept
+            monkeypatch.setattr(capabilities, "live_active", lambda provider_id: False)
+            registry.revoke_inactive_host_calls()
             assert client._host_calls == {}
             result = _search(client, {"mode": "raw", "capability": "host.captcha.v1"})
             assert result.payload["candidates"][0]["code"] == "denied"
@@ -1088,7 +1136,7 @@ class TestTrustWithdrawnMidSession:
 
 
 class TestSpawnGrant:
-    def _proxy(self, monkeypatch, trusted, manifest):
+    def _proxy(self, monkeypatch, manifest):
         import provider_hub.registry as registry
 
         captured = {}
@@ -1098,7 +1146,6 @@ class TestSpawnGrant:
                 captured.update(kwargs)
 
         monkeypatch.setattr(registry, "ProviderWorkerClient", FakeClient)
-        monkeypatch.setattr(capabilities, "live_trust", lambda provider_id: trusted)
         provider_class = type(
             "DemoHubProvider",
             (registry.HubProxyProvider,),
@@ -1112,19 +1159,19 @@ class TestSpawnGrant:
         provider_class()._worker()
         return captured
 
-    def test_a_trusted_declaring_plugin_is_spawned_with_the_solver(self, monkeypatch):
-        captured = self._proxy(monkeypatch, True, {"anti_captcha": True})
+    def test_a_declaring_plugin_is_spawned_with_the_solver(self, monkeypatch):
+        captured = self._proxy(monkeypatch, {"anti_captcha": True})
         assert list(captured["host_calls"]) == ["host.captcha.v1"]
         assert json.loads(captured["env"]["BAZARR_HOST_CALLS"]) == ["host.captcha.v1"]
 
-    def test_an_untrusted_one_is_spawned_with_nothing(self, monkeypatch):
-        captured = self._proxy(monkeypatch, False, {"anti_captcha": True})
+    def test_an_undeclared_one_is_spawned_with_nothing(self, monkeypatch):
+        captured = self._proxy(monkeypatch, {})
         assert captured["host_calls"] == {}
         assert json.loads(captured["env"]["BAZARR_HOST_CALLS"]) == []
 
 
 class TestHostTranslationCapability:
-    def test_declarations_and_eligibility_require_trust_and_declaration(self):
+    def test_declarations_and_eligibility_require_declaration_not_trust(self):
         assert capabilities.declared_capabilities(
             {"requires": ["host.translation.v1"]}
         ) == ("host.translation.v1",)
@@ -1154,7 +1201,7 @@ class TestHostTranslationCapability:
             capabilities._eligible(
                 capabilities.HOST_TRANSLATION, untrusted_autotranslate
             )
-            is False
+            is True
         )
         assert (
             capabilities._eligible(capabilities.HOST_TRANSLATION, trusted_undeclared)
@@ -1164,21 +1211,23 @@ class TestHostTranslationCapability:
         assert list(capabilities.host_call_handlers(trusted_autotranslate)) == [
             "host.translation.v1"
         ]
-        assert capabilities.host_call_handlers(untrusted_autotranslate) == {}
+        assert list(capabilities.host_call_handlers(untrusted_autotranslate)) == [
+            "host.translation.v1"
+        ]
         assert capabilities.host_call_handlers(trusted_undeclared) == {}
 
     def test_resolve_reflects_translation_availability(self, monkeypatch):
         from subtitles.tools.translate import availability
 
-        trusted = SimpleNamespace(
-            provider_id="autotranslate",
-            manifest={"host_translation": True},
-            trusted=True,
-        )
         untrusted = SimpleNamespace(
             provider_id="autotranslate",
             manifest={"host_translation": True},
             trusted=False,
+        )
+        undeclared = SimpleNamespace(
+            provider_id="autotranslate",
+            manifest={},
+            trusted=True,
         )
 
         monkeypatch.setattr(
@@ -1186,7 +1235,7 @@ class TestHostTranslationCapability:
             "translation_available",
             lambda: availability.TranslationAvailability(True, ""),
         )
-        ready = capabilities.resolve(capabilities.HOST_TRANSLATION, trusted)
+        ready = capabilities.resolve(capabilities.HOST_TRANSLATION, untrusted)
         assert (ready.ready, ready.source) == (True, capabilities.SOURCE_HOST)
 
         monkeypatch.setattr(
@@ -1196,14 +1245,14 @@ class TestHostTranslationCapability:
                 False, "No translator is configured"
             ),
         )
-        not_ready = capabilities.resolve(capabilities.HOST_TRANSLATION, trusted)
+        not_ready = capabilities.resolve(capabilities.HOST_TRANSLATION, untrusted)
         assert not_ready.ready is False
         assert not_ready.source == capabilities.SOURCE_NONE
         assert "No translator" in not_ready.reason
 
-        denied = capabilities.resolve(capabilities.HOST_TRANSLATION, untrusted)
+        denied = capabilities.resolve(capabilities.HOST_TRANSLATION, undeclared)
         assert denied.ready is False
-        assert "trusted" in denied.reason
+        assert "declare" in denied.reason
 
     def test_worker_transports_large_translation_reply_while_capping_captcha(
         self, worker
@@ -1283,7 +1332,7 @@ class TestHostTranslationCapability:
         assert len(large_translated_srt) > 64 * 1024
 
         monkeypatch.setattr(
-            capabilities, "live_trust", lambda pid: pid == "autotranslate"
+            capabilities, "live_active", lambda pid: pid == "autotranslate"
         )
         monkeypatch.setattr(
             availability,
@@ -1298,7 +1347,7 @@ class TestHostTranslationCapability:
         installation = SimpleNamespace(
             provider_id="autotranslate",
             manifest={"host_translation": True},
-            trusted=True,
+            trusted=False,
         )
         handlers = capabilities.host_call_handlers(installation)
         bundle = tmp_path / "autotranslate_bundle"

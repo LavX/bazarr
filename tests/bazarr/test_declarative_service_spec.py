@@ -442,6 +442,24 @@ def test_flaresolverr_route_forces_warning_log_level():
     assert other.env["LOG_LEVEL"] == "info"
 
 
+def test_ai_harness_route_defaults_harness_host_for_managed_bridge():
+    spec = build_declarative_container_spec(
+        "any_harness", IMAGE, DIGEST, AI_HARNESS_SPEC
+    )
+    assert spec.env["HARNESS_HOST"] == "0.0.0.0"
+
+    explicit = build_declarative_container_spec(
+        "any_harness",
+        IMAGE,
+        DIGEST,
+        dict(
+            AI_HARNESS_SPEC,
+            env={**AI_HARNESS_SPEC["env"], "HARNESS_HOST": "127.0.0.1"},
+        ),
+    )
+    assert explicit.env["HARNESS_HOST"] == "127.0.0.1"
+
+
 def test_gpu_profile_alone_decides_devices():
     none = build_declarative_container_spec(
         ACME, IMAGE, DIGEST, _acme_spec(gpu_profile="none")

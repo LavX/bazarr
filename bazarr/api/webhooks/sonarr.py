@@ -129,6 +129,7 @@ class WebHooksSonarr(Resource):
             )
 
             episode = database.execute(q).first()
+            synced_from_webhook = False
             if not episode and sonarr_episode_ids:
                 logging.debug(
                     "No episode found for episode file ID %s, attempting to sync from Sonarr.",
@@ -141,19 +142,33 @@ class WebHooksSonarr(Resource):
                 else:
                     sync_one_episode(sonarr_episode_ids[i])
                 episode = database.execute(q).first()
+                synced_from_webhook = episode is not None
             if not episode:
                 logging.debug(
                     "No episode found for episode file ID %s, skipping.", efid
                 )
                 continue
 
+            mapped_ep_path = path_mappings.path_replace_instance(
+                episode.path, arr_instance_id, "episode"
+            )
             store_subtitles(
                 episode.path,
-                path_mappings.path_replace_instance(
-                    episode.path, arr_instance_id, "episode"
-                ),
+                mapped_ep_path,
                 arr_instance_id=arr_instance_id,
             )
+            if not synced_from_webhook:
+                from provider_hub.hooks.events import emit_plugin_event
+
+                emit_plugin_event(
+                    "media_imported",
+                    {
+                        "media_type": "episode",
+                        "id": episode.sonarrEpisodeId,
+                        "arr_instance_id": arr_instance_id,
+                        "video_path": mapped_ep_path,
+                    },
+                )
             episode_download_subtitles(
                 no=episode.sonarrEpisodeId, arr_instance_id=arr_instance_id
             )

@@ -90,7 +90,15 @@ const FlareSolverrIntegration: FunctionComponent = () => {
     <Stack gap="sm" maw={720}>
       <MantineText size="sm">
         One FlareSolverr address for every provider that can solve its
-        challenges through it. You can also let Bazarr+ manage FlareSolverr from{" "}
+        challenges through it. The address of a{" "}
+        <Anchor
+          href="https://github.com/germondai/trawl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Trawl
+        </Anchor>{" "}
+        server works here too. You can also let Bazarr+ manage FlareSolverr from{" "}
         <Anchor component={Link} to="/plugin-hub">
           Plugin Hub
         </Anchor>{" "}
@@ -146,15 +154,15 @@ const FlareSolverrIntegration: FunctionComponent = () => {
       )}
       {status.data?.detecting === true && (
         <MantineText size="sm" role="status">
-          Looking for a FlareSolverr container next to Bazarr.
+          Looking for a FlareSolverr or Trawl container next to Bazarr.
         </MantineText>
       )}
       {detected && detected !== typed && (
-        <Alert color="blue" title="FlareSolverr found">
+        <Alert color="blue" title="Address found">
           <Stack gap="xs">
             <MantineText size="sm">
-              A FlareSolverr container answered at {detected}. It is not used
-              until you accept it and save.
+              A FlareSolverr or Trawl container answered at {detected}. It is
+              not used until you accept it and save.
             </MantineText>
             <Group>
               <Button
@@ -181,13 +189,13 @@ const FlareSolverrIntegration: FunctionComponent = () => {
         </Button>
         {alreadyInUse && (
           <MantineText size="sm" role="status">
-            FlareSolverr answered at the usual sibling address, which is already
-            in use. No new address to offer.
+            The container that answered next to Bazarr is already in use. No new
+            address to offer.
           </MantineText>
         )}
         {nothingAnswered && (
           <MantineText size="sm" role="status">
-            Nothing answered at the usual sibling address.
+            Nothing answered at the usual sibling addresses.
           </MantineText>
         )}
         {detect.isError && (

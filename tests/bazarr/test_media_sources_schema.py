@@ -30,6 +30,7 @@ POSTERS = "1f4c2a6b8d03"
 REMOVAL_KEYS = "2a7e4c8f109b"
 PUBLISHED_FILE_VERSION = "81f9c46a2b73"
 WHISPER_FALLBACK = "d8f1b3c4e509"
+ORIGINAL_TITLES = "b8e3f1a4c920"
 
 
 def _migration(revision=REVISION):
@@ -150,6 +151,9 @@ def test_the_revision_follows_the_previous_head_and_is_the_one_head():
     assert _descends_from(parent_of, head, PUBLISHED_FILE_VERSION), (
         f"the head {head} does not follow the source revisions"
     )
+    assert _descends_from(parent_of, head, ORIGINAL_TITLES), (
+        f"the head {head} does not descend from {ORIGINAL_TITLES}"
+    )
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)
 
@@ -172,6 +176,7 @@ def test_the_migration_builds_what_the_models_build(backend, tmp_path):
         _run(migrated_engine, _migration(REMOVAL_KEYS).upgrade)
         _run(migrated_engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(migrated_engine, _migration(WHISPER_FALLBACK).upgrade)
+        _run(migrated_engine, _migration(ORIGINAL_TITLES).upgrade)
         built, migrated = _shape(model_engine), _shape(migrated_engine)
         for name in SOURCE_TABLES:
             for part in ("columns", "indexes", "foreign_keys", "checks", "primary"):
@@ -194,7 +199,17 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration(REMOVAL_KEYS).upgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(engine, _migration(WHISPER_FALLBACK).upgrade)
+        _run(engine, _migration(ORIGINAL_TITLES).upgrade)
         assert _shape(engine) == before
+        _run(engine, _migration(ORIGINAL_TITLES).downgrade)
+        assert "original_title" not in _shape(engine)["table_source_items"]["columns"]
+        assert (
+            "alternative_titles" not in _shape(engine)["table_source_items"]["columns"]
+        )
+        assert "original_title" not in _shape(engine)["table_source_groups"]["columns"]
+        assert (
+            "alternative_titles" not in _shape(engine)["table_source_groups"]["columns"]
+        )
         _run(engine, _migration(WHISPER_FALLBACK).downgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).downgrade)
         _run(engine, _migration(REMOVAL_KEYS).downgrade)
@@ -211,6 +226,7 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration(REMOVAL_KEYS).upgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(engine, _migration(WHISPER_FALLBACK).upgrade)
+        _run(engine, _migration(ORIGINAL_TITLES).upgrade)
         assert _shape(engine) == before
     finally:
         cleanup()
@@ -507,6 +523,8 @@ REQUIRED_COLUMNS = {
         "title",
         "sort_title",
         "parsed_title",
+        "original_title",
+        "alternative_titles",
         "year",
         "tvdb_id",
         "tmdb_id",
@@ -537,6 +555,8 @@ REQUIRED_COLUMNS = {
         "title",
         "sort_title",
         "parsed_title",
+        "original_title",
+        "alternative_titles",
         "year",
         "episode_title",
         "season",
@@ -635,8 +655,12 @@ def test_every_column_the_later_slices_need_is_there_with_its_type():
     for column in (
         items.file_dev,
         items.file_ino,
+        items.original_title,
+        items.alternative_titles,
         groups.dir_dev,
         groups.dir_ino,
+        groups.original_title,
+        groups.alternative_titles,
         roots.last_dev,
     ):
         assert isinstance(column.type, sa.Text), column

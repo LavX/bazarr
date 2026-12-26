@@ -237,7 +237,9 @@ const StatCard: FunctionComponent<StatCardProps> = ({
     withBorder
     p="xs"
     className={classes.statCard}
-    style={{ borderLeftColor: `var(--bz-stat-${color})` }}
+    style={{
+      borderColor: `color-mix(in srgb, var(--bz-stat-${color}) 30%, var(--bz-border-card))`,
+    }}
   >
     <Text
       size="2rem"

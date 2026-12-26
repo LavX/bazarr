@@ -18,10 +18,25 @@ replaced, so nothing else has a stale binding to undo.
 
 import os
 import sys
+import types
 
 _REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
+
+
+def ensure_package_stub(name, *rel_parts):
+    """Install a lightweight package stub in sys.modules when absent.
+
+    Prevents importing ``<pkg>/__init__.py`` (for example ``api/__init__.py``,
+    which pulls in ``app.app`` and ``flask_socketio``) while mocks such as
+    ``flask`` are active. ``restore()`` drops these stubs afterward.
+    """
+    if name not in sys.modules:
+        mod = types.ModuleType(name)
+        mod.__path__ = [os.path.join(_REPO_ROOT, *rel_parts)] if rel_parts else []
+        mod.__package__ = name
+        sys.modules[name] = mod
 
 
 def _is_replaceable(module):

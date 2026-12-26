@@ -1,6 +1,7 @@
 import type {
   PluginFieldOption,
   PluginFieldValue,
+  PluginObjectRow,
   PluginSettingsData,
   PluginSettingsField,
   PluginSettingsPageSchema,
@@ -13,7 +14,7 @@ export type FormConfig = Record<string, PluginFieldValue>;
 /** Every key must match; an array matches any of its members, a scalar by strict equality. */
 export function matchesWhen(
   when: PluginVisibleWhen | undefined,
-  state: FormConfig,
+  state: Readonly<Record<string, PluginFieldValue | undefined>>,
 ): boolean {
   if (!when) {
     return true;
@@ -29,10 +30,37 @@ export function matchesWhen(
   });
 }
 
+function isObjectRow(value: unknown): value is PluginObjectRow {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cloneObjectList(value: unknown): PluginObjectRow[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(isObjectRow).map((row) => ({ ...row }));
+}
+
 function valuesEqual(
   current: PluginFieldValue | undefined,
   expected: PluginFieldValue,
 ): boolean {
+  if (Array.isArray(current) || Array.isArray(expected)) {
+    if (!Array.isArray(current) || !Array.isArray(expected)) {
+      return false;
+    }
+    try {
+      return JSON.stringify(current) === JSON.stringify(expected);
+    } catch {
+      return false;
+    }
+  }
+  if (
+    (typeof current === "object" && current !== null) ||
+    (typeof expected === "object" && expected !== null)
+  ) {
+    return false;
+  }
   if (current === undefined || current === null) {
     return expected === null || expected === "" || expected === false;
   }
@@ -53,25 +81,76 @@ export function isFieldVisible(
 /** Field defaults, first declaration wins, under the saved config. */
 export function initialConfig(data: PluginSettingsData): FormConfig {
   const defaults: FormConfig = {};
+  const objectListKeys = new Set<string>();
   for (const section of data.settings_page?.sections ?? []) {
     for (const field of section.fields) {
+      if (field.type === "object_list") {
+        objectListKeys.add(field.key);
+      }
       if (
         field.type !== "secret" &&
-        field.default !== undefined &&
         !Object.prototype.hasOwnProperty.call(defaults, field.key)
       ) {
-        defaults[field.key] = field.default;
+        if (field.type === "object_list") {
+          defaults[field.key] = cloneObjectList(field.default);
+        } else if (field.default !== undefined) {
+          defaults[field.key] = field.default;
+        }
       }
     }
   }
-  return { ...defaults, ...(data.config ?? {}) };
+  const merged: FormConfig = { ...defaults, ...(data.config ?? {}) };
+  for (const key of objectListKeys) {
+    merged[key] = cloneObjectList(merged[key]);
+  }
+  return merged;
+}
+
+/** Builds a new object_list row from each sub-field's default or scalar fallback. */
+export function defaultObjectRow(
+  fields: PluginSettingsField[],
+): PluginObjectRow {
+  const row: PluginObjectRow = {};
+  for (const field of fields) {
+    if (field.default !== undefined && !Array.isArray(field.default)) {
+      row[field.key] = field.default;
+      continue;
+    }
+    switch (field.type) {
+      case "integer":
+      case "number": {
+        const base =
+          typeof field.min === "number" && Number.isFinite(field.min)
+            ? field.min
+            : 0;
+        row[field.key] = field.type === "integer" ? Math.trunc(base) : base;
+        break;
+      }
+      case "toggle":
+        row[field.key] = false;
+        break;
+      case "choice":
+        row[field.key] =
+          field.options && field.options.length > 0
+            ? field.options[0].value
+            : "";
+        break;
+      case "text":
+      case "textarea":
+      default:
+        row[field.key] = "";
+        break;
+    }
+  }
+  return row;
 }
 
 export function isEmpty(value: PluginFieldValue | undefined): boolean {
   return (
     value === undefined ||
     value === null ||
-    (typeof value === "string" && value.trim() === "")
+    (typeof value === "string" && value.trim() === "") ||
+    (Array.isArray(value) && value.length === 0)
   );
 }
 

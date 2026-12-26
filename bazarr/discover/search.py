@@ -31,6 +31,29 @@ from .library import CopyUnavailable, require_copy_revision, source_context_for_
 
 _IMDB = re.compile(r"tt[0-9]{7,10}\Z")
 _LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z]{2,4})?\Z")
+
+
+def _provider_requires_file(name: str, cls=None, installation=None) -> bool:
+    try:
+        from collections.abc import Mapping
+
+        from provider_hub.traits import provider_traits
+
+        raw_cls = getattr(getattr(cls, "manifest", None), "raw", None)
+        raw_inst = getattr(installation, "manifest", None)
+        manifest = (
+            raw_cls
+            if isinstance(raw_cls, Mapping)
+            else raw_inst
+            if isinstance(raw_inst, Mapping)
+            else {}
+        )
+        traits = provider_traits(name, manifest=manifest)
+        return traits.generated_subtitle or traits.local_only
+    except Exception:
+        return False
+
+
 _STATE_LOCK = Lock()
 _COMPLETE = {"success", "empty"}
 # Statuses that mean no request left this instance, so nothing upstream failed.
@@ -516,11 +539,7 @@ def _coverage(pool, state, *, has_file=False):
     from provider_hub import registry
     from subliminal_patch.provider_health import get_tracker
 
-    trusted = {
-        item.provider_id: item
-        for item in registry.active_installations()
-        if item.trusted
-    }
+    active = {item.provider_id: item for item in registry.active_installations()}
     discarded = get_tracker().currently_discarded() | set(pool.discarded_providers)
     now = time.time()
     planned, outcomes = [], {}
@@ -531,15 +550,18 @@ def _coverage(pool, state, *, has_file=False):
         status, reason, retry_at = None, None, None
         if cls is None:
             status, reason = "setup_required", "provider_unavailable"
-        elif not issubclass(cls, registry.HubProxyProvider) or name not in trusted:
+        elif not issubclass(cls, registry.HubProxyProvider) or name not in active:
             status, reason = "skipped", "not_catalog_provider"
         elif _missing_configuration(
             pool.provider_configs.get(name, {}),
             getattr(cls, "manifest", None),
-            trusted[name],
+            active[name],
         ):
             status, reason = "setup_required", "missing_configuration"
-        elif name in service._SKIP_FOR_VIRTUAL_VIDEO and not has_file:
+        elif not has_file and (
+            name in service._SKIP_FOR_VIRTUAL_VIDEO
+            or _provider_requires_file(name, cls=cls, installation=active[name])
+        ):
             status, reason = "skipped", "requires_file"
         elif name in cooldowns and cooldowns[name][0] > now:
             until, prior = cooldowns[name]

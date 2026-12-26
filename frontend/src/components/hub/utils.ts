@@ -192,7 +192,7 @@ function comparePrereleaseIdentifier(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-function compareSemverParts(a: string, b: string): number {
+export function compareSemverParts(a: string, b: string): number {
   const aVersion = parseSemver(a);
   const bVersion = parseSemver(b);
   const len = Math.max(aVersion.core.length, bVersion.core.length);

@@ -19,6 +19,7 @@ import {
   useSystemAnnouncementsAddDismiss,
 } from "@/apis/hooks";
 import { MutateAction } from "@/components/async";
+import { safeHttpUrl } from "@/utilities/url";
 import {
   ANNOUNCEMENT_LABELS,
   bodyLabel,
@@ -52,7 +53,8 @@ const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
   const kind = useMemo(() => classifyAnnouncement(text), [text]);
   const segments = useMemo(() => splitLinks(body), [body]);
   const { overflowing, ref } = useOverflowingBody(body);
-  const host = linkHost(link);
+  const safeLink = safeHttpUrl(link);
+  const host = safeLink ? linkHost(safeLink) : undefined;
   // A link the clamp has hidden must not be tabbable: focus would land on
   // something the reader cannot see. Expanding is the way in.
   const hiddenInClamp = overflowing && !expanded;
@@ -95,11 +97,14 @@ const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
           lineClamp={expanded ? undefined : BODY_LINES}
           className={classes.body}
         >
-          {segments.map((segment, index) =>
-            segment.link ? (
+          {segments.map((segment, index) => {
+            const safeSegmentLink = segment.link
+              ? safeHttpUrl(segment.link)
+              : null;
+            return safeSegmentLink ? (
               <Anchor
                 key={index}
-                href={segment.link}
+                href={safeSegmentLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 underline="always"
@@ -109,14 +114,14 @@ const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
               </Anchor>
             ) : (
               <span key={index}>{segment.text}</span>
-            ),
-          )}
+            );
+          })}
         </Text>
       )}
 
-      {(overflowing || link) && (
+      {(overflowing || safeLink) && (
         <Group
-          justify={overflowing && link ? "space-between" : "flex-start"}
+          justify={overflowing && safeLink ? "space-between" : "flex-start"}
           align="center"
           gap="sm"
           mt="sm"
@@ -139,14 +144,14 @@ const AnnouncementCard: FunctionComponent<Props> = ({ announcement }) => {
               {expanded ? "Show less" : "Show more"}
             </Button>
           )}
-          {link && (
+          {safeLink && (
             <Anchor
-              href={link}
+              href={safeLink}
               target="_blank"
               rel="noopener noreferrer"
               className={classes.link}
-              title={link}
-              aria-label={`Read more at ${host ?? link}`}
+              title={safeLink}
+              aria-label={`Read more at ${host ?? safeLink}`}
               underline="always"
             >
               {host ?? "Read more"}

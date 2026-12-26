@@ -47,6 +47,7 @@ import type {
 import { Message, Section } from "@/pages/Settings/components";
 import { FieldControl } from "./FieldControl";
 import { ModelPickerField } from "./ModelPickerField";
+import { ObjectListField } from "./ObjectListField";
 import {
   extractErrorMessage,
   fieldInstanceKey,
@@ -517,8 +518,11 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
     field: PluginSettingsField,
   ): ReactNode => {
     const instance = fieldInstanceKey(section, field);
-    if (field.type === "model_picker") {
-      const depsKey = optionsDepsKey(section, field, config);
+    if (
+      field.type === "model_picker" ||
+      (field.type === "choice" && Boolean(field.options_op))
+    ) {
+      const depsKey = optionsDepsKey(section, field, formState);
       const fetchedKey = `${instance}|${depsKey}`;
       return (
         <ModelPickerField
@@ -559,6 +563,18 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
           onPrepare={handlePrepare}
           preparing={prepareMutation.isPending}
           suppressSetupError={Boolean(testError || testResult)}
+        />
+      );
+    }
+    if (field.type === "object_list") {
+      return (
+        <ObjectListField
+          key={instance}
+          idPrefix={instance}
+          field={field}
+          value={config[field.key]}
+          onChange={(next) => updateConfig(field.key, next)}
+          disabled={!data.installed}
         />
       );
     }

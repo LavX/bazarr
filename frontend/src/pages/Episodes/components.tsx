@@ -13,15 +13,20 @@ import {
 import { faMinus, faPlus } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  useDownloadEpisodeSubtitles,
   useEmbeddedTrackVisibility,
+  useEpisodesProvider,
   useEpisodeSubtitleModification,
   useSubtitleFileDownload,
 } from "@/apis/hooks";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
 import { CombinedSubtitleBadge } from "@/components/bazarr";
 import Language from "@/components/bazarr/Language";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
+import { EpisodeSearchModal } from "@/components/modals/ManualSearchModal";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
+import { useModals } from "@/modules/modals";
 import { subtitleEditorUrl } from "@/pages/SubtitleEditor/editorScope";
 import { BuildKey, toPython } from "@/utilities";
 import {
@@ -63,6 +68,8 @@ interface Props {
   // Present for downloaded/embedded subtitles that have a history record; the
   // badge then shows the score and a hover tooltip with the match details.
   scoreInfo?: SubtitleScoreInfo;
+  episode?: Item.Episode;
+  profileId?: number | null;
 }
 
 // Same thresholds as the movie detail ScoreBadge: green >= 90, yellow 70-89,
@@ -150,9 +157,13 @@ export const Subtitle: FunctionComponent<Props> = ({
   subtitle,
   availableSubtitles,
   scoreInfo,
+  episode,
+  profileId,
 }) => {
   const navigate = useNavigate();
+  const modals = useModals();
   const { remove, download } = useEpisodeSubtitleModification();
+  const { mutateAsync: downloadManual } = useDownloadEpisodeSubtitles();
   const { hide } = useEmbeddedTrackVisibility();
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
@@ -318,6 +329,7 @@ export const Subtitle: FunctionComponent<Props> = ({
           isCombinedOutput
           menu={{
             trigger: "click",
+            position: "bottom-start",
             onOpen: () => setOpen(true),
             onClose: () => setOpen(false),
           }}
@@ -386,6 +398,7 @@ export const Subtitle: FunctionComponent<Props> = ({
       <SubtitleToolsMenu
         menu={{
           trigger: "click",
+          position: "bottom-start",
           onOpen: () => setOpen(true),
           onClose: () => setOpen(false),
         }}
@@ -394,6 +407,13 @@ export const Subtitle: FunctionComponent<Props> = ({
           isEmbedded ? { codec: subtitle.codec ?? null } : undefined
         }
         trackLabel={embeddedTrackLabel(subtitle)}
+        mediaLabel={
+          episode
+            ? episode.season != null && episode.episode != null
+              ? `S${String(episode.season).padStart(2, "0")}E${String(episode.episode).padStart(2, "0")} ${episode.title}`
+              : episode.title
+            : undefined
+        }
         coveredTracks={
           isEmbedded
             ? embeddedTracksSharingKey(subtitle, availableSubtitles ?? []).map(
@@ -402,6 +422,8 @@ export const Subtitle: FunctionComponent<Props> = ({
             : undefined
         }
         canSync={canSynchronizeSubtitle(subtitle)}
+        canManualSearch={Boolean(missing && episode)}
+        canTranscribe={Boolean(missing && episode && episode.path)}
         missingLanguage={missing ? subtitle : undefined}
         translationSources={missing ? translationSources : undefined}
         canCompareSyncOutputs={canCompareSyncOutputs}
@@ -438,6 +460,38 @@ export const Subtitle: FunctionComponent<Props> = ({
                 language: subtitle.code2,
                 hi: subtitle.hi,
                 forced: subtitle.forced,
+              },
+            });
+          } else if (action === "manual-search" && episode) {
+            modals.openContextModal(EpisodeSearchModal, {
+              item: episode,
+              query: useEpisodesProvider,
+              download: async (targetEpisode, result) => {
+                await downloadManual({
+                  seriesId: targetEpisode.sonarrSeriesId,
+                  episodeId: targetEpisode.sonarrEpisodeId,
+                  arrInstanceId: targetEpisode.arr_instance_id,
+                  form: {
+                    language: result.language,
+                    hi: result.hearing_impaired,
+                    forced: result.forced,
+                    provider: result.provider,
+                    subtitle: result.subtitle,
+                    // eslint-disable-next-line camelcase
+                    original_format: result.original_format,
+                  },
+                });
+              },
+            });
+          } else if (action === "transcribe" && episode) {
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "episode",
+                seriesId: episode.sonarrSeriesId,
+                episodeId: episode.sonarrEpisodeId,
+                arrInstanceId: episode.arr_instance_id ?? undefined,
+                title: episode.title,
+                profileId: profileId ?? null,
               },
             });
           } else if (action === "compare-sync") {

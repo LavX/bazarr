@@ -5,6 +5,7 @@ import logging
 from collections import OrderedDict
 
 from subzero.modification.mods import SubtitleModification
+from subzero.modification.subrip_cues import split_leading_overrides
 from subzero.modification import registry
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,8 @@ class Color(SubtitleModification):
         color = self.colors.get(kwargs.get("name"))
         if color:
             for entry in parent.f:
-                entry.text = u'<font color="%s">%s</font>' % (color, entry.text)
+                positioning, body = split_leading_overrides(entry.text)
+                entry.text = u'%s<font color="%s">%s</font>' % (positioning, color, body)
 
 
 registry.register(Color)

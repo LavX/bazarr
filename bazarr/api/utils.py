@@ -660,8 +660,10 @@ def lowest_subtitle_scores(
 
     Mirrors what the detail pages show. For every item, per current subtitle:
       * file subtitles -> the newest replacement/deletion record for a current
-        file; only downloads (action 1/2/3) and manual scores (action 9) supply
-        a score. Sync (5) preserves it;
+        file; downloads (action 1/2/3), translations (action 6), extractions
+        (action 8) and manual scores (action 9) supply their recorded score.
+        Hand uploads (action 4) use the configured local score. Sync (5)
+        preserves it;
       * embedded tracks -> the newest source record (action 7) whose language
         the item still has as an embedded track (a subtitles entry with an
         empty path). A forced and HI track is recorded under its forced code;
@@ -878,10 +880,10 @@ def lowest_subtitle_scores(
         if key in seen:
             continue
         seen.add(key)
-        # Uploads/translations may carry a synthetic score, but they replace
-        # the downloaded file and must also shadow its old provider score. A
-        # file extracted from an embedded track (8) replaces it too, and its
-        # score is the track's, as on the detail pages.
+        # Uploads replace the downloaded file and use the configured local
+        # score (or shadow when it is 0). Translations (6) and extractions (8)
+        # replace the file too, carrying their own recorded score when present
+        # and shadowing any older download score when unscored.
         if row.action == 4:
             # A hand upload (4) is scored at the configured local score, the
             # same as a sidecar, and never at the score its row stores. Without
@@ -890,7 +892,8 @@ def lowest_subtitle_scores(
                 continue
             percent = float(local_score)
         elif (
-            row.action not in (1, 2, 3, 7, 8, MANUAL_SCORE_ACTION) or row.score is None
+            row.action not in (1, 2, 3, 6, 7, 8, MANUAL_SCORE_ACTION)
+            or row.score is None
         ):
             continue
         elif row.score == 0:

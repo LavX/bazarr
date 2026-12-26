@@ -159,6 +159,7 @@ class _Request:
         self.cancel_reason: str | None = None
         self.timed_out = False
         self.done = threading.Event()
+        self.cancelled = threading.Event()
         self.outcome: RequestResult | None = None
         self.error: BaseException | None = None
         # Callbacks to run once the request has finished, and the lock that
@@ -726,6 +727,31 @@ class WorkerSession:
         """Submit and wait. ``timeout`` is the deadline for the whole request."""
         return self.submit(op, params, timeout=timeout, **kwargs).wait()
 
+    def is_request_cancelled(self, request_id: int | None) -> bool:
+        if request_id is None:
+            return self._closed
+        with self._lock:
+            request = self._requests.get(request_id)
+            if request is None:
+                return True
+            return request.cancelled.is_set()
+
+    def request_cancel_event(self, request_id: int | None) -> threading.Event | None:
+        if request_id is None:
+            return None
+        with self._lock:
+            request = self._requests.get(request_id)
+            return None if request is None else request.cancelled
+
+    def request_remaining_timeout(self, request_id: int | None) -> float | None:
+        if request_id is None:
+            return None
+        with self._lock:
+            request = self._requests.get(request_id)
+            if request is None or request.deadline is None:
+                return None
+            return max(0.0, request.deadline - time.monotonic())
+
     def _cancel(self, request, reason, timed_out=False):
         # The frame is built first. The cancellation (and its grace timer, which
         # ends the whole session when the worker ignores it) starts only once
@@ -744,6 +770,7 @@ class WorkerSession:
                 return
             request.cancel_sent_at = time.monotonic()
             request.cancel_reason = reason
+            request.cancelled.set()
             if timed_out:
                 request.timed_out = True
         try:
@@ -1219,6 +1246,7 @@ class WorkerSession:
                 with self._lock:
                     if not self._stop.is_set():
                         self._call_pending = max(0, self._call_pending - 1)
+                        self.last_frame_at = time.monotonic()
                 self._send_quietly(self._sendable(answer))
             clean = True
         finally:
@@ -1332,14 +1360,17 @@ class WorkerSession:
     def _tick(self):
         limits = self.limits
         now = time.monotonic()
-        if now - self.last_frame_at > limits.heartbeat_timeout:
+        with self._lock:
+            calls_active = self._call_pending > 0
+        if not calls_active and now - self.last_frame_at > limits.heartbeat_timeout:
             self._fail(
                 HeartbeatTimeout(
                     "no frame from the worker for %.1fs" % (now - self.last_frame_at)
                 ),
                 kill=True,
                 still=lambda: (
-                    time.monotonic() - self.last_frame_at > limits.heartbeat_timeout
+                    self._call_pending == 0
+                    and time.monotonic() - self.last_frame_at > limits.heartbeat_timeout
                 ),
             )
             return
@@ -1738,6 +1769,8 @@ class WorkerSession:
                 error if isinstance(error, SessionError) else _as_session_error(error)
             )
             pending = list(self._requests.values())
+            for request in pending:
+                request.cancelled.set()
             self._requests.clear()
         self._stop.set()
         with self._lock:

@@ -1015,7 +1015,9 @@ def test_a_back_end_served_by_an_extension_is_tested_against_that_plugin_s_model
         "extension_backend", "Ext", "1.0.0", True, extension
     )
     asked = []
-    world.hooks["options_source"] = lambda *args: asked.append(args) or {"items": []}
+    world.hooks["options_source"] = lambda *args, **kwargs: (
+        asked.append((args, kwargs)) or {"items": []}
+    )
     response = world.call(
         "post",
         f"engines/{world.instance.id}/connections",
@@ -1030,7 +1032,8 @@ def test_a_back_end_served_by_an_extension_is_tested_against_that_plugin_s_model
     connection_id = response.json["connection"]["id"]
     result = world.call("post", f"connections/{connection_id}/test", {})
     assert result.status_code == 200 and result.json["ok"] is True, result.json
-    assert asked and asked[0][1] == "ext"
+    assert asked and asked[0][0][1] == "ext"
+    assert asked[0][1] == {"plugin_id": "extension_backend"}
 
 
 def test_our_own_programming_errors_are_not_turned_into_a_failed_test(world, caplog):
@@ -1471,3 +1474,75 @@ def test_an_engine_level_secret_is_masked_in_a_probe_message_in_its_escaped_form
     for fragment in ("svc\\tok", "svc\\\\tok", "tok\nen", "tok\\nen"):
         assert fragment not in message, fragment
         assert fragment not in caplog.text, fragment
+
+
+def test_extension_served_connection_test_withholds_parent_engine_secrets(world):
+    engine_secret = "parent-engine-secret-only"  # pragma: allowlist secret
+    ext_secret = "ext-connection-secret-only"  # pragma: allowlist secret
+    saved = world.call(
+        "patch",
+        f"engines/{world.instance.id}",
+        {
+            "expected_revision": world.instance.revision,
+            "values": {"service_token": engine_secret},
+        },
+    )
+    assert saved.status_code == 200, saved.json
+
+    extension = service_manifest(
+        "extension_backend",
+        settings_version=1,
+        kind="translator",
+        kind_api="bazarr.translator.v1",
+        settings={
+            "fields": [],
+            "backend_types": {
+                "ext": {
+                    "label": "Ext",
+                    "fields": [
+                        {
+                            "key": "base_url",
+                            "type": "text",
+                            "destination": True,
+                            "default": "https://ext.example.test",
+                        },
+                        {"key": "ext_api_key", "type": "secret"},
+                    ],
+                }
+            },
+        },
+    )
+    world.plugins["extension_backend"] = InstalledPlugin(
+        "extension_backend", "Ext", "1.0.0", True, extension
+    )
+    world.probe({"ok": True, "message": "ok"})
+
+    ext_created = world.call(
+        "post",
+        f"engines/{world.instance.id}/connections",
+        {
+            "backend_type": "ext",
+            "plugin_id": "extension_backend",
+            "values": {
+                "base_url": "https://ext.example.test",
+                "ext_api_key": ext_secret,
+                "model": "m",
+            },
+            "accept_destinations": ["https://ext.example.test"],
+        },
+    )
+    assert ext_created.status_code == 201, ext_created.json
+    ext_id = ext_created.json["connection"]["id"]
+
+    ext_res = world.call("post", f"connections/{ext_id}/test", {})
+    assert ext_res.status_code == 200 and ext_res.json["ok"] is True, ext_res.json
+    assert world.requests[-1].plugin_id == "extension_backend"
+    assert "service_token" not in world.requests[-1].secrets
+    assert world.requests[-1].secrets == {"ext_api_key": ext_secret}
+
+    same_id = world.lan_connection()
+    same_res = world.call("post", f"connections/{same_id}/test", {})
+    assert same_res.status_code == 200 and same_res.json["ok"] is True, same_res.json
+    assert world.requests[-1].plugin_id == PLUGIN
+    assert world.requests[-1].secrets["service_token"] == engine_secret
+    assert world.requests[-1].secrets["api_key"] == SECRET

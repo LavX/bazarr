@@ -1,4 +1,5 @@
-import { ActionIcon, Badge, Group, Tooltip } from "@mantine/core";
+import { Fragment, useMemo } from "react";
+import { ActionIcon, Badge, Group, Menu, Tooltip } from "@mantine/core";
 import {
   faBook,
   faBookmark,
@@ -9,6 +10,7 @@ import {
   faKeyboard,
   faLanguage,
   faLink,
+  faPlug,
   faPlus,
   faRedo,
   faSave,
@@ -21,6 +23,13 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useEditorTranslationAvailability } from "@/apis/hooks";
+import {
+  actionMatchesFormats,
+  actionMatchesMediaTypes,
+  groupPluginActions,
+  usePluginActions,
+} from "@/apis/hooks/pluginTools";
+import type { PluginSubtitleAction } from "@/apis/raw/pluginTools";
 import { useManualPick } from "@/components/forms/TranslationPick";
 
 type ToolbarAction =
@@ -47,6 +56,9 @@ interface EditorToolbarProps {
   canRedo: boolean;
   format: string;
   language: string;
+  mediaType?: string;
+  onSelectPluginAction?: (action: PluginSubtitleAction) => void;
+  pluginActionDisabled?: boolean;
   canSaveAs?: boolean;
   saveDisabled?: boolean;
   translating?: boolean;
@@ -77,6 +89,9 @@ export default function EditorToolbar({
   canRedo,
   format,
   language,
+  mediaType,
+  onSelectPluginAction,
+  pluginActionDisabled = false,
   canSaveAs = true,
   saveDisabled,
   translating,
@@ -94,6 +109,19 @@ export default function EditorToolbar({
   // selected engine says nothing about: it opens while anything can be picked.
   const manual = useManualPick();
   const canTranslate = translation.available || manual.choices.length > 0;
+  const { data: pluginActions } = usePluginActions();
+  const previewGroups = useMemo(() => {
+    const actions = pluginActions?.subtitle_actions ?? [];
+    const formats = format ? [format] : [];
+    const matching = actions.filter((action) => {
+      if (!action.supports_preview) return false;
+      if (mediaType && !actionMatchesMediaTypes(action, [mediaType])) {
+        return false;
+      }
+      return actionMatchesFormats(action, formats);
+    });
+    return groupPluginActions(matching);
+  }, [format, mediaType, pluginActions]);
 
   return (
     <Group
@@ -353,6 +381,40 @@ export default function EditorToolbar({
               />
             </ActionIcon>
           </Tooltip>
+          {previewGroups.length > 0 && (
+            <Menu shadow="md" width={240} position="bottom-start" withinPortal>
+              <Menu.Target>
+                <Tooltip label="Plugin Tools" position="bottom" withArrow>
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="gray"
+                    disabled={pluginActionDisabled}
+                    aria-label="Plugin Tools"
+                  >
+                    <FontAwesomeIcon icon={faPlug} />
+                  </ActionIcon>
+                </Tooltip>
+              </Menu.Target>
+              <Menu.Dropdown>
+                {previewGroups.map((bucket, index) => (
+                  <Fragment key={bucket.group}>
+                    {index > 0 && <Menu.Divider />}
+                    <Menu.Label>{bucket.group}</Menu.Label>
+                    {bucket.actions.map((action) => (
+                      <Menu.Item
+                        key={`${action.plugin_id}:${action.id}`}
+                        leftSection={<FontAwesomeIcon icon={faPlug} />}
+                        onClick={() => onSelectPluginAction?.(action)}
+                      >
+                        {action.label}
+                      </Menu.Item>
+                    ))}
+                  </Fragment>
+                ))}
+              </Menu.Dropdown>
+            </Menu>
+          )}
         </Group>
       </Group>
 

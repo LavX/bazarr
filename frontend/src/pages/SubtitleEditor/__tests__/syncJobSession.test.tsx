@@ -104,4 +104,100 @@ describe("editor sync and the backend session", () => {
     expect(screen.queryByText("Editor Sync")).toBeNull();
     expect(isJobCompletionClaimed(77, "run-restarted")).toBe(false);
   });
+
+  it("aborts sync polling and releases the claim when unmounted", async () => {
+    const pollSpy = vi.fn(() => HttpResponse.json({ status: "running" }));
+    server.use(
+      http.post("/api/editor/sync", () =>
+        HttpResponse.json(
+          {
+            jobKey: "job-unmount",
+            jobId: 88,
+            jobSession: SUBMITTED_UNDER,
+            status: "running",
+          },
+          { status: 202 },
+        ),
+      ),
+      http.get("/api/editor/sync", pollSpy),
+    );
+
+    const { unmount } = customRender(
+      <TimingToolsPanel
+        open
+        cues={[]}
+        selectedIndices={new Set()}
+        mediaType="movie"
+        mediaId={50}
+        arrInstanceId={3}
+        language="en"
+        onApplyBatch={vi.fn()}
+        onGetContent={() => ({
+          content: "1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+          format: "srt",
+          encoding: "utf-8",
+        })}
+        onApplySyncedContent={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Auto-Sync" }));
+    await user.click(screen.getByRole("button", { name: "Sync" }));
+
+    await screen.findByText(/Synchronization engines running/);
+    expect(isJobCompletionClaimed(88, SUBMITTED_UNDER)).toBe(true);
+
+    unmount();
+
+    expect(isJobCompletionClaimed(88, SUBMITTED_UNDER)).toBe(false);
+    // Wait briefly to confirm no poll request fires after unmount.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pollSpy).not.toHaveBeenCalled();
+  });
+
+  it("stops polling and surfaces an error on non-2xx auth failure", async () => {
+    const pollSpy = vi.fn(() => new HttpResponse(null, { status: 401 }));
+    server.use(
+      http.post("/api/editor/sync", () =>
+        HttpResponse.json(
+          {
+            jobKey: "job-auth-err",
+            jobId: 89,
+            jobSession: SUBMITTED_UNDER,
+            status: "running",
+          },
+          { status: 202 },
+        ),
+      ),
+      http.get("/api/editor/sync", pollSpy),
+    );
+
+    customRender(
+      <TimingToolsPanel
+        open
+        cues={[]}
+        selectedIndices={new Set()}
+        mediaType="movie"
+        mediaId={50}
+        arrInstanceId={3}
+        language="en"
+        onApplyBatch={vi.fn()}
+        onGetContent={() => ({
+          content: "1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+          format: "srt",
+          encoding: "utf-8",
+        })}
+        onApplySyncedContent={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Auto-Sync" }));
+    await user.click(screen.getByRole("button", { name: "Sync" }));
+
+    await screen.findByText(/Authentication error while checking sync status/);
+    expect(pollSpy).toHaveBeenCalledTimes(1);
+    expect(isJobCompletionClaimed(89, SUBMITTED_UNDER)).toBe(false);
+  });
 });

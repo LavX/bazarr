@@ -21,13 +21,32 @@ export const CONTENT_KIND_LABELS: Record<SourceContentKind, string> = {
   sports: "Sports",
 };
 
-const SCAN_STATUS: Record<string, { label: string; color: string }> = {
+export const SCAN_STATUS: Record<string, { label: string; color: string }> = {
   scanning: { label: "Scanning...", color: "blue" },
   ok: { label: "Scan complete", color: "green" },
   partial: { label: "Partial scan", color: "yellow" },
   root_missing: { label: "Folder unavailable", color: "yellow" },
   error: { label: "Scan failed", color: "red" },
 };
+
+export function LibraryScanStatus({ library }: { library: SourceLibrary }) {
+  const statusKey = library.scanning
+    ? "scanning"
+    : (library.last_scan_status ?? "");
+  const status = SCAN_STATUS[statusKey];
+  return (
+    <Group role="status" gap="xs">
+      <Text fw={500} size="xs" c={status?.color ?? "dimmed"}>
+        {status?.label ?? library.last_scan_status ?? "Never scanned"}
+      </Text>
+      {library.last_scan_message && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          {library.last_scan_message}
+        </Text>
+      )}
+    </Group>
+  );
+}
 
 export default function LibraryRows({
   libraries,
@@ -51,10 +70,6 @@ export default function LibraryRows({
   return (
     <Stack gap="xs">
       {libraries.map((library) => {
-        const statusKey = library.scanning
-          ? "scanning"
-          : (library.last_scan_status ?? "");
-        const status = SCAN_STATUS[statusKey];
         const profile =
           library.profile_id === null
             ? "No profile"
@@ -83,22 +98,7 @@ export default function LibraryRows({
                     {library.enabled ? "Enabled" : "Disabled"}
                   </Badge>
                 </Group>
-                <Group role="status" gap="xs">
-                  <Text fw={500} size="xs" c={status?.color ?? "dimmed"}>
-                    {status?.label ??
-                      library.last_scan_status ??
-                      "Never scanned"}
-                  </Text>
-                  {library.last_scan_message && (
-                    <Text
-                      size="xs"
-                      c="dimmed"
-                      style={{ overflowWrap: "anywhere" }}
-                    >
-                      {library.last_scan_message}
-                    </Text>
-                  )}
-                </Group>
+                <LibraryScanStatus library={library} />
               </Stack>
               <Menu position="bottom-end" withArrow>
                 <Menu.Target>

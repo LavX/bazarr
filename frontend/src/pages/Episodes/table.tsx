@@ -42,6 +42,8 @@ import HiddenTracks from "@/components/HiddenTracks";
 import { EpisodeHistoryModal } from "@/components/modals";
 import { EpisodeSearchModal } from "@/components/modals/ManualSearchModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
 import { filterSubtitleBy } from "@/utilities";
@@ -194,6 +196,7 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
     disabled,
     episodeIds,
     onlyDesired,
+    profile,
     profileItems,
     historyMap,
     manualScoreMap,
@@ -222,7 +225,9 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
       const base =
         record && [1, 2, 3, 8].includes(record.action)
           ? scoreInfoFromHistory(record)
-          : undefined;
+          : record && record.action === 6 && record.score
+            ? { score: record.score }
+            : undefined;
       // A pinned score replaces the one the file came with and keeps the rest.
       const manual = manualScoreMap.get(key);
       if (manual?.score) return { ...base, score: manual.score };
@@ -261,6 +266,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
         arrInstanceId={episode.arr_instance_id}
         subtitle={val}
         availableSubtitles={episode.subtitles}
+        episode={episode}
+        profileId={profile?.profileId ?? null}
       ></Subtitle>
     ));
 
@@ -297,6 +304,7 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
     episode,
     seriesId,
     onlyDesired,
+    profile?.profileId,
     profileItems,
     historyMap,
     manualScoreMap,
@@ -516,6 +524,23 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
         }}
         icon={faMicrophone}
       ></Action>
+      <PluginMediaActionsMenu
+        mediaType="episode"
+        id={episode.sonarrEpisodeId}
+        arrInstanceId={episode.arr_instance_id}
+        itemLabel={episodeCode(episode.season, episode.episode)}
+        variant="action"
+        disabled={disabled}
+        className={tableStyles.actionIcon}
+      />
+      <PluginMediaPanelsActionButton
+        mediaType="episode"
+        itemId={episode.sonarrEpisodeId}
+        arrInstanceId={episode.arr_instance_id}
+        title={episode.title || "Episode"}
+        disabled={!episode.path}
+        className={tableStyles.actionIcon}
+      />
     </Group>
   );
 };

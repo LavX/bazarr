@@ -959,3 +959,69 @@ def test_legacy_proxy_reports_a_failed_probe_without_the_probed_url(
     text = r.get_data(as_text=True)
     assert "LEAK" not in text and "target-arr-key" not in text
     assert _logged_probe_failure(caplog, error)
+
+
+def test_bare_test_route_is_removed():
+    app = _build_app()
+    rules = [
+        rule.rule for rule in app.url_map.iter_rules() if rule.endpoint == "ui.proxy"
+    ]
+    assert "/test" not in rules
+    endpoint, _ = app.url_map.bind("localhost").match("/test", method="GET")
+    assert endpoint != "ui.proxy"
+
+
+def test_legacy_proxy_enforces_tls_verification_for_https(monkeypatch):
+    monkeypatch.setattr("app.config.settings.auth.type", None)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {"version": "4.0.10.2544"}
+    with patch("app.ui.requests.get", return_value=resp) as fake_get:
+        app = _build_app()
+        client = app.test_client()
+        _login(client)
+        r = client.get("/test/https/sonarr.example.com:8989/api?apikey=k")
+        assert r.get_json() == {"status": True, "version": "4.0.10.2544", "code": 200}
+        called = fake_get.call_args_list[0]
+        assert called.kwargs["verify"] is True
+        assert called.args[0] == "https://sonarr.example.com:8989/api"
+
+
+def test_legacy_proxy_brackets_ipv6_literals(monkeypatch):
+    monkeypatch.setattr("app.config.settings.auth.type", None)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **kw: [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::5", 8989, 0, 0))
+        ],
+    )
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {"version": "4.0.10.2544"}
+    with patch("app.ui.requests.get", return_value=resp) as fake_get:
+        app = _build_app()
+        client = app.test_client()
+        _login(client)
+        r = client.get("/test/http/sonarr.lan:8989/api")
+        assert r.get_json()["status"] is True
+        called = fake_get.call_args_list[0]
+        assert called.args[0] == "http://[2001:db8::5]:8989/api"
+        assert called.kwargs["headers"]["Host"] == "sonarr.lan:8989"
+
+
+def test_legacy_proxy_returns_structured_error_on_upstream_5xx(monkeypatch):
+    monkeypatch.setattr("app.config.settings.auth.type", None)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [_addr("10.0.0.5")])
+    resp = MagicMock(status_code=502)
+    resp.raise_for_status.side_effect = AssertionError("must not call raise_for_status")
+    with patch("app.ui.requests.get", return_value=resp):
+        app = _build_app()
+        client = app.test_client()
+        _login(client)
+        r = client.get("/test/http/sonarr.lan:8989/api")
+        assert r.status_code == 200
+        assert r.get_json() == {
+            "status": False,
+            "error": "Upstream returned status 502",
+            "code": 502,
+        }

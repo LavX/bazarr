@@ -7,6 +7,8 @@ styles on surviving text and keeps leading SSA alignment on the surviving cue.
 """
 import re
 
+from .subrip_cues import split_leading_overrides
+
 # Allow angle brackets inside quoted values and require complete attribute
 # assignments so an apparent opener cannot consume malformed attributes.
 _STYLE_OPEN = re.compile(
@@ -145,12 +147,12 @@ def _unwrap_line(line):
 
 
 def unwrap_entry(text):
-    """Set aside leading cue alignment and any fully understood set of style pairs."""
+    """Set aside leading cue overrides and any fully understood set of style pairs."""
     if "<" not in text and "{\\" not in text:
         return None
-    position = _SSA_ALIGNMENT.match(text)
-    alignment = position.group() if position else ""
-    body = text[len(alignment):]
+    alignment, body = split_leading_overrides(text)
+    if alignment and not text.startswith(alignment):
+        alignment, body = "", text
     lines = body.split(LINE_BREAK)
     plain_lines, opens, closes, labels = [], [], [], []
     for line in lines:

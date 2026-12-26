@@ -108,9 +108,10 @@ def _mask_bearer(match):
     return match.group(1) + MASK
 
 
-# The path a provider POSTs to when it reaches a managed daemon through the authenticating front: the lease
-# token sits in it. Masked by shape, so a token that was never registered (or was released) is covered too.
-_LEASE_URL_RE = re.compile(r"(/l/)[A-Za-z0-9_-]{32,128}(/v1\b)")
+# The path a caller uses when reaching a managed daemon through the authenticating front: the lease
+# token sits in /l/<token>/... (covering /v1, /health, /auth/..., /models/..., and bare lease prefixes).
+# Masked by shape, so a token that was never registered (or was released) is covered too.
+_LEASE_URL_RE = re.compile(r"(/l/)[A-Za-z0-9_-]{32,128}(?=/|[?#\s\"'<>),;\]]|$)")
 
 # Every pattern with what replaces its match: a replacement string keeps the
 # label a value sits behind, so a scrubbed line still says what leaked.
@@ -120,7 +121,7 @@ _PATTERNS = (
     (_GOOGLE_KEY_RE, MASK),
     (_OPENROUTER_KEY_RE, MASK),
     (_ENC_CIPHERTEXT_RE, MASK),
-    (_LEASE_URL_RE, r"\1" + MASK + r"\2"),
+    (_LEASE_URL_RE, r"\1" + MASK),
 )
 
 # The exact credential values currently masked, with the regex that masks the
