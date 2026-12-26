@@ -105,7 +105,7 @@ RUNTIME_REQUIREMENTS = {
     "setuptools": ("setuptools", ">=84.2.1"),
     "aiohttp": ("aiohttp", ">=3.14.3"),
     "alembic": ("alembic", "==1.20.1"),
-    "apprise": ("apprise", "==2.0.1"),
+    "apprise": ("apprise", "==2.4.0"),
     "apscheduler": ("apscheduler", "==3.11.3"),
     "babelfish": ("babelfish", "==0.6.1"),
     "bs4": ("beautifulsoup4", "==4.15.0"),
