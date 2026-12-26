@@ -623,7 +623,8 @@ def test_all_active_hub_proxies_can_search_regardless_of_trust(
         authenticated_client,
         {"media_type": "movie", "imdb_id": "tt0133093", "language": "eng"},
     ).json
-    assert [name for name, _, _ in providers.videos] == [
+    # The providers are searched in parallel, so their order is not fixed.
+    assert sorted(name for name, _, _ in providers.videos) == [
         "discover_good",
         "discover_untrusted",
     ]
