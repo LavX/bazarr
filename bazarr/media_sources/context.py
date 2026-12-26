@@ -52,6 +52,8 @@ class SourceItemContext:
     pinned_file_identity: Optional[tuple[int, int]] = (
         None  # device and inode from an explicit Discover copy
     )
+    parsed_title: Optional[str] = None
+    group_parsed_title: Optional[str] = None
 
     def same_item(self, current):
         """SQLite may reuse the integer id of a deleted item."""
@@ -158,6 +160,8 @@ def _context_for_item(item, target):
         created_at=item.created_at,
         source_created_at=source.created_at if source is not None else None,
         source_name=source.name if source is not None else None,
+        parsed_title=item.parsed_title,
+        group_parsed_title=group.parsed_title if group is not None else None,
     )
 
 
