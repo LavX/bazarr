@@ -8,9 +8,13 @@ own ``flaresolverr_url``. If it is empty and an address is set here, the host
 hands it to the plugin for the duration of the call through a lease
 (``capabilities.CallLeases``).
 
-Nothing in this module adopts an address by itself. A FlareSolverr container
-that answers on its usual sibling name is reported as a hint, and the setting
-is only written when the user accepts the hint.
+Trawl (https://github.com/germondai/trawl) answers the same ``/v1`` API, so its
+address goes in the same setting and reaches plugins the same way. Only its
+index, which announces its own name, tells the two apart.
+
+Nothing in this module adopts an address by itself. A FlareSolverr or Trawl
+container that answers on its usual sibling name is reported as a hint, and the
+setting is only written when the user accepts the hint.
 """
 
 import logging
@@ -45,11 +49,22 @@ FLARESOLVERR_SIBLING_ROOT = "http://flaresolverr:8191"
 # What is probed is the service root, which answers a small JSON index. What is
 # offered, and handed to providers, is the /v1 endpoint they actually call.
 FLARESOLVERR_SIBLING_URL = FLARESOLVERR_SIBLING_ROOT + "/v1"
+# The same for Trawl, which listens on the same port.
+TRAWL_SIBLING_ROOT = "http://trawl:8191"
+TRAWL_SIBLING_URL = TRAWL_SIBLING_ROOT + "/v1"
+# (probed, offered), in the order they are asked. The first to answer is offered.
+_SIBLINGS = (
+    (FLARESOLVERR_SIBLING_ROOT, FLARESOLVERR_SIBLING_URL),
+    (TRAWL_SIBLING_ROOT, TRAWL_SIBLING_URL),
+)
+# The services that speak the /v1 API: the word their index announces itself
+# with ("FlareSolverr is ready!", "TRAWL is ready!") and the name people know.
+_SOLVER_NAMES = (("flaresolverr", "FlareSolverr"), ("trawl", "Trawl"))
 SIBLING_PROBE_TIMEOUT_SECONDS = 2.0
 # The whole attempt, name lookup included. The request timeout alone does not
 # bound the lookup.
 SIBLING_PROBE_DEADLINE_SECONDS = 3.0
-# FlareSolverr's index answers a few dozen bytes. Anything bigger is not it.
+# The index answers a few dozen bytes. Anything bigger is not one of them.
 SIBLING_PROBE_MAX_BYTES = 8192
 SIBLING_CACHE_SECONDS = 300.0
 
@@ -239,11 +254,12 @@ def _read_json_object(response, limit: int, deadline: float | None = None):
     return payload if isinstance(payload, dict) else None
 
 
-def _is_flaresolverr_index(payload) -> bool:
-    return (
-        isinstance(payload, dict)
-        and "flaresolverr" in str(payload.get("msg", "")).casefold()
-    )
+def _solver_name(payload) -> str | None:
+    """The service an index belongs to, or None when it is not one that speaks the /v1 API."""
+    if not isinstance(payload, dict):
+        return None
+    message = str(payload.get("msg", "")).casefold()
+    return next((name for word, name in _SOLVER_NAMES if word in message), None)
 
 
 def _fetch_index(
@@ -279,29 +295,28 @@ def _probe_flaresolverr(url: str) -> bool:
             payload = _fetch_index(session, url, SIBLING_PROBE_TIMEOUT_SECONDS)
     except Exception:
         return False
-    return _is_flaresolverr_index(payload)
+    return _solver_name(payload) is not None
 
 
-def _record_sibling_locked(found: bool) -> None:
-    _sibling_cache["checked_at"] = time.monotonic()
-    _sibling_cache["url"] = FLARESOLVERR_SIBLING_URL if found else None
+def _find_sibling() -> str | None:
+    """The address to offer for the first sibling that answers, or None."""
+    return next((url for root, url in _SIBLINGS if _probe_flaresolverr(root)), None)
 
 
-def _settle(flight: dict, found: bool | None, finished: bool = False) -> None:
+def _settle(flight: dict, url: str | None, finished: bool = False) -> None:
     """Record the outcome of the flight and wake everyone waiting on it.
 
-    ``found`` is ``None`` when the deadline passed with the network operation
-    still running; that counts as a negative answer, but only if the flight has
-    not already been settled. A real result always replaces it. ``finished``
-    clears the flight, in the same step, because the network operation is over.
+    ``url`` is the address to offer, or ``None`` when nothing answered. Without
+    ``finished`` the deadline passed with the network operation still running;
+    that counts as a negative answer, but only if the flight has not already
+    been settled. A real result always replaces it. ``finished`` also clears the
+    flight, in the same step, because the network operation is over.
     """
     global _probe_flight
     with _sibling_lock:
-        if found is None:
-            if not flight["recorded"]:
-                _record_sibling_locked(False)
-        else:
-            _record_sibling_locked(found)
+        if finished or not flight["recorded"]:
+            _sibling_cache["checked_at"] = time.monotonic()
+            _sibling_cache["url"] = url
         flight["recorded"] = True
         if finished and _probe_flight is flight:
             _probe_flight = None
@@ -340,9 +355,9 @@ def _join_or_start_probe() -> tuple[dict, threading.Thread | None]:
     deadline.daemon = True
 
     def run():
-        found = False
+        found = None
         try:
-            found = bool(_probe_flaresolverr(FLARESOLVERR_SIBLING_ROOT))
+            found = _find_sibling()
         except Exception:
             logger.debug("FlareSolverr sibling probe failed", exc_info=True)
         finally:
@@ -472,10 +487,10 @@ ADDRESS_TEST_V1_MAX_BYTES = 65536
 ADDRESS_TEST_MAX_LENGTH = 2048
 
 ADDRESS_TEST_MESSAGES = {
-    "ok": "FlareSolverr answered.",
-    "not_flaresolverr": "Something answered, but it is not FlareSolverr.",
-    "v1_not_flaresolverr": "FlareSolverr answered at the root, but its /v1 endpoint did not respond as expected.",
-    "unreachable": "Could not connect. Check the host name, the port and that FlareSolverr is running.",
+    "ok": "{name} answered.",
+    "not_flaresolverr": "Something answered, but it is not FlareSolverr or Trawl.",
+    "v1_not_flaresolverr": "{name} answered at the root, but its /v1 endpoint did not respond as expected.",
+    "unreachable": "Could not connect. Check the host name, the port and that FlareSolverr or Trawl is running.",
     "unresolved": "The host name could not be resolved.",
     "timeout": "The address did not answer in time.",
     "tls": "The secure connection failed. Check the certificate, or use http.",
@@ -497,11 +512,14 @@ ADDRESS_TEST_CODES = (
 
 
 def _address_result(
-    code: str, message_key: str | None = None, version: str | None = None
+    code: str,
+    message_key: str | None = None,
+    version: str | None = None,
+    name: str = "FlareSolverr",
 ) -> dict:
-    message = ADDRESS_TEST_MESSAGES[message_key or code]
     if code == "ok" and version:
-        message = f"FlareSolverr {version} answered."
+        name = f"{name} {version}"
+    message = ADDRESS_TEST_MESSAGES[message_key or code].format(name=name)
     return {
         "ok": code == "ok",
         "code": code,
@@ -648,7 +666,8 @@ def _attempt_flaresolverr(
             index = _fetch_index(
                 session, url, timeout, headers=headers, deadline=deadline
             )
-            if not _is_flaresolverr_index(index):
+            name = _solver_name(index)
+            if name is None:
                 return _address_result("not_flaresolverr"), False
             version = version_of(index)
 
@@ -674,8 +693,12 @@ def _attempt_flaresolverr(
             finally:
                 response.close()
             if not isinstance(answer, dict) or answer.get("status") != "ok":
-                return _address_result("not_flaresolverr", "v1_not_flaresolverr"), False
-            return _address_result("ok", version=version or version_of(answer)), False
+                return _address_result(
+                    "not_flaresolverr", "v1_not_flaresolverr", name=name
+                ), False
+            return _address_result(
+                "ok", version=version or version_of(answer), name=name
+            ), False
     except requests.exceptions.SSLError as error:
         logger.debug(
             "FlareSolverr address test: TLS failure (%s)", type(error).__name__

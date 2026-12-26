@@ -573,6 +573,21 @@ class TestDetect:
         monkeypatch.setattr(endpoints, "_probe_flaresolverr", lambda url: False)
         assert endpoints.detect_flaresolverr_sibling() is None
 
+    def test_trawl_is_offered_when_only_it_answers(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            endpoints,
+            "_probe_flaresolverr",
+            lambda url: calls.append(url) or url == endpoints.TRAWL_SIBLING_ROOT,
+        )
+        status = endpoints.flaresolverr_status(_settings(""), refresh=True)
+        assert status["detected"] == "http://trawl:8191/v1"
+        assert calls == ["http://flaresolverr:8191", "http://trawl:8191"]
+
+        in_use = endpoints.flaresolverr_status(_settings("http://trawl:8191"))
+        assert in_use["detected"] is None
+        assert in_use["sibling_found"] is True
+
     def test_the_result_is_cached_until_a_refresh(self, monkeypatch):
         calls = []
         monkeypatch.setattr(
@@ -646,6 +661,8 @@ class TestDetect:
 
     def test_the_probe_only_accepts_a_flaresolverr_reply(self, monkeypatch):
         self._serve(monkeypatch, b'{"msg": "FlareSolverr is ready!"}')
+        assert endpoints._probe_flaresolverr("http://x") is True
+        self._serve(monkeypatch, b'{"msg": "TRAWL is ready!", "version": "2.0.1"}')
         assert endpoints._probe_flaresolverr("http://x") is True
         self._serve(monkeypatch, b'{"msg": "hello"}')
         assert endpoints._probe_flaresolverr("http://x") is False
@@ -951,10 +968,8 @@ class TestNeverBlocksTheCaller:
 
         def probe(url):
             calls.append(url)
-            if len(calls) == 1:
-                release.wait(10)
-                return False
-            return True
+            release.wait(10)
+            return False
 
         monkeypatch.setattr(endpoints, "_probe_flaresolverr", probe)
         endpoints.start_flaresolverr_hint_probe()
@@ -974,7 +989,10 @@ class TestNeverBlocksTheCaller:
         detect.join(5)
         _join_background_threads()
 
-        assert len(calls) == 1
+        assert calls == [
+            endpoints.FLARESOLVERR_SIBLING_ROOT,
+            endpoints.TRAWL_SIBLING_ROOT,
+        ]
         assert result["found"] is None
         assert endpoints._sibling_cache["url"] is None
         assert endpoints._probe_flight is None

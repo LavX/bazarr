@@ -6,6 +6,8 @@ Subtitle providers such as OpenSubtitles.org, LegendasDivx, NapiProjekt, Prijevo
 2. **Bazarr-managed container** (`FlareSolverr` OCI plugin in Docker)
 3. **Bare-metal native runtime** (`(archive, daemon)` host runtime on Linux x86_64 and Windows x86_64)
 
+[Trawl](https://github.com/germondai/trawl) can stand in for an external FlareSolverr; see [Using Trawl instead of FlareSolverr](#using-trawl-instead-of-flaresolverr).
+
 Three-tier precedence: an individual provider's own `flaresolverr_url` setting always overrides everything else for that provider only; when it is blank, a configured global address under **Subtitle Hub > My Providers > FlareSolverr** (note `/settings/providers` redirects to `/subtitle-hub`) or `FLARESOLVERR_URL` is used without starting a managed service; when both are blank, eligible providers receive a managed lease automatically.
 
 ## Option 1: Bazarr-managed container (Docker)
@@ -123,6 +125,26 @@ Bazarr+ v2.8 includes bare-metal `(archive, daemon)` service plugin supervision 
 - **Windows `x86_64`:** works out of the box.
 - **Verification & lifecycle:** Bazarr+ downloads the exact SHA-256 pinned archive, re-verifies every extracted file before every launch, binds it behind an authenticated loopback front on `127.0.0.1`, supervises the full Chromium child process tree, and stops it after 10 minutes with no active leases.
 - **Docker note:** Inside Docker containers, Bazarr+ uses managed OCI containers instead so the main Bazarr+ image stays slim.
+
+## Using Trawl instead of FlareSolverr
+
+[Trawl](https://github.com/germondai/trawl) answers the same `/v1` API as FlareSolverr, so every FlareSolverr-capable provider can use it without changes. Run it yourself next to Bazarr+:
+
+```yaml
+services:
+  trawl:
+    image: ghcr.io/germondai/trawl:latest
+    container_name: trawl
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      - SESSION_CACHE_DRIVER=memory
+      - BROWSER_POOL_SIZE=1
+```
+
+Then enter `http://trawl:8191/v1` under **Subtitle Hub > My Providers > FlareSolverr > FlareSolverr address**, or set `FLARESOLVERR_URL` to it. **Test** names the service that answered, and **Detect** offers a container called `trawl` when no container called `flaresolverr` answers. Like FlareSolverr, Trawl's `/v1` has no authentication, so keep it on a trusted network.
+
+Bazarr+ does not start or stop Trawl itself: the managed container is FlareSolverr only.
 
 ## Option 3: AI Harness (`claude -p`, Codex CLI, OpenCode)
 

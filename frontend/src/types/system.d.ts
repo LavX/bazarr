@@ -284,7 +284,7 @@ declare namespace System {
     /** The address providers fall back to, empty when none is configured. */
     url: string;
     source: "setting" | "env" | "none";
-    /** A FlareSolverr container that answered next to Bazarr, never used until accepted. */
+    /** A FlareSolverr or Trawl container that answered next to Bazarr, never used until accepted. */
     detected: string | null;
     /** True until the first check has finished; the answer then arrives on a later read. */
     detecting: boolean;
@@ -304,7 +304,7 @@ declare namespace System {
       | "invalid_address";
     /** A short sentence for the person. */
     message: string;
-    /** The FlareSolverr version, when it answered and reported one. */
+    /** The FlareSolverr or Trawl version, when it answered and reported one. */
     version: string | null;
     /** Which address was tested: the typed one, or the one in use when the field was empty. */
     source: "typed" | "setting" | "env" | "none";

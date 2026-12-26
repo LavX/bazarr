@@ -229,6 +229,37 @@ class TestAnswers:
         assert "script" not in result["message"]
 
 
+class TestTrawl:
+    """Trawl serves the same /v1 API and announces its own name at the root."""
+
+    @pytest.fixture
+    def trawl(self, fake):
+        fake.root = (200, {"msg": "TRAWL is ready!", "version": "2.0.1", "uptime": 5})
+        # Its /v1 envelope carries the version of the API it mimics, not its own.
+        fake.v1 = (200, {**SESSIONS, "version": "2.0.0"})
+        return fake
+
+    @pytest.mark.parametrize("suffix", ["", "/v1"])
+    def test_it_passes_under_its_own_name(self, trawl, suffix):
+        result = endpoints.check_flaresolverr_address(trawl.address + suffix)
+
+        assert result == {
+            "ok": True,
+            "code": "ok",
+            "message": "Trawl 2.0.1 answered.",
+            "version": "2.0.1",
+        }
+
+    def test_its_v1_must_answer_too(self, trawl):
+        # What it says while its browser is still starting.
+        trawl.v1 = (503, {"status": "error", "message": "Browser pool initializing"})
+
+        result = endpoints.check_flaresolverr_address(trawl.address)
+
+        assert (result["ok"], result["code"]) == (False, "not_flaresolverr")
+        assert result["message"].startswith("Trawl answered at the root")
+
+
 class TestNotFlareSolverr:
     @pytest.mark.parametrize(
         "root",
