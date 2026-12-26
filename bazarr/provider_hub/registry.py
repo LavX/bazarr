@@ -180,12 +180,18 @@ def _payload_with_fallback_title(
 
 
 def _deduplicate_subtitles(subtitles: list[Any]) -> list[Any]:
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, Any]] = set()
     unique: list[Any] = []
     for subtitle in subtitles:
+        language = getattr(subtitle, "language", None)
+        try:
+            hash(language)
+        except TypeError:
+            language = repr(language)
         key = (
             str(getattr(subtitle, "provider_name", "")),
             str(getattr(subtitle, "id", "")),
+            language,
         )
         if key in seen:
             continue
@@ -820,49 +826,54 @@ class HubProxyProvider(Provider):
         video_payload = video_to_payload(video)
         lang_payloads = [language_to_payload(item) for item in languages]
         source_context = getattr(video, "source_context", None)
-        completed_events: list[tuple[Any, int, int]] = []
         raw_candidates: list[Any] = []
-        try:
-            with (
-                self._operation() as call,
-                host_video_ownership(video_ownership),
-                host_ops.provider_no_subtitle_write(),
-            ):
-                effective_config = call.config(self.config)
-                result, gen, cfg_gen = self._search_once(
-                    effective_config,
-                    video_payload,
-                    lang_payloads,
-                    timeout,
-                    source_context,
-                )
-                completed_events.append((result, gen, cfg_gen))
-                raw_candidates = list(result.payload.get("candidates", []))
-                if not raw_candidates and self._allows_alt_title_fallback():
-                    for fallback_title in _fallback_titles_for_payload(video_payload):
-                        fb_payload = _payload_with_fallback_title(
-                            video_payload, fallback_title
-                        )
-                        fb_result, fb_gen, fb_cfg_gen = self._search_once(
-                            effective_config,
-                            fb_payload,
-                            lang_payloads,
-                            timeout,
-                            source_context,
-                        )
-                        completed_events.append((fb_result, fb_gen, fb_cfg_gen))
-                        fb_candidates = list(fb_result.payload.get("candidates", []))
-                        if fb_candidates:
-                            raw_candidates = fb_candidates
-                            break
-        finally:
-            for result, gen, cfg_gen in completed_events:
-                _consume_runtime_events(
-                    self.provider_name,
-                    result,
-                    gen,
-                    cfg_gen,
-                )
+        with (
+            self._operation() as call,
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
+            effective_config = call.config(self.config)
+            result, gen, cfg_gen = self._search_once(
+                effective_config,
+                video_payload,
+                lang_payloads,
+                timeout,
+                source_context,
+            )
+            _consume_runtime_events(
+                self.provider_name,
+                result,
+                gen,
+                cfg_gen,
+            )
+            raw_candidates = list(result.payload.get("candidates", []))
+            if not raw_candidates and self._allows_alt_title_fallback():
+                for fallback_title in _fallback_titles_for_payload(video_payload):
+                    # Release the completed empty request's admission latch on the
+                    # worker before issuing the next gated fallback search.
+                    recorded = getattr(self._worker(), "outcome_recorded", None)
+                    if recorded is not None:
+                        recorded()
+                    fb_payload = _payload_with_fallback_title(
+                        video_payload, fallback_title
+                    )
+                    fb_result, fb_gen, fb_cfg_gen = self._search_once(
+                        effective_config,
+                        fb_payload,
+                        lang_payloads,
+                        timeout,
+                        source_context,
+                    )
+                    _consume_runtime_events(
+                        self.provider_name,
+                        fb_result,
+                        fb_gen,
+                        fb_cfg_gen,
+                    )
+                    fb_candidates = list(fb_result.payload.get("candidates", []))
+                    if fb_candidates:
+                        raw_candidates = fb_candidates
+                        break
         return _deduplicate_subtitles(
             [
                 self._wrap_candidate(item, video, video_ownership, video_payload)

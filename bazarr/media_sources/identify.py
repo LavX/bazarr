@@ -356,9 +356,10 @@ def tmdb_enrichment(kind, tmdb_id):
     orig_key = "original_title" if kind == "movie" else "original_name"
     return {
         "poster": item.get("poster_url"),
+        "title": _clean_title(item.get("title")),
         "original_title": _clean_title(item.get(orig_key)),
         "alternative_titles": serialize_alternative_titles(
-            item.get("alternative_titles"), primary=item.get("title")
+            item.get("alternative_titles"), primary=None
         ),
     }
 
@@ -394,7 +395,10 @@ def merge_tmdb_enrichment(
     existing_list = _parse_alternative_titles(
         values.get("alternative_titles") or existing_alternatives
     )
+    tmdb_title = _clean_title(enrichment.get("title"))
     tmdb_list = _parse_alternative_titles(enrichment.get("alternative_titles"))
+    if tmdb_title:
+        tmdb_list = [tmdb_title, *tmdb_list]
     if tmdb_list or extra_alts:
         merged_alts = serialize_alternative_titles(
             [*tmdb_list, *existing_list],

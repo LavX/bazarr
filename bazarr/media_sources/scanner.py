@@ -1643,6 +1643,20 @@ def _identified(library, found):
     )
 
 
+def _preserve_existing_titles(row, values):
+    """Keep previously enriched titles when a media-server rescan keeps the same TMDB ID."""
+    if (
+        values.get("identity_source") == "media_server"
+        and values.get("tmdb_id")
+        and values.get("tmdb_id") == row.tmdb_id
+    ):
+        if not values.get("original_title") and row.original_title:
+            values["original_title"] = row.original_title
+        if not values.get("alternative_titles") and row.alternative_titles:
+            values["alternative_titles"] = row.alternative_titles
+    return values
+
+
 def _group_of(found, group_for_dir):
     return group_for_dir.get(found.group_key) if found.group_key is not None else None
 
@@ -1682,7 +1696,7 @@ def _write_unchanged(
             (
                 row,
                 found,
-                _identified(library, found)
+                _preserve_existing_titles(row, _identified(library, found))
                 if _server_identity_changed(row, found.hints)
                 else {},
             )
@@ -1752,7 +1766,7 @@ def _write_repathed(
     prepared = []
     for row, found, handover in repathed:
         group_id = _group_of(found, group_for_dir) if grouped else None
-        identified = _identified(library, found)
+        identified = _preserve_existing_titles(row, _identified(library, found))
         prepared.append((row, found, handover, group_id, identified))
     if decisions.server:
         local = [entry for entry in prepared if not entry[2]]
@@ -1944,7 +1958,8 @@ def _write_path_only(
     library, decisions, group_for_dir, result, session, cancel, outer_releases
 ):
     pending = [
-        (row, found, _identified(library, found)) for row, found in decisions.path_only
+        (row, found, _preserve_existing_titles(row, _identified(library, found)))
+        for row, found in decisions.path_only
     ]
 
     def update(connection, row, found, identified):
@@ -2164,20 +2179,19 @@ def _identify_pending(
                 if found.hints.external_id
                 else {}
             )
-        if (
-            values.get("identity_source") == "media_server"
-            and values.get("tmdb_id")
-            and values.get("tmdb_id") == row.tmdb_id
-        ):
-            if not values.get("original_title") and row.original_title:
-                values["original_title"] = row.original_title
-            if not values.get("alternative_titles") and row.alternative_titles:
-                values["alternative_titles"] = row.alternative_titles
+        _preserve_existing_titles(row, values)
+        missing_titles = (
+            not values.get("original_title")
+            and not row.original_title
+            and not values.get("alternative_titles")
+            and not row.alternative_titles
+        )
         if (
             values.get("tmdb_id")
             and library.content_kind == "movie"
             and (
                 (not values.get("poster") and not row.poster)
+                or missing_titles
                 or values.get("tmdb_id") != row.tmdb_id
             )
         ):
@@ -2211,10 +2225,13 @@ def _identify_pending(
     if library.content_kind == "movie":
         inserted_ids = {item_id for item_id, _ in inserted}
         for row in repository.library_items(library.id, session):
+            needs_inserted_enrichment = row.id in inserted_ids and (
+                not row.poster or not row.alternative_titles
+            )
+            missing_titles = not row.original_title and not row.alternative_titles
             if (
-                row.id in inserted_ids
-                and row.tmdb_id
-                and (not row.poster or not row.alternative_titles)
+                row.tmdb_id
+                and (needs_inserted_enrichment or missing_titles)
                 and row.identity_source != "user"
             ):
                 if cancel is not None:
@@ -2333,8 +2350,16 @@ def _identify_pending(
         tmdb_changed = bool(
             values.get("tmdb_id") and values["tmdb_id"] != group.tmdb_id
         )
+        missing_titles = (
+            not values.get("original_title")
+            and not group.original_title
+            and not values.get("alternative_titles")
+            and not group.alternative_titles
+        )
         if tmdb_id and (
-            (not values.get("poster") and not group.poster) or tmdb_changed
+            (not values.get("poster") and not group.poster)
+            or missing_titles
+            or tmdb_changed
         ):
             enrichment = identify.tmdb_enrichment("show", tmdb_id)
             identify.merge_tmdb_enrichment(

@@ -427,3 +427,139 @@ def test_sdk_schema2_provider_fallback_dedup_and_trait_skip(monkeypatch):
     )
     assert native_provider.list_subtitles(movie, {Language("zho")}) == []
     assert seen_titles == ["无间道"]
+
+
+def test_schema1_gated_fallback_releases_outcome_latch_before_retry():
+    """Schema-1 gated fallback must release the worker outcome latch before retrying."""
+    from provider_hub.worker import ProviderWorkerClient
+
+    class GatedFakeWorker(ProviderWorkerClient):
+        def __init__(self):
+            # Initialize only the real gating primitives without spawning a subprocess.
+            import threading
+
+            self._lock = threading.Lock()
+            self._outcome_latch = threading.Event()
+            self._outcome_latch.set()
+            self._latch_owner = threading.local()
+            self._closed = False
+            self.outcome_pending = False
+            self.calls = []
+
+        def request(self, op, payload=None, timeout=30.0, admit=None, **_kwargs):
+            if admit is not None:
+                self._acquire_gated(timeout, admit)
+            try:
+                self.calls.append((op, payload))
+                title = payload["video"]["title"]
+                if title == "无间道":
+                    return _ok_result({"candidates": []})
+                return _ok_result(
+                    {
+                        "candidates": [
+                            _candidate(
+                                "sub-gated",
+                                release_info="Infernal.Affairs.2002.1080p.BluRay.x264-GRP",
+                            )
+                        ]
+                    }
+                )
+            finally:
+                if admit is not None:
+                    self._lock.release()
+
+    worker = GatedFakeWorker()
+    admit_calls = []
+    provider = _make_schema1_provider(
+        "example_gated",
+        worker_client=worker,
+    )
+    provider.admit = lambda: admit_calls.append(1) or True
+    provider.timeout = 0.5
+    movie = _localized_movie()
+    subtitles = provider.list_subtitles(movie, {Language("zho")})
+
+    assert [sub.worker_id for sub in subtitles] == ["sub-gated"]
+    assert [call[1]["video"]["title"] for call in worker.calls] == [
+        "无间道",
+        "Infernal Affairs",
+    ]
+    assert len(admit_calls) == 2
+    # Final outcome latch stays cleared until the pool records the call outcome.
+    assert worker.outcome_pending is True
+    assert not worker._outcome_latch.is_set()
+    provider.outcome_recorded()
+    assert worker.outcome_pending is False
+    assert worker._outcome_latch.is_set()
+
+
+def test_deduplicate_subtitles_preserves_distinct_language_variants():
+    """Same subtitle ID with distinct languages, countries, forced or HI flags stay intact."""
+    movie = _localized_movie()
+
+    def handler(op, payload):
+        return _ok_result(
+            {
+                "candidates": [
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "zho", "country_alpha2": "CN"},
+                        "release_info": "Infernal.Affairs.2002.CHS",
+                        "provider_payload": {"id": "archive-1", "lang": "zh-CN"},
+                    },
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "zho", "country_alpha2": "TW"},
+                        "release_info": "Infernal.Affairs.2002.CHT",
+                        "provider_payload": {"id": "archive-1", "lang": "zh-TW"},
+                    },
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "eng", "forced": False, "hi": False},
+                        "release_info": "Infernal.Affairs.2002.ENG",
+                        "provider_payload": {"id": "archive-1", "lang": "en"},
+                    },
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "eng", "forced": True, "hi": False},
+                        "release_info": "Infernal.Affairs.2002.ENG.Forced",
+                        "provider_payload": {"id": "archive-1", "lang": "en-forced"},
+                    },
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "eng", "forced": False, "hi": True},
+                        "release_info": "Infernal.Affairs.2002.ENG.HI",
+                        "provider_payload": {"id": "archive-1", "lang": "en-hi"},
+                    },
+                    # Exact duplicate of zho-CN must still be collapsed.
+                    {
+                        "id": "archive-1",
+                        "language": {"alpha3": "zho", "country_alpha2": "CN"},
+                        "release_info": "Infernal.Affairs.2002.CHS.dup",
+                        "provider_payload": {"id": "archive-1", "lang": "zh-CN"},
+                    },
+                ]
+            }
+        )
+
+    worker = FakeWorker(handler)
+    provider = _make_schema1_provider("zimuku_like", worker_client=worker)
+    subtitles = provider.list_subtitles(
+        movie,
+        {
+            Language("zho", "CN"),
+            Language("zho", "TW"),
+            Language("eng"),
+            Language("eng", forced=True),
+            Language("eng", hi=True),
+        },
+    )
+
+    assert len(subtitles) == 5
+    assert {sub.language for sub in subtitles} == {
+        Language("zho", "CN"),
+        Language("zho", "TW"),
+        Language("eng"),
+        Language("eng", forced=True),
+        Language("eng", hi=True),
+    }

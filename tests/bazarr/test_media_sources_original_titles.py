@@ -514,3 +514,197 @@ def test_refine_from_source_leaves_sports_event_untouched(sqlite_source_db, tmp_
     refine_from_source(str(path), sports_video, ctx)
     assert sports_video.title == "Monaco Grand Prix Race"
     assert sports_video.alternative_titles == []
+
+
+def test_tmdb_enrichment_preserves_english_primary_title_for_localized_server_item(
+    monkeypatch,
+):
+    from discover import metadata
+    from media_sources import identify
+
+    monkeypatch.setattr(
+        metadata,
+        "movie_details",
+        lambda mid: {
+            "data": {
+                "status": "available",
+                "item": {
+                    "id": 10775,
+                    "title": "Infernal Affairs",
+                    "original_title": "無間道",
+                    "alternative_titles": ["Mou gaan dou"],
+                    "poster_url": "https://image.tmdb.org/t/p/w342/ia.jpg",
+                },
+            }
+        },
+    )
+
+    enrichment = identify.tmdb_enrichment("movie", "10775")
+    assert enrichment["title"] == "Infernal Affairs"
+
+    # Media server uses localized title "无间道": TMDB English title must be preserved.
+    localized_values = {"title": "无间道"}
+    identify.merge_tmdb_enrichment(localized_values, enrichment, current_title="无间道")
+    assert localized_values["original_title"] == "無間道"
+    assert json.loads(localized_values["alternative_titles"]) == [
+        "Infernal Affairs",
+        "Mou gaan dou",
+    ]
+
+    # When the item's own primary title already matches TMDB's title, exclude it.
+    english_values = {"title": "Infernal Affairs"}
+    identify.merge_tmdb_enrichment(
+        english_values, enrichment, current_title="Infernal Affairs"
+    )
+    assert json.loads(english_values["alternative_titles"]) == ["Mou gaan dou"]
+
+
+def test_media_server_rescan_preserves_enriched_titles_on_changed_or_moved_movie(
+    sqlite_source_db, tmp_path, monkeypatch
+):
+    from discover import metadata
+    from media_sources import scanner
+    from media_sources.kinds import IdentityHints
+    from media_sources.kinds.folder import FolderKind
+
+    movies = Lib(
+        sqlite_source_db,
+        tmp_path,
+        name="JFMovies",
+        folder="JFMovies",
+        content_kind="movie",
+    )
+    movie_path = stamped_video(movies.root / "无间道 (2002).mkv")
+
+    real_enum = FolderKind.enumerate
+
+    class MediaServerMovieKind(FolderKind):
+        def enumerate(self, source, library, cancel=None):
+            listing = real_enum(self, source, library, cancel)
+            files = listing.files
+
+            def enriched():
+                for found in files:
+                    yield replace(
+                        found,
+                        hints=IdentityHints(
+                            title="无间道",
+                            original_title="無間道",
+                            year=2002,
+                            tmdb_id="10775",
+                            imdb_id="tt0338564",
+                            external_id="jf-movie-1",
+                        ),
+                    )
+
+            listing.files = enriched()
+            return listing
+
+    monkeypatch.setattr(scanner, "get_kind", lambda name: MediaServerMovieKind())
+    monkeypatch.setattr(
+        metadata,
+        "movie_details",
+        lambda mid: {
+            "data": {
+                "status": "available",
+                "item": {
+                    "id": 10775,
+                    "title": "Infernal Affairs",
+                    "original_title": "無間道",
+                    "alternative_titles": ["Mou gaan dou"],
+                    "poster_url": "https://image.tmdb.org/t/p/w342/ia.jpg",
+                },
+            }
+        },
+    )
+
+    assert movies.scan().status == "ok"
+    row = movies.items()[str(movie_path)]
+    assert row.original_title == "無間道"
+    assert json.loads(row.alternative_titles) == ["Infernal Affairs", "Mou gaan dou"]
+
+    # Change file size/mtime (triggers _write_path_only) without changing TMDB ID.
+    movie_path.write_bytes(b"updated-media-content-longer-than-before")
+    assert movies.scan().status == "ok"
+    row_changed = movies.items()[str(movie_path)]
+    assert row_changed.original_title == "無間道"
+    assert json.loads(row_changed.alternative_titles) == [
+        "Infernal Affairs",
+        "Mou gaan dou",
+    ]
+
+    # Move the file to a new path (triggers _write_repathed) with the same TMDB ID.
+    moved_path = movie_path.with_name("无间道.2002.Remux.mkv")
+    movie_path.rename(moved_path)
+    assert movies.scan().status == "ok"
+    row_moved = movies.items()[str(moved_path)]
+    assert row_moved.original_title == "無間道"
+    assert json.loads(row_moved.alternative_titles) == [
+        "Infernal Affairs",
+        "Mou gaan dou",
+    ]
+
+
+def test_existing_identified_show_with_poster_still_enriches_missing_titles(
+    sqlite_source_db, tmp_path, monkeypatch
+):
+    from app import database as db
+    from discover import metadata
+
+    shows = Lib(
+        sqlite_source_db,
+        tmp_path,
+        name="FolderShows",
+        folder="FolderShows",
+        content_kind="series",
+    )
+    stamped_video(shows.root / "绝命毒师" / "绝命毒师.S01E01.mkv")
+
+    # Initial scan creates the group and episode rows with canonical group_key.
+    assert shows.scan().status == "ok"
+    existing_group = shows.group("绝命毒师")
+
+    # Simulate an already-identified pre-migration show with poster set and null title columns.
+    sqlite_source_db.execute(
+        sa.update(db.TableSourceGroups)
+        .where(db.TableSourceGroups.id == existing_group.id)
+        .values(
+            tmdb_id="1396",
+            imdb_id="tt0903747",
+            poster="https://image.tmdb.org/t/p/w342/existing.jpg",
+            identity_source="tmdb",
+            identity_state="identified",
+            identify_pending=0,
+            original_title=None,
+            alternative_titles=None,
+        )
+    )
+
+    detail_calls = []
+
+    def fake_show_details(sid):
+        detail_calls.append(sid)
+        return {
+            "data": {
+                "status": "available",
+                "item": {
+                    "id": 1396,
+                    "title": "Breaking Bad",
+                    "original_name": "Breaking Bad",
+                    "alternative_titles": ["絕命毒師"],
+                    "poster_url": "https://image.tmdb.org/t/p/w342/existing.jpg",
+                },
+            }
+        }
+
+    monkeypatch.setattr(metadata, "show_details", fake_show_details)
+
+    assert shows.scan().status == "ok"
+    row = shows.group("绝命毒师")
+    assert row.original_title == "Breaking Bad"
+    assert json.loads(row.alternative_titles) == ["Breaking Bad", "絕命毒師"]
+    assert detail_calls == ["1396"]
+
+    # Subsequent scan must NOT refetch TMDB once titles are populated.
+    assert shows.scan().status == "ok"
+    assert detail_calls == ["1396"]
