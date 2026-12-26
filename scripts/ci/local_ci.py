@@ -197,7 +197,13 @@ def _split_pytest_step(
         chunks = [
             (
                 f"shard {idx + 1}/{num_chunks}",
-                [py_exe, "-m", "pytest", *flags, *bucket],
+                [
+                    py_exe,
+                    "-m",
+                    "pytest",
+                    *flags,
+                    *sorted(bucket, key=lambda rel: (Path(rel).parent.parts, rel)),
+                ],
             )
             for idx, bucket in enumerate(buckets)
             if bucket
