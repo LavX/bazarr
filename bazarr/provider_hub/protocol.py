@@ -8,6 +8,7 @@ import lzma
 import os
 import re
 import stat
+import struct
 import zipfile
 import zlib
 
@@ -143,7 +144,10 @@ def language_from_payload(payload: dict[str, Any]):
     }
     if isinstance(script, str) and re.fullmatch(r"[A-Za-z]{4}", script):
         kwargs["script"] = script.title()
-    return Language(str(alpha3), country, **kwargs)
+    try:
+        return Language(str(alpha3), country, **kwargs)
+    except (ValueError, TypeError) as error:
+        raise WorkerProtocolError(f"unsupported candidate language: {error}") from error
 
 
 def video_to_payload(video) -> dict[str, Any]:
@@ -433,6 +437,7 @@ def _corrupt_archive_errors() -> tuple[type[Exception], ...]:
         zipfile.LargeZipFile,
         zlib.error,
         lzma.LZMAError,
+        struct.error,
         EOFError,
     ]
     try:
@@ -444,8 +449,8 @@ def _corrupt_archive_errors() -> tuple[type[Exception], ...]:
     return tuple(errors)
 
 
-def _guard_archive_members(archive) -> None:
-    """Reject decompression bombs by checking declared uncompressed sizes up front."""
+def _guard_archive_members(archive, subtitle: HubWorkerSubtitle | None = None) -> None:
+    """Reject unsafe or oversized third-party archive entries before extraction."""
     try:
         infos = archive.infolist()
     except _corrupt_archive_errors():
@@ -455,61 +460,115 @@ def _guard_archive_members(archive) -> None:
     # Cap the entry count before the O(N) scan below (and the later namelist()/extract):
     # an archive can stay under the byte caps while carrying a pathological member count.
     if len(infos) > _MAX_ARCHIVE_MEMBERS:
-        raise WorkerProtocolError("download.archive_b64 contains too many members")
+        logger.warning(
+            "provider_hub: rejecting archive with too many members (%d) for %s",
+            len(infos),
+            getattr(subtitle, "provider_name", ""),
+        )
+        raise _archive_rejection(
+            subtitle,
+            archive,
+            "Archive contains too many members",
+            include_members=False,
+        )
     total = 0
     for info in infos:
         is_link = getattr(info, "is_symlink", False)
         if callable(is_link):
             is_link = is_link()
         if is_link or stat.S_ISLNK(getattr(info, "external_attr", 0) >> 16):
-            raise WorkerProtocolError("download.archive_b64 contains a symbolic link")
+            logger.warning(
+                "provider_hub: rejecting archive containing a symbolic link for %s",
+                getattr(subtitle, "provider_name", ""),
+            )
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "Archive contains a symbolic link",
+            )
         # zip/rar expose file_size; py7zr exposes uncompressed.
         size = int(
             getattr(info, "file_size", 0) or getattr(info, "uncompressed", 0) or 0
         )
         if size > _MAX_MEMBER_BYTES:
-            raise WorkerProtocolError(
-                "download.archive_b64 member exceeds the size limit"
+            logger.warning(
+                "provider_hub: rejecting archive with oversized member (%d bytes) for %s",
+                size,
+                getattr(subtitle, "provider_name", ""),
+            )
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "Archive member exceeds the size limit",
             )
         total += size
         if total > _MAX_ARCHIVE_TOTAL_BYTES:
-            raise WorkerProtocolError(
-                "download.archive_b64 decompresses past the size limit"
+            logger.warning(
+                "provider_hub: rejecting archive exceeding decompressed size limit (%d bytes) for %s",
+                total,
+                getattr(subtitle, "provider_name", ""),
             )
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "Archive decompresses past the size limit",
+            )
+    disk_extracted = isinstance(archive, _SevenZipArchive)
     for name in archive.namelist():
-        _validate_archive_member_name(
-            name, disk_extracted=isinstance(archive, _SevenZipArchive)
-        )
+        if not isinstance(name, str) or not name:
+            logger.warning(
+                "provider_hub: rejecting archive with invalid member name for %s",
+                getattr(subtitle, "provider_name", ""),
+            )
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "Archive member must be a non-empty string",
+            )
+        if _is_unsafe_archive_member_name(name, disk_extracted=disk_extracted):
+            logger.warning(
+                "provider_hub: rejecting archive with unsafe member path for %s",
+                getattr(subtitle, "provider_name", ""),
+            )
+            raise _archive_rejection(
+                subtitle,
+                archive,
+                "Archive member has an unsafe path",
+            )
 
 
-def _validate_archive_member_name(name, disk_extracted=False):
-    if not isinstance(name, str) or not name:
-        raise WorkerProtocolError("archive member must be a non-empty string")
+def _is_unsafe_archive_member_name(name: str, *, disk_extracted: bool = False) -> bool:
     normalized = name.replace("\\", "/")
-    if (
+    return bool(
         normalized.startswith("/")
         or ".." in normalized.split("/")
         or re.match(r"^[A-Za-z]:", normalized)
         or "\0" in normalized
         or (disk_extracted and ":" in normalized)
-    ):
+    )
+
+
+def _validate_archive_member_name(name, disk_extracted=False):
+    if not isinstance(name, str) or not name:
+        raise WorkerProtocolError("archive member must be a non-empty string")
+    if _is_unsafe_archive_member_name(name, disk_extracted=disk_extracted):
         raise WorkerProtocolError("archive member has an unsafe path")
 
 
-def _archive_rejection(subtitle, archive, reason):
+def _archive_rejection(subtitle, archive, reason, *, include_members: bool = True):
     """Describe ordinary mismatch without retaining paths, URLs or archive bytes."""
 
     def safe_label(value, limit):
         return re.sub(r"[^a-zA-Z0-9_. ()-]", "_", str(value or ""))[:limit]
 
     members = []
-    if archive is not None:
+    if archive is not None and include_members:
         try:
             raw_names = archive.namelist()[:8]
         except Exception:
             raw_names = []
         for name in raw_names:
-            basename = name.replace("\\", "/").rsplit("/", 1)[-1]
+            basename = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
             basename = basename.split("?", 1)[0].split("#", 1)[0]
             members.append(safe_label(basename, 80))
     identifier = str(getattr(subtitle, "worker_id", ""))
@@ -570,6 +629,7 @@ def _is_safe_extracted_file(full_path: str, safe_root: str) -> bool:
 
 
 _SEVEN_ZIP_MAGIC = b"7z\xbc\xaf\x27\x1c"
+_ZIP_MAGIC_PREFIXES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 
 class _SevenZipArchive:
@@ -664,7 +724,6 @@ def _extract_archive_content(
     from subliminal.subtitle import fix_line_ending
     from subliminal_patch.providers.utils import get_subtitle_from_archive
 
-    _guard_archive_members(archive)
     for flag in ("select_member", "first_subtitle"):
         if flag in payload and not isinstance(payload[flag], bool):
             raise WorkerProtocolError(f"download.{flag} must be a boolean")
@@ -683,6 +742,7 @@ def _extract_archive_content(
         _validate_archive_member_name(
             member, disk_extracted=isinstance(archive, _SevenZipArchive)
         )
+    _guard_archive_members(archive, subtitle=subtitle)
     context = getattr(subtitle, "_requested_archive_context", None)
     forced = bool(getattr(getattr(subtitle, "language", None), "forced", False))
     strict_members = None
@@ -845,6 +905,14 @@ def _worker_archive_to_content(
     if archive is None:
         archive = _seven_zip_archive(raw)
     if archive is None:
+        if raw.startswith(_ZIP_MAGIC_PREFIXES):
+            logger.warning(
+                "provider_hub: could not open corrupt zip archive for %s",
+                getattr(subtitle, "provider_name", ""),
+            )
+            raise _archive_rejection(
+                subtitle, None, "Unreadable or corrupt subtitle archive"
+            )
         raise WorkerProtocolError(
             "download.archive_b64 is not a zip, rar, or 7z archive"
         )
