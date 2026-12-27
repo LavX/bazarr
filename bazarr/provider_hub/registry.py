@@ -31,6 +31,7 @@ from .migration import (
     validation_built_in_provider_ids,
 )
 from .protocol import (
+    WorkerProtocolError,
     candidate_from_worker,
     language_to_payload,
     video_to_payload,
@@ -791,6 +792,42 @@ class HubProxyProvider(Provider):
         }
         return subtitle
 
+    def _wrap_candidates(
+        self,
+        raw_candidates: list[Any],
+        video,
+        video_ownership,
+        video_payload,
+        *,
+        normalize=None,
+    ) -> list[Any]:
+        wrapped: list[Any] = []
+        first_error: WorkerProtocolError | None = None
+        skipped = 0
+        for item in raw_candidates:
+            try:
+                normalized = normalize(item) if normalize is not None else item
+                wrapped.append(
+                    self._wrap_candidate(
+                        normalized, video, video_ownership, video_payload
+                    )
+                )
+            except WorkerProtocolError as error:
+                if first_error is None:
+                    first_error = error
+                skipped += 1
+        if not wrapped and first_error is not None:
+            raise first_error
+        if skipped:
+            logger.warning(
+                "provider_hub: skipped %d malformed candidate(s) from %s (%s); kept %d valid",
+                skipped,
+                self.provider_name,
+                str(first_error)[:200],
+                len(wrapped),
+            )
+        return _deduplicate_subtitles(wrapped)
+
     def _search_once(
         self, config, video_payload, lang_payloads, timeout, source_context
     ):
@@ -874,11 +911,8 @@ class HubProxyProvider(Provider):
                     if fb_candidates:
                         raw_candidates = fb_candidates
                         break
-        return _deduplicate_subtitles(
-            [
-                self._wrap_candidate(item, video, video_ownership, video_payload)
-                for item in raw_candidates
-            ]
+        return self._wrap_candidates(
+            raw_candidates, video, video_ownership, video_payload
         )
 
     def download_subtitle(self, subtitle):
@@ -991,8 +1025,6 @@ def _normalize_sdk_candidate(item):
             try:
                 lang_obj = Language(code)
             except Exception as exc:
-                from .protocol import WorkerProtocolError
-
                 raise WorkerProtocolError(
                     f"unsupported candidate language: {code!r}"
                 ) from exc
@@ -1193,16 +1225,12 @@ class SdkHubProxyProvider(HubProxyProvider):
                     if fb_candidates:
                         raw_candidates = fb_candidates
                         break
-        return _deduplicate_subtitles(
-            [
-                self._wrap_candidate(
-                    _normalize_sdk_candidate(item),
-                    video,
-                    video_ownership,
-                    video_payload,
-                )
-                for item in raw_candidates
-            ]
+        return self._wrap_candidates(
+            raw_candidates,
+            video,
+            video_ownership,
+            video_payload,
+            normalize=_normalize_sdk_candidate,
         )
 
     def _download_subtitle(self, subtitle, call=None):

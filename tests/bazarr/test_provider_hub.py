@@ -801,7 +801,8 @@ def test_worker_download_rejects_missing_member_and_bad_archive():
 
 def test_worker_download_rejects_decompression_bomb(monkeypatch):
     from provider_hub import protocol
-    from provider_hub.protocol import WorkerProtocolError, worker_download_to_content
+    from provider_hub.protocol import worker_download_to_content
+    from subliminal_patch.exceptions import SubtitleCandidateRejected
 
     candidate = _hub_candidate("sub-bomb")
     # 2 MiB member that compresses to almost nothing: a classic zip bomb shape.
@@ -812,10 +813,13 @@ def test_worker_download_rejects_decompression_bomb(monkeypatch):
     assert len(archive_bytes) < 50 * 1024  # tiny on disk, huge decompressed
 
     monkeypatch.setattr(protocol, "_MAX_MEMBER_BYTES", 64 * 1024)
-    with pytest.raises(WorkerProtocolError):
+    with pytest.raises(
+        SubtitleCandidateRejected, match="member exceeds the size limit"
+    ):
         worker_download_to_content(
             candidate, {"archive_b64": base64.b64encode(archive_bytes).decode("ascii")}
         )
+    assert candidate.content is None
 
 
 def test_worker_download_rejects_oversized_archive(monkeypatch):
@@ -8215,7 +8219,8 @@ def test_worker_download_rejects_excessive_archive_member_count(monkeypatch):
     # bomb (hundreds of thousands of zero-byte members) would still be scanned/extracted.
     # The guard must also cap the member count, like service.py's _LOCAL_PACKAGE_MAX_MEMBERS.
     from provider_hub import protocol
-    from provider_hub.protocol import WorkerProtocolError, worker_download_to_content
+    from provider_hub.protocol import worker_download_to_content
+    from subliminal_patch.exceptions import SubtitleCandidateRejected
 
     candidate = _hub_candidate("sub-manymembers")
     buffer = io.BytesIO()
@@ -8228,10 +8233,11 @@ def test_worker_download_rejects_excessive_archive_member_count(monkeypatch):
     archive_bytes = buffer.getvalue()
 
     monkeypatch.setattr(protocol, "_MAX_ARCHIVE_MEMBERS", 5, raising=False)
-    with pytest.raises(WorkerProtocolError):
+    with pytest.raises(SubtitleCandidateRejected, match="too many members"):
         worker_download_to_content(
             candidate, {"archive_b64": base64.b64encode(archive_bytes).decode("ascii")}
         )
+    assert candidate.content is None
 
 
 def test_worker_download_archive_clears_stale_encoding():
