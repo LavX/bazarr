@@ -104,6 +104,44 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.3": [
+    {
+      title: "Context-aware plugins, workflows, and Plugin Hub",
+      body: "Install Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, and MKV Subtitle Remux from the redesigned Plugin Hub or Setup Wizard. Plugins now add sidebar pages, dashboard widgets, collapsible media panels, and unified missing-subtitle actions.",
+      icon: faPlug,
+      cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
+    },
+    {
+      title: "Context-aware AI translation and encoding fixes",
+      body: "Enable Context Memory in Translation defaults when installed so AI backends reuse glossaries and character names across episodes. Translation now decodes Shift-JIS, UTF-16, and Windows-1252 sources, applies translated scores, preserves SRT positioning tags, and fixes Gemini priced limits.",
+      icon: faLanguage,
+      cta: { label: "Open Translation", to: "/translation" },
+    },
+    {
+      title: "Multi-language and alternative title search",
+      body: "Media Sources now preserve original and alternative titles from filenames, Jellyfin, Emby, and TMDB without extra API calls. When a primary search returns no matches, Subtitle Hub runs a bounded, rate-limit-safe fallback across distinct alternative titles.",
+      icon: faCompass,
+      cta: { label: "Open Connections", to: "/settings/connections" },
+    },
+    {
+      title: "ALASS shift guard, mount writes, and SRT polish",
+      body: "ALASS now measures real cue offsets and rejects warped or clamped output so original subtitles stay intact and fallback engines run. Writes tolerate bind-mount chmod restrictions, Common Fixes keeps italic tags lowercase, and adaptive max age covers HI and forced variants.",
+      icon: faClockRotateLeft,
+      cta: { label: "Open Subtitles settings", to: "/settings/subtitles" },
+    },
+    {
+      title: "Trawl support and subtitle catalog updates",
+      body: "Use Trawl as a drop-in FlareSolverr address in Subtitle Hub with detection and health checks. Catalog updates add Workflow Provider, Bayflix, and GreekSubs.pro, update GreekSubs.net and YIFYSubtitles, and fix OpenSubtitles anime fallback, Titlovi, and Prijevodi-Online.",
+      icon: faStore,
+      cta: { label: "Open Providers", to: "/settings/providers" },
+    },
+    {
+      title: "Sandbox hardening and three database migrations",
+      body: "Plugin workers harden Landlock and seccomp enforcement, protect gated settings and secrets, and surface Media Source permission errors in Health. Three Alembic migrations run automatically on first start; back up your database before upgrading.",
+      icon: faDatabase,
+      cta: { label: "Open System Status", to: "/system/status" },
+    },
+  ],
   "2.8.2": [
     {
       title: "LAPSE sync and isolated ffsubsync",

@@ -209,3 +209,55 @@ describe("v2.8.2 patch slides", () => {
     expect(notifications!.body).toContain("UN M.49");
   });
 });
+
+describe("v2.8.3 patch slides", () => {
+  const slides = getWhatsNewSlides("2.8.3");
+
+  it("keeps the patch tour concise with no placeholders", () => {
+    expect(slides.length).toBeGreaterThan(0);
+    expect(slides.length).toBeLessThanOrEqual(6);
+    slides.forEach((slide) => {
+      expect(slide.title).not.toContain("PLACEHOLDER");
+      expect(slide.body).not.toContain("PLACEHOLDER");
+      expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
+    });
+  });
+
+  it("highlights plugins, context-aware translation, multi-title search, ALASS guard, Trawl, and migrations", () => {
+    const plugins = slides.find((slide) => slide.cta?.to === "/plugin-hub");
+    expect(plugins).toBeDefined();
+    expect(plugins!.body).toContain("Context Memory");
+    expect(plugins!.body).toContain("MKV Subtitle Remux");
+
+    const translation = slides.find(
+      (slide) => slide.cta?.to === "/translation",
+    );
+    expect(translation).toBeDefined();
+    expect(translation!.body).toContain("Shift-JIS");
+    expect(translation!.body).toContain("Gemini");
+
+    const sources = slides.find(
+      (slide) => slide.cta?.to === "/settings/connections",
+    );
+    expect(sources).toBeDefined();
+    expect(sources!.body).toContain("alternative titles");
+
+    const subtitles = slides.find(
+      (slide) => slide.cta?.to === "/settings/subtitles",
+    );
+    expect(subtitles).toBeDefined();
+    expect(subtitles!.body).toContain("ALASS");
+    expect(subtitles!.body).toContain("chmod");
+
+    const providers = slides.find(
+      (slide) => slide.cta?.to === "/settings/providers",
+    );
+    expect(providers).toBeDefined();
+    expect(providers!.body).toContain("Trawl");
+
+    const status = slides.find((slide) => slide.cta?.to === "/system/status");
+    expect(status).toBeDefined();
+    expect(status!.body).toContain("Three Alembic migrations");
+    expect(status!.body.toLowerCase()).toContain("back up");
+  });
+});
