@@ -956,9 +956,13 @@ describe.each(cases)(
         await waitFor(() =>
           expect(requests).toHaveBeenLastCalledWith("1", [], "0", "25"),
         );
-        expect(
-          await screen.findByRole("link", { name: "Native title" }),
-        ).toBeVisible();
+        // The table can rebuild this row once more after it first appears, so
+        // look the link up and check it in the same step.
+        await waitFor(() =>
+          expect(
+            screen.getByRole("link", { name: "Native title" }),
+          ).toBeVisible(),
+        );
         const cleared = new URLSearchParams(window.location.search);
         expect(cleared.has("source")).toBe(false);
         expect(cleared.has("page")).toBe(false);
