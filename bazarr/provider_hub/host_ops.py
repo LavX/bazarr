@@ -1127,6 +1127,20 @@ def _serialize_target(rt: ResolvedTarget) -> dict[str, Any]:
     }
 
 
+def _duration_seconds(video_path: str | None) -> float | None:
+    """How long the video runs, or None when that cannot be read. Starts ffprobe, so not for lists."""
+    if not video_path or not os.path.isfile(video_path):
+        return None
+    try:
+        from utilities.waveform_peaks import _duration
+
+        seconds = _duration(video_path)
+    except Exception:
+        logger.debug("Could not read a video's duration", exc_info=True)
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
 def _find_indexed_subtitle(
     rt: ResolvedTarget, sub_ref: Any
 ) -> tuple[dict[str, Any], str]:
@@ -1191,7 +1205,12 @@ def host_media_call(
                 rt = resolve_media_target(raw_target)
         else:
             rt = resolve_media_target(raw_target)
-        return {"item": _serialize_target(rt)}
+        return {
+            "item": {
+                **_serialize_target(rt),
+                "duration_seconds": _duration_seconds(rt.video_path),
+            }
+        }
     if op == "list_items":
         media_types = payload.get("media_types") or [
             "episode",
@@ -2126,7 +2145,7 @@ def host_subtitles_call(
         lang = _to_alpha2(payload.get("language"), "en")
         with tempfile.TemporaryDirectory(prefix="bazarr_htool_") as stage:
             os.chmod(stage, 0o700)
-            if tool in ("sync", "mods"):
+            if tool in ("sync", "sync_check", "mods"):
                 raw = _decode_bytes(payload, call_temp_dir)
                 safe_lang = (
                     _SAFE_NAME_RE.sub(
@@ -2136,10 +2155,39 @@ def host_subtitles_call(
                 )
                 staged = os.path.join(stage, f"staged.{safe_lang}.{fmt}")
                 Path(staged).write_bytes(raw)
+                if tool == "sync_check":
+                    from subtitles.tools.sync_check import (
+                        UnknownEngineError,
+                        check_sync,
+                    )
+
+                    if bool(payload.get("forced", False)):
+                        raise _err(
+                            "unsupported",
+                            "A forced subtitle has too few lines to check against the audio.",
+                        )
+                    if not os.path.isfile(rt.video_path):
+                        raise _err("not_found", "Target video file does not exist.")
+                    try:
+                        measured = check_sync(
+                            rt.video_path,
+                            staged,
+                            engines=params.get("engines"),
+                            language=lang,
+                            hi=bool(payload.get("hi", False)),
+                            arr_instance_id=rt.arr_instance_id,
+                            job_id=job_id,
+                            cancel=cancelled,
+                        )
+                    except UnknownEngineError as exc:
+                        raise _err("invalid", str(exc)) from exc
+                    return {"engines": measured}
+                extra: dict[str, Any] = {}
                 if tool == "sync":
                     from subtitles.sync import sync_subtitles
+                    from subtitles.tools.subsync_engines import OUTPUT_MODE_OVERWRITE
 
-                    sync_subtitles(
+                    synced = sync_subtitles(
                         video_path=rt.video_path,
                         srt_path=staged,
                         srt_lang=lang,
@@ -2154,7 +2202,10 @@ def host_subtitles_call(
                         max_offset_seconds=params.get("max_offset_seconds"),
                         gss=params.get("gss"),
                         no_fix_framerate=params.get("no_fix_framerate"),
+                        # Only the staged file is returned, whatever the user keeps for their own syncs.
+                        output_mode=OUTPUT_MODE_OVERWRITE,
                     )
+                    extra["synced"] = synced is True
                 else:
                     from subtitles.tools.mods import subtitles_apply_mods
 
@@ -2171,7 +2222,11 @@ def host_subtitles_call(
                         arr_instance_id=rt.arr_instance_id,
                     )
                 out_bytes = Path(staged).read_bytes()
-                return {**_encode_bytes(out_bytes, call_temp_dir, tool), "format": fmt}
+                return {
+                    **_encode_bytes(out_bytes, call_temp_dir, tool),
+                    "format": fmt,
+                    **extra,
+                }
             if tool == "extract":
                 from subtitles.tools.embedded_extract import (
                     ExtractionError,
@@ -2492,7 +2547,7 @@ def _build_catalog() -> dict[str, Any]:
         )
     except Exception:
         pass
-    tools = ["sync", "mods", "extract"]
+    tools = ["sync", "sync_check", "mods", "extract"]
     with contextlib.suppress(Exception):
         from subtitles.tools.ocr.tesseract import ocr_available
 

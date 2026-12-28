@@ -27,6 +27,7 @@ from subtitles.tools.alass_analysis import analyze_alass_output
 from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
+    InMemorySubsyncFailureStore,
     OUTPUT_MODE_OVERWRITE,
     REASON_NO_USABLE_ENGINE,
     RESULT_FAILED,
@@ -1232,6 +1233,7 @@ class SubSyncer:
         expected_source_version=None,
         before_overwrite=None,
         on_overwrite_version=None,
+        measure_only=False,
     ):
         self.reference = video_path
         self.srtin = srt_path
@@ -1339,7 +1341,11 @@ class SubSyncer:
             )
             return raw_result
 
-        runner = SubsyncEngineRunner()
+        runner = (
+            SubsyncEngineRunner(InMemorySubsyncFailureStore(), measure_only=True)
+            if measure_only
+            else SubsyncEngineRunner()
+        )
         owner_index = {}
         source_guard = {}
         cleanup_outputs = (
@@ -1454,7 +1460,9 @@ class SubSyncer:
             return self.sync_result
 
         if not self.sync_result.success:
-            logging.error(f"BAZARR unable to sync subtitles: {self.srtin}")  # noqa: G004
+            # A check that no engine could answer is a result for the caller, not an error.
+            if not measure_only:
+                logging.error(f"BAZARR unable to sync subtitles: {self.srtin}")  # noqa: G004
         elif write_history and (source is not None or sonarr_episode_id or radarr_id):
             for success_result in self.sync_result.successful_results:
                 self._log_sync_history(
