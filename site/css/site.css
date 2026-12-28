@@ -178,10 +178,10 @@ a:hover { color: var(--amber); }
 }
 .wordmark img { display: block; width: 30px; height: 30px; }
 .wordmark b {
-  font-size: 0.72em; font-weight: 900; color: var(--amber);
-  vertical-align: top; position: relative;
-  margin-left: calc(var(--title) * 0.035);
-  top: calc(var(--title) * -0.045);
+  /* Raised plus, its top level with the top of the B. The login page and the
+     social preview card use the same numbers. */
+  font-size: 0.68em; font-weight: 900; line-height: 0; color: var(--amber);
+  position: relative; top: -0.5em; margin-left: 0.04em;
 }
 .nav ul { display: flex; gap: 28px; list-style: none; margin: 0; padding: 0; }
 .nav ul a { color: var(--ink-3); font-size: 0.94rem; }
@@ -233,7 +233,6 @@ h1 {
   max-width: 19ch;
   text-wrap: balance;
 }
-h1 .lit { display: block; color: var(--amber); }
 
 .hero-sub {
   margin: 20px 0 0;

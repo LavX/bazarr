@@ -142,7 +142,7 @@ Server notes before setup:
 
 | Subtitle Hub > My Providers | Subtitle Editor |
 |:---:|:---:|
-| ![Subtitle Hub My Providers](site/screenshots/v2.8.0/subtitle-hub-my-providers.png "Installed providers with priority ordering, live hot-attach state, and FlareSolverr configuration") | ![Subtitle editor](screenshot/subtitle-editor.png "Subtitle editor with cue list, video overlay, and audio waveform timeline") |
+| ![Subtitle Hub My Providers](site/screenshots/v2.8.0/subtitle-hub-my-providers.png "Installed providers with priority ordering, live hot-attach state, and FlareSolverr configuration") | ![Subtitle editor](screenshot/editor-translate.png "Subtitle editor with cue list, AI Translate panel, video overlay, and audio waveform timeline") |
 
 | Discover Homepage | Discover Subtitle Search (No Library) |
 |:---:|:---:|
