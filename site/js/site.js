@@ -36,6 +36,7 @@
 
   if (tables.length) {
     markScrollable();
+    window.addEventListener("load", markScrollable);
     window.addEventListener("resize", markScrollable);
   }
 

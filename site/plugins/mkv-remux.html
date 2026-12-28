@@ -144,6 +144,7 @@
       <ul>
         <li><strong>Subtitles:</strong> SRT, ASS, SSA, and VTT.</li>
         <li><strong>Video:</strong> MKV only. Other files are skipped and left untouched. Symlinked videos are refused.</li>
+        <li><strong>File size:</strong> up to 512 MiB in Bazarr+ 2.8.3, because plugin workers cannot write a larger file. A remux of a larger MKV fails and leaves the original untouched.</li>
         <li><strong>Tools:</strong> <code>mkvmerge</code>, or <code>ffmpeg</code> with <code>ffprobe</code>. The Bazarr+ Docker image includes <code>ffmpeg</code>.</li>
       </ul>
 
@@ -155,7 +156,8 @@
           </thead>
           <tbody>
             <tr><td><strong>Muxer Engine</strong></td><td>Auto</td><td>Uses <code>mkvmerge</code> when it is installed, otherwise <code>ffmpeg</code>. You can also require one of them.</td></tr>
-            <tr><td><strong>Remux Timeout</strong></td><td>600 seconds</td><td>Limit for one file, from 30 to 7200 seconds. Raise it for large files on slow disks.</td></tr>
+            <tr><td><strong>mkvmerge Path / ffmpeg Path</strong></td><td><code>mkvmerge</code> / <code>ffmpeg</code></td><td>Name on PATH or full path. <code>ffprobe</code> is found next to <code>ffmpeg</code> or on PATH.</td></tr>
+            <tr><td><strong>Remux Timeout</strong></td><td>600 seconds</td><td>Limit for one file, from 30 to 7200 seconds. Raise it for large files on slow disks. Bazarr+ stops a manual remux after 60 minutes and an automatic one after 30 minutes, whatever this is set to.</td></tr>
             <tr><td><strong>Duplicate Track Policy</strong></td><td>Skip</td><td>What to do when the MKV already has a track with the same language, forced, and hearing-impaired flags: skip, replace, or append.</td></tr>
             <tr><td><strong>Set Default Track Flag</strong></td><td>Off</td><td>Marks the new track as the default subtitle track.</td></tr>
             <tr><td><strong>Track Title</strong></td><td>Empty</td><td>Optional title. Supports <code>{lang}</code>, <code>{lang_iso}</code>, <code>{forced}</code>, and <code>{hi}</code>.</td></tr>
