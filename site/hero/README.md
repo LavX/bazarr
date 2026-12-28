@@ -95,11 +95,12 @@ codename, and adjust:
 ## GitHub social preview
 
 `github-social-preview.html` is a fixed 1280 by 640 card built from the project's
-own logo, font and standalone Discover screenshot. Serve `site/` locally, open
-the page at exactly 1280 by 640 CSS pixels, and capture the page without browser
-chrome to `site/screenshots/github-social-preview.png`.
+own logo, font and screenshots. Open the page at exactly 1280 by 640 CSS pixels,
+from a checkout so that `screenshot/` resolves, and capture it without browser
+chrome to `site/screenshots/github-social-preview.png`. Copy the same file to
+`packaging/casaos/Apps/BazarrPlus/thumbnail.png`.
 
 The card is meant for the repository's Social preview setting and for short
-community announcements. Its accessible description is: "Bazarr+ standalone
-Discover subtitle search beside the text Any film, any show, no library
-required."
+community announcements. Its accessible description is: "Bazarr+, subtitles for
+everything you watch. The Discover page and the subtitle editor above a row of
+features."

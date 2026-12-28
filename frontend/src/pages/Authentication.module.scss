@@ -133,8 +133,14 @@ $cream: #fff8e1;
   color: $cream;
 }
 
-// Amber "+" accent in the wordmark.
+// Raised amber "+" in the wordmark, its top level with the top of the B.
 .accent {
+  position: relative;
+  top: -0.5em;
+  margin-left: 0.04em;
+  font-size: 0.68em;
+  font-weight: 900;
+  line-height: 0;
   color: $amber-light;
   text-shadow: 0 0 18px rgba(255, 179, 71, 0.5);
 }
