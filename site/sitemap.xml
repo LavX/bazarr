@@ -2,11 +2,11 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://lavx.github.io/bazarr/</loc>
-    <lastmod>2026-12-26</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/ai-translation.html</loc>
@@ -30,7 +30,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/managed-services.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/media-servers.html</loc>
@@ -42,7 +42,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/provider-hub.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/seerr.html</loc>
@@ -54,43 +54,47 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-harness.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-repair.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-translator.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/benchmarks.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/context-memory.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/context-sources.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/flaresolverr.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/google-translate.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
+  </url>
+  <url>
+    <loc>https://lavx.github.io/bazarr/plugins/mkv-remux.html</loc>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper-gpu-cuda.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html</loc>
@@ -98,10 +102,10 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/workflow.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-28</lastmod>
   </url>
 </urlset>

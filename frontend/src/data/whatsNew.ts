@@ -25,6 +25,8 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
 import cortexPosterUrl from "@/assets/media/whats-new-cortex-2.8.0-poster.webp";
+import cortex283VideoUrl from "@/assets/media/whats-new-cortex-2.8.3.mp4";
+import cortex283PosterUrl from "@/assets/media/whats-new-cortex-2.8.3-poster.webp";
 import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
 
 export { latestWhatsNewVersion };
@@ -106,14 +108,24 @@ const clockworkSlides: WhatsNewSlide[] = [
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
   "2.8.3": [
     {
-      title: "Context-aware plugins, workflows, and Plugin Hub",
-      body: "Install Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, and MKV Subtitle Remux from the redesigned Plugin Hub or Setup Wizard. Plugins now add sidebar pages, dashboard widgets, collapsible media panels, and unified missing-subtitle actions.",
+      title: "Watch the Bazarr+ 2.8.3 video",
+      body: "A 36-second tour of the five new plugins, consistent names in AI translation, searches that also try a title's other names, and the main fixes. Or step through the highlights below.",
+      image: cortex283PosterUrl,
+      video: {
+        src: cortex283VideoUrl,
+        poster: cortex283PosterUrl,
+        playLabel: "Play Bazarr+ 2.8.3 video",
+      },
+    },
+    {
+      title: "Five new plugins and a redesigned Plugin Hub",
+      body: "Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, and MKV Subtitle Remux are in Plugin Hub. Plugins can now add sidebar pages, Discover widgets, and media panels, and missing subtitles share one menu for search, translation, and transcription.",
       icon: faPlug,
       cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
     },
     {
-      title: "Context-aware AI translation and encoding fixes",
-      body: "Enable Context Memory in Translation defaults when installed so AI backends reuse glossaries and character names across episodes. Translation now decodes Shift-JIS, UTF-16, and Windows-1252 sources, applies translated scores, preserves SRT positioning tags, and fixes Gemini priced limits.",
+      title: "Consistent names and fewer failed translations",
+      body: "With Context Memory installed, AI translation reuses names and terms across episodes. Shift-JIS, UTF-16, and Windows-1252 subtitles now translate, positioning tags survive, and translated scores are saved. Update AI Subtitle Translator to use Gemini with a cost cap.",
       icon: faLanguage,
       cta: { label: "Open Translation", to: "/translation" },
     },
@@ -131,7 +143,7 @@ export const whatsNew: Record<string, WhatsNewSlide[]> = {
     },
     {
       title: "Trawl support and subtitle catalog updates",
-      body: "Use Trawl as a drop-in FlareSolverr address in Subtitle Hub with detection and health checks. Catalog updates add Workflow Provider, Bayflix, and GreekSubs.pro, update GreekSubs.net and YIFYSubtitles, and fix OpenSubtitles anime fallback, Titlovi, and Prijevodi-Online.",
+      body: "Use Trawl as a drop-in FlareSolverr address in Subtitle Hub with detection and health checks. Catalog updates add Workflow Provider, Bayflix, GreekSubs.pro, and Subsland, update GreekSubs.net and YIFYSubtitles, and fix OpenSubtitles anime fallback, Titlovi, and Prijevodi-Online.",
       icon: faStore,
       cta: { label: "Open Providers", to: "/settings/providers" },
     },

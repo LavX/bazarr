@@ -215,12 +215,19 @@ describe("v2.8.3 patch slides", () => {
 
   it("keeps the patch tour concise with no placeholders", () => {
     expect(slides.length).toBeGreaterThan(0);
-    expect(slides.length).toBeLessThanOrEqual(6);
+    expect(slides.length).toBeLessThanOrEqual(7);
     slides.forEach((slide) => {
       expect(slide.title).not.toContain("PLACEHOLDER");
       expect(slide.body).not.toContain("PLACEHOLDER");
       expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
     });
+  });
+
+  it("leads with its own release video, not the 2.8.0 one", () => {
+    expect(slides[0].video).toBeDefined();
+    expect(slides[0].video!.src).toContain("2.8.3");
+    expect(slides[0].video!.poster).toContain("2.8.3");
+    expect(slides[0].image).toBe(slides[0].video!.poster);
   });
 
   it("highlights plugins, context-aware translation, multi-title search, ALASS guard, Trawl, and migrations", () => {

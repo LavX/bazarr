@@ -135,7 +135,7 @@
       <p>Instead of paying separately per token on an API key when you already subscribe to Claude, ChatGPT / Codex, or an OpenCode provider, <strong>AI Harness</strong> wraps <code>claude -p</code>, <code>codex exec</code>, and <code>opencode run</code> behind a clean internal HTTP service with capability <code>ai_harness.v1</code>.</p>
       <ul>
         <li><strong>Filesystem isolation:</strong> the harness container never mounts your movie, series, or Bazarr+ config directories. It receives subtitle cue text over an isolated internal network and returns translated lines only.</li>
-        <li><strong>Zero host ports:</strong> when managed by Bazarr+, the container runs on a private bridge network with no exposed host ports and stops automatically when idle.</li>
+        <li><strong>No published ports:</strong> when managed by Bazarr+, the container runs on a private bridge network with no exposed host ports and stops automatically when idle.</li>
         <li><strong>Failover-ready back ends:</strong> Claude Code, Codex CLI, and OpenCode connections sit directly in your ordered <strong>Translation &gt; Engine</strong> failover chain alongside OpenRouter, Gemini, and OpenAI-compatible endpoints.</li>
       </ul>
 

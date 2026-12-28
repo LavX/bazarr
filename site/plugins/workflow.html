@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Subtitle Workflows - Bazarr+ Plugins</title>
-  <meta name="description" content="Official Subtitle Workflows plugin v0.1.0 for Bazarr+. Visual DAG pipeline editor for Enrich -> Transcribe -> AI Repair -> Translate automation with idempotent context_enrich steps, conditional gates, schedules, event triggers, and HMAC-SHA256 webhooks.">
+  <meta name="description" content="Official Subtitle Workflows plugin v0.1.1 for Bazarr+. Visual DAG pipeline editor for Enrich -> Transcribe -> AI Repair -> Translate automation with idempotent context_enrich steps, conditional gates, schedules, event triggers, and HMAC-SHA256 webhooks.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/workflow.html">
 
   <!-- Open Graph -->
@@ -106,19 +106,19 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Subtitle Workflows</span>
     </nav>
-    <h1>Subtitle Workflows <span class="badge-new" aria-label="Version 0.1.0">v0.1.0</span></h1>
+    <h1>Subtitle Workflows <span class="badge-new" aria-label="Version 0.1.1">v0.1.1</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
     <article class="content">
 
-      <p class="lede">A zero-network, visual DAG pipeline editor and execution planner for Bazarr+. Chain <strong>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</strong> (or search-with-fallback and sync-and-repair flows) with conditional gates, error routing, scheduled sweeps, event triggers, and HMAC-SHA256 authenticated webhooks.</p>
+      <p class="lede">A visual DAG pipeline editor and execution planner for Bazarr+. Chain <strong>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</strong> (or search-with-fallback and sync-and-repair flows) with conditional gates, error routing, scheduled sweeps, event triggers, and HMAC-SHA256 authenticated webhooks.</p>
 
       <dl class="plugin-meta">
         <div><dt>Kind</dt><dd>Workflow (<code>bazarr.workflow.v1</code>)</dd></div>
-        <div><dt>Version</dt><dd>0.1.0</dd></div>
-        <div><dt>Runtime</dt><dd>Pure Python worker (zero external wheels)</dd></div>
-        <div><dt>Permissions</dt><dd><code>data_dir</code> only (zero network)</dd></div>
+        <div><dt>Version</dt><dd>0.1.1</dd></div>
+        <div><dt>Runtime</dt><dd>Pure Python worker (no external packages)</dd></div>
+        <div><dt>Permissions</dt><dd><code>data_dir</code> only (no network access)</dd></div>
         <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
         <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/workflow" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
       </dl>
@@ -136,7 +136,7 @@
         <li><strong>Four starter presets:</strong> <em>Transcribe, Repair, and Translate</em>; <em>Sync and Repair</em>; <em>Repair and Translate</em>; and <em>Search (with Transcribe Fallback) and Repair</em>.</li>
         <li><strong>Idempotent <code>context_enrich</code> step:</strong> Place <code>context_enrich</code> at the start of any pipeline to seed <a href="context-memory.html">Per-Title Context Memory</a> from <a href="context-sources.html">External Context Sources</a> before Whisper transcription, AI Repair, and AI Translation run. Re-running on an already-enriched title detects existing memory and skips redundant network fetches.</li>
         <li><strong>Conditional gates and error routing:</strong> Attach <code>when</code> conditions to any node and configure per-step <code>on_error</code> behavior (<code>fail</code>, <code>skip</code>, or <code>fallback</code>) with recursion-depth guards preventing infinite loops.</li>
-        <li><strong>Triggers, schedules, and webhooks:</strong> Run pipelines manually from media rows or batch actions, on Bazarr+ events (media import, subtitle download), on recurring schedules, or via inbound webhooks verified host-side with an optional HMAC-SHA256 <code>webhook_secret</code> (which is never exposed to the plugin worker).</li>
+        <li><strong>Triggers, schedules, and webhooks:</strong> Run pipelines manually from media rows or batch actions, on Bazarr+ events (media import, subtitle download), on recurring schedules, or via inbound webhooks. Every webhook needs your Bazarr+ API key in the <code>X-API-KEY</code> header, and you can also require an HMAC-SHA256 signature with <code>webhook_secret</code> (which is never exposed to the plugin worker).</li>
       </ul>
 
       <figure class="screenshot-frame">
@@ -197,7 +197,7 @@
 
       <nav class="plugin-pager" aria-label="Plugin navigation">
         <a href="ai-repair.html">&larr; AI Subtitle Repair</a>
-        <a href="whisper.html">WhisperAI &rarr;</a>
+        <a href="mkv-remux.html">MKV Subtitle Remux &rarr;</a>
       </nav>
 
     </article>

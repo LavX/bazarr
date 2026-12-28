@@ -58,7 +58,7 @@
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     "name": "Bazarr+ Official Plugins",
-    "description": "Documentation and verified benchmarks for all 11 official Bazarr+ plugins: AI Subtitle Translator, AI Harness, Google Translate, Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, WhisperAI, Whisper GPU (CUDA and Vulkan), and FlareSolverr.",
+    "description": "Documentation and verified benchmarks for all 12 official Bazarr+ plugins: AI Subtitle Translator, AI Harness, Google Translate, Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, MKV Subtitle Remux, WhisperAI, Whisper GPU (CUDA and Vulkan), and FlareSolverr.",
     "url": "https://lavx.github.io/bazarr/plugins/",
     "isPartOf": {
       "@type": "WebSite",
@@ -98,16 +98,16 @@
       <a href="../">Home</a><span class="sep">/</span><span>Plugins</span>
     </nav>
     <h1>Official Plugins</h1>
-    <p class="guide-intro">Premium subtitles, not junk machine translation. Bazarr+ ships an isolated plugin runtime with 11 signed official plugins that chain together into a complete subtitle pipeline: transcribe raw speech with WhisperAI, repair ASR mishearings against verified title entities and terminology from Per-Title Context Memory, and translate into natural dialogue that keeps character names, in-universe terms, and formal or informal address consistent across entire seasons.</p>
+    <p class="guide-intro">The official catalog has 12 signed plugins. Use one on its own, or chain them: transcribe audio with WhisperAI, correct misheard names with AI Subtitle Repair and Per-Title Context Memory, then translate with names, terms, and formal or informal address kept consistent across a season.</p>
 
     <section aria-labelledby="pipeline-results">
       <h2 id="pipeline-results" class="plugin-group-title">Verified pipeline benchmarks</h2>
-      <p style="color: var(--ink-2); max-width: var(--measure); margin: 0 0 18px;">Every plugin is optional and installs from the signed <a class="inline" href="https://github.com/LavX/bazarr-plugin-catalog" rel="noopener">official catalog</a> inside Plugin Hub. All real full-file measurements, cue-by-cue diffs, and 10-title / 7-language head-to-head cost comparisons live on one dedicated page:</p>
+      <p style="color: var(--ink-2); max-width: var(--measure); margin: 0 0 18px;">Every plugin is optional and installs from the signed <a class="inline" href="https://github.com/LavX/bazarr-plugin-catalog" rel="noopener">official catalog</a> inside Plugin Hub. The measurements, cue-by-cue diffs, and cost comparisons are on one page:</p>
 
       <a href="benchmarks.html" class="guide-card" style="margin-bottom: 24px;">
         <div>
           <div class="guide-card-title">Subtitle Pipeline Benchmarks <span class="badge-new">5,720 cues</span></div>
-          <div class="guide-card-desc">Full-file measurements across WhisperAI, AI Subtitle Repair, Per-Title Context Memory, and Context-Aware AI Translation: 0% to 100% term lock on Altered Carbon S01E03 (+$0.0022/episode), cross-episode hotel consistency (7/7 inbox items), and DeepSeek V4.1 vs GLM 5.3 Flash across 10 titles and 7 languages (~$0.07/title).</div>
+          <div class="guide-card-desc">Full-file measurements of transcription, repair, and translation. On Altered Carbon S01E03, Context Memory took four of five tracked terms from 0% to 100% correct for $0.0022 more in translation cost. Also compares DeepSeek V4.1 and GLM 5.3 Flash across 10 titles and 7 languages (about $0.07 per title).</div>
         </div>
         <span class="guide-card-arrow">View full benchmarks &amp; cue diffs &rarr;</span>
       </a>
@@ -116,8 +116,8 @@
         <div class="shot-label">Plugin Hub inside Bazarr+: browse, inspect permissions, and install signed plugins live</div>
         <div class="screenshot-frame">
           <picture>
-            <source srcset="../screenshots/v2.8.0/plugin-hub.webp" type="image/webp">
-            <img src="../screenshots/v2.8.0/plugin-hub.png" alt="Bazarr+ Plugin Hub listing official plugins with version badges and install controls" width="1024" height="640" loading="lazy" decoding="async" style="display: block; width: 100%; height: auto; border-radius: 4px;">
+            <source srcset="../screenshots/v2.8.3/plugin-hub.webp" type="image/webp">
+            <img src="../screenshots/v2.8.3/plugin-hub.png" alt="Bazarr+ Plugin Hub listing official plugins with author, version, requirements, and install controls" width="1440" height="900" loading="lazy" decoding="async" style="display: block; width: 100%; height: auto; border-radius: 4px;">
           </picture>
         </div>
       </figure>
@@ -128,7 +128,7 @@
       <div class="plugin-grid">
         <a href="ai-translator.html" class="guide-card">
           <div>
-            <div class="guide-card-title">AI Subtitle Translator <span class="badge-new">v2.5.0</span></div>
+            <div class="guide-card-title">AI Subtitle Translator <span class="badge-new">v2.5.1</span></div>
             <div class="guide-card-desc">Batch AI translation over OpenRouter, Gemini, and OpenAI-compatible endpoints with timing preservation, failover chains, cost tracking, and automatic Per-Title Context Memory injection.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
@@ -145,7 +145,7 @@
         <a href="google-translate.html" class="guide-card">
           <div>
             <div class="guide-card-title">Google Translate <span class="badge-new">v0.1.1</span></div>
-            <div class="guide-card-desc">Zero-key baseline translator for quick fallback coverage, plus honest comparisons showing when to step up to AI Subtitle Translator and Context Memory.</div>
+            <div class="guide-card-desc">Basic translator that needs no key or account, with a comparison to AI Subtitle Translator and Context Memory.</div>
           </div>
           <span class="guide-card-arrow">Read docs &amp; comparison &rarr;</span>
         </a>
@@ -157,7 +157,7 @@
       <div class="plugin-grid">
         <a href="context-memory.html" class="guide-card">
           <div>
-            <div class="guide-card-title">Per-Title Context Memory <span class="badge-new">v1.0.0</span></div>
+            <div class="guide-card-title">Per-Title Context Memory <span class="badge-new">v1.0.1</span></div>
             <div class="guide-card-desc">Per-movie, per-series, and per-league SQLite memory for character names, do-not-translate terms, glossary mappings, T/V register rules, and season-scoped lore with a Review Inbox.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
@@ -166,7 +166,7 @@
         <a href="context-sources.html" class="guide-card">
           <div>
             <div class="guide-card-title">External Context Sources <span class="badge-new">v1.0.0</span></div>
-            <div class="guide-card-desc">Pull verified cast, teams, athletes, venues, and glossary terms from Wikidata, TheSportsDB, AniList, Wikimedia REST, and optional TMDB with strict provenance and zero-memory isolation.</div>
+            <div class="guide-card-desc">Pull verified cast, teams, athletes, venues, and glossary terms from Wikidata, TheSportsDB, AniList, Wikimedia REST, and optional TMDB. It cannot read the stored memory.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
@@ -215,8 +215,16 @@
       <div class="plugin-grid">
         <a href="workflow.html" class="guide-card">
           <div>
-            <div class="guide-card-title">Subtitle Workflows <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-title">Subtitle Workflows <span class="badge-new">v0.1.1</span></div>
             <div class="guide-card-desc">Visual node-graph DAG editor to chain Context Enrich, WhisperAI, AI Subtitle Repair, AI Translation, conditional gates, triggers, and webhooks into one-click or automatic pipelines.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+
+        <a href="mkv-remux.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">MKV Subtitle Remux <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-desc">Add an external subtitle to its MKV file as a track, without re-encoding video or audio. The new file is verified before it replaces the original.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
@@ -224,7 +232,7 @@
         <a href="flaresolverr.html" class="guide-card">
           <div>
             <div class="guide-card-title">FlareSolverr <span class="badge-new">v3.5.2.1</span></div>
-            <div class="guide-card-desc">Shared managed Cloudflare challenge solver for eligible subtitle providers, isolated on an internal network with zero exposed host ports.</div>
+            <div class="guide-card-desc">Shared managed Cloudflare challenge solver for eligible subtitle providers, on an internal network with no published ports.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>

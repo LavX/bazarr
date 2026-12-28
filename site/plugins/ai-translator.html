@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Subtitle Translator - Bazarr+ Plugins</title>
-  <meta name="description" content="Official AI Subtitle Translator plugin v2.5.0 for Bazarr+. Multi-backend LLM subtitle translation with OpenRouter SmartFast routing, Gemini, Anthropic, OpenAI-compatible servers, CLI AI Harnesses, prompt-cache preservation, and real 10-title benchmark data.">
+  <meta name="description" content="Official AI Subtitle Translator plugin v2.5.1 for Bazarr+. Multi-backend LLM subtitle translation with OpenRouter SmartFast routing, Gemini, Anthropic, OpenAI-compatible servers, CLI AI Harnesses, prompt-cache preservation, and real 10-title benchmark data.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/ai-translator.html">
 
   <!-- Open Graph -->
@@ -62,7 +62,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "AI Subtitle Translator Plugin",
-    "description": "Official AI Subtitle Translator plugin v2.5.0 for Bazarr+ with multi-backend failover, SmartFast provider routing, transform mode, and 10-title 7-language benchmarks.",
+    "description": "Official AI Subtitle Translator plugin v2.5.1 for Bazarr+ with multi-backend failover, SmartFast provider routing, transform mode, and 10-title 7-language benchmarks.",
     "url": "https://lavx.github.io/bazarr/plugins/ai-translator.html",
     "author": {
       "@type": "Person",
@@ -106,7 +106,7 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>AI Subtitle Translator</span>
     </nav>
-    <h1>AI Subtitle Translator <span class="badge-new" aria-label="Version 2.5.0">v2.5.0</span></h1>
+    <h1>AI Subtitle Translator <span class="badge-new" aria-label="Version 2.5.1">v2.5.1</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
@@ -116,8 +116,8 @@
 
       <dl class="plugin-meta">
         <div><dt>Kind</dt><dd>Translator (<code>bazarr.translator.v1</code>)</dd></div>
-        <div><dt>Version</dt><dd>2.5.0</dd></div>
-        <div><dt>Runtime</dt><dd>Python worker (<code>lavx-ai-subtitle-translator==2.5.0</code>)</dd></div>
+        <div><dt>Version</dt><dd>2.5.1</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker (<code>lavx-ai-subtitle-translator==2.5.1</code>)</dd></div>
         <div><dt>Permissions</dt><dd><code>network</code></dd></div>
         <div><dt>Min Bazarr+</dt><dd>2.8.0-rc1</dd></div>
         <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_translator" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
@@ -157,11 +157,13 @@
             <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
           </thead>
           <tbody>
-            <tr><td><strong>Provider Routing (OpenRouter)</strong></td><td><code>SmartFast</code></td><td>Filters out unhealthy or overpriced endpoints, keeps fast candidates within a latency band, selects the cheapest, and stays sticky for prompt-cache reuse.</td></tr>
+            <tr><td><strong>Provider Routing (OpenRouter)</strong></td><td><code>smartfast</code></td><td>Drops unhealthy or overpriced endpoints, keeps the fast ones, picks the cheapest, and stays with it to reuse the prompt cache.</td></tr>
+            <tr><td><strong>Model / Reasoning (OpenRouter)</strong></td><td><code>deepseek/deepseek-v4.1-flash-1214</code> / <code>low</code></td><td>Used when a connection does not set its own model or reasoning.</td></tr>
+            <tr><td><strong>Output budget per request (Gemini)</strong></td><td><code>0</code> (model limit)</td><td>Uses the model's known output limit. If a model's limit is unknown and you use a cost cap, set a value here so the cost can be estimated.</td></tr>
             <tr><td><strong>Cost cap per job / per month</strong></td><td>Configurable</td><td>Stops paid back ends once a budget ceiling is reached while allowing free or local back ends to continue.</td></tr>
-            <tr><td><strong>Translations at once</strong></td><td><code>1</code> to <code>10</code></td><td>Controls concurrent translation jobs across your library.</td></tr>
+            <tr><td><strong>Translations at once</strong></td><td><code>2</code></td><td>How many translation jobs run at the same time, from 1 to 10.</td></tr>
             <tr><td><strong>Use Context Memory for AI translations</strong></td><td>Enabled (<code>true</code>)</td><td>Active automatically when <a href="context-memory.html">Per-Title Context Memory</a> is installed; attaches the per-title glossary, character registry, and T/V register rules to standard GUI and automatic AI translations (can be toggled off here).</td></tr>
-            <tr><td><strong>Minimum source wait</strong></td><td><code>0</code> to <code>10080</code> min</td><td>Delays automatic translation after download or indexing so human-authored provider subtitles get first chance. Sports ignore this wait.</td></tr>
+            <tr><td><strong>Minimum source wait</strong></td><td><code>0</code> min</td><td>From 0 to 10080 minutes. Delays automatic translation after download or indexing so human-authored provider subtitles get first chance. Sports ignore this wait.</td></tr>
           </tbody>
         </table>
       </div>
@@ -191,7 +193,7 @@
         </a>
         <a class="crosslink-card" href="benchmarks.html#context-memory">
           <strong>Context OFF vs ON Translation Diffs</strong>
-          <span>Cue-by-cue Hungarian subtitle comparisons showing 0% to 100% term lock for +$0.0022/episode.</span>
+          <span>Cue-by-cue Hungarian subtitle comparisons with Context Memory off and on.</span>
         </a>
       </div>
 
@@ -207,7 +209,7 @@
         </a>
         <a class="crosslink-card" href="ai-harness.html">
           <strong>AI Harness</strong>
-          <span>Run Claude Code, Codex CLI, or OpenCode as managed translation back ends with zero host binary installs.</span>
+          <span>Run Claude Code, Codex CLI, or OpenCode as managed translation back ends without installing them on the host.</span>
         </a>
         <a class="crosslink-card" href="../guides/ai-translation.html">
           <strong>Guide: AI Translation Setup</strong>

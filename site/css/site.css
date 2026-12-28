@@ -863,7 +863,13 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .guide-rail a.here::before { transform: none; background: var(--amber-bright); }
 
 /* --- prose ---------------------------------------------------------------- */
-.content { grid-column: 1; grid-row: 3; max-width: var(--measure); }
+/* Text keeps its reading measure while tables use the whole column. The measure
+   is registered as a length so it resolves once here, at this font size, and
+   not again in every child that sets its own. */
+@property --text-col { syntax: "<length>"; inherits: true; initial-value: 592px; }
+.content { --text-col: var(--measure); grid-column: 1; grid-row: 3; min-width: 0; }
+.content > * { max-width: var(--text-col); }
+.content > .table-wrap { max-width: none; }
 .content > h2:first-child { margin-top: 0; }
 .content h2 {
   margin: 56px 0 16px;
@@ -1198,9 +1204,13 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   color: var(--ink-3);
   font-size: 0.78rem;
   font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
   background: rgba(11, 10, 22, 0.35);
-  white-space: nowrap;
 }
+/* Timestamps and identifiers stay whole; only a word wider than its cell breaks. */
+.bench-table code { overflow-wrap: break-word; }
+.table-wrap:focus-visible { outline: 2px solid var(--amber-bright); outline-offset: 2px; }
 .bench-table td {
   color: var(--ink-2);
 }
@@ -1208,7 +1218,6 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .bench-table th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .bench-table td.good {
   color: #7ee787;

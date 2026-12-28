@@ -135,7 +135,8 @@
       <h2 id="overview">Overview</h2>
       <p>Install <strong>WhisperAI</strong> from <strong>Plugin Hub &gt; Marketplace</strong> (filter by <strong>Transcriber</strong>). Once configured under <strong>Settings &gt; WhisperAI</strong>, it can run manually from any episode, movie, or sports row, sit at the end of your search waterfall as a fallback, or act as the first step in a <a href="workflow.html">Subtitle Workflow</a>.</p>
       <ul>
-        <li><strong>Local CPU mode (default):</strong> runs quantized <code>whisper.cpp</code> GGML models (default <code>large-v3-turbo-q5_0</code>) for 99 languages, or <code>sherpa-onnx</code> NVIDIA Parakeet TDT v3 for fast transcription across 25 European languages. Models download automatically into the plugin data directory on first run.</li>
+        <li><strong>Local CPU mode (default):</strong> runs quantized <code>whisper.cpp</code> GGML models (default <code>large-v3-turbo-q5_0</code>) for 99 languages. Models download automatically into the plugin data directory on first run.</li>
+        <li><strong>Local Parakeet mode:</strong> runs NVIDIA Parakeet TDT v3 through <code>sherpa-onnx</code> on the CPU for 25 European languages. It is a separate engine mode, not a model in the Whisper list.</li>
         <li><strong>Managed GPU Container mode:</strong> delegates transcription to an isolated sibling container managed by Bazarr+, using either <a href="whisper-gpu-cuda.html">Whisper GPU (NVIDIA CUDA)</a> or <a href="whisper-gpu-vulkan.html">Whisper GPU (AMD / Intel Vulkan)</a>.</li>
         <li><strong>External server mode:</strong> connects to an existing Whisper ASR webservice, Subgen, Speaches, or any OpenAI-compatible <code>/v1/audio/transcriptions</code> endpoint with optional Bearer API key authentication.</li>
         <li><strong>Silero VAD filtering:</strong> enabled by default (<code>vad_filter: true</code>) to skip non-speech segments, reducing phantom subtitles during intros, music cues, and long pauses.</li>
@@ -158,15 +159,15 @@
       </ul>
 
       <h2 id="configuration">Configuration reference</h2>
-      <p>Key settings exposed in <strong>Settings &gt; Plugins &gt; WhisperAI</strong>:</p>
+      <p>Key settings exposed in <strong>Settings &gt; WhisperAI</strong>:</p>
       <div class="table-wrap">
         <table class="bench-table">
           <thead>
             <tr><th>Setting</th><th>Default</th><th>What it controls</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>api_mode</code></td><td><code>local</code></td><td>Choose local in-process CPU decoding, Managed GPU Container, or external Whisper ASR / OpenAI-compatible server.</td></tr>
-            <tr><td><code>model</code></td><td><code>large-v3-turbo-q5_0</code></td><td>Speech-to-text model (whisper.cpp GGML models or Parakeet TDT v3 in local mode; remote model ID in GPU/external mode).</td></tr>
+            <tr><td><code>api_mode</code></td><td><code>local</code></td><td>Engine: <code>local</code> (whisper.cpp), <code>local_parakeet</code>, <code>managed_gpu</code>, <code>whisper_asr</code>, or <code>openai_compatible</code>.</td></tr>
+            <tr><td><code>model</code></td><td><code>large-v3-turbo-q5_0</code></td><td>Speech-to-text model (whisper.cpp GGML model in local mode; remote model ID in GPU or external mode).</td></tr>
             <tr><td><code>gpu_service_id</code></td><td>Auto</td><td>Preferred managed GPU plugin ID (<code>whisper_gpu_cuda</code> or <code>whisper_gpu_vulkan</code>) when using Managed GPU Container mode.</td></tr>
             <tr><td><code>vad_filter</code></td><td><code>true</code></td><td>Runs Silero VAD to strip music and silence before decoding, cutting hallucinated outro text.</td></tr>
             <tr><td><code>threads</code> / <code>beam_size</code></td><td><code>0</code> / <code>5</code></td><td>CPU worker threads (<code>0</code> = automatic) and beam search width for local <code>whisper.cpp</code> decoding.</td></tr>
@@ -217,7 +218,7 @@
       </div>
 
       <nav class="plugin-pager" aria-label="Plugin pagination">
-        <a href="workflow.html">&larr; Previous: Subtitle Workflows</a>
+        <a href="mkv-remux.html">&larr; Previous: MKV Subtitle Remux</a>
         <a href="whisper-gpu-cuda.html">Next: Whisper GPU (NVIDIA CUDA) &rarr;</a>
       </nav>
 
