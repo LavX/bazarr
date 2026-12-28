@@ -25,6 +25,8 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
 import cortexPosterUrl from "@/assets/media/whats-new-cortex-2.8.0-poster.webp";
+import cortex283VideoUrl from "@/assets/media/whats-new-cortex-2.8.3.mp4";
+import cortex283PosterUrl from "@/assets/media/whats-new-cortex-2.8.3-poster.webp";
 import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
 
 export { latestWhatsNewVersion };
@@ -105,6 +107,16 @@ const clockworkSlides: WhatsNewSlide[] = [
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
   "2.8.3": [
+    {
+      title: "Watch the Bazarr+ 2.8.3 video",
+      body: "A 36-second tour of the five new plugins, consistent names in AI translation, searches that also try a title's other names, and the main fixes. Or step through the highlights below.",
+      image: cortex283PosterUrl,
+      video: {
+        src: cortex283VideoUrl,
+        poster: cortex283PosterUrl,
+        playLabel: "Play Bazarr+ 2.8.3 video",
+      },
+    },
     {
       title: "Context-aware plugins, workflows, and Plugin Hub",
       body: "Install Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, and MKV Subtitle Remux from the redesigned Plugin Hub or Setup Wizard. Plugins now add sidebar pages, dashboard widgets, collapsible media panels, and unified missing-subtitle actions.",
