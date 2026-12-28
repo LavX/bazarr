@@ -109,7 +109,7 @@
 
     <article class="content">
 
-      <p class="lede">Every benchmark on this page ran on unmodified, full-length media files through Bazarr+'s real GUI and workflow engine, with zero hand-seeded glossaries or clipped test excerpts. The goal is simple: measure whether optional plugins turn raw speech-to-text and literal machine translation into consistent, watchable subtitles, and show exact wall-clock times, token costs, and caveats.</p>
+      <p class="lede">Every benchmark on this page ran on unmodified, full-length media files through Bazarr+'s real GUI and workflow engine, without hand-written glossaries or clipped excerpts. The goal is simple: measure whether optional plugins turn raw speech-to-text and literal machine translation into consistent, watchable subtitles, and show exact wall-clock times, token costs, and caveats.</p>
 
       <div class="plugin-pills">
         <a class="plugin-pill" href="whisper.html">WhisperAI</a>
@@ -123,7 +123,7 @@
       <h2 id="methodology">Methodology</h2>
       <ul>
         <li><strong>Full unmodified files only:</strong> Every episode, film, anime, and live sports broadcast ran from first cue to final credit (no 90-second excerpts or synthetic transcripts).</li>
-        <li><strong>Zero hand-seeding:</strong> All entities, cast spellings, teams, and glossary terms came strictly from <a href="context-sources.html">External Context Sources</a> (Wikidata, TheSportsDB, AniList, Wikimedia REST, Wikipedia rosters/glossaries) plus Review Inbox approvals.</li>
+        <li><strong>No manual entries:</strong> All entities, cast spellings, teams, and glossary terms came strictly from <a href="context-sources.html">External Context Sources</a> (Wikidata, TheSportsDB, AniList, Wikimedia REST, Wikipedia rosters/glossaries) plus Review Inbox approvals.</li>
         <li><strong>Real GUI and workflow execution:</strong> Standard GUI <strong>Translate</strong> toggled <strong>Translation &gt; Defaults &gt; Use Context Memory for AI translations</strong> OFF vs ON; multi-stage runs executed via <a href="workflow.html">Subtitle Workflows</a> with OpenRouter <code>SmartFast</code> routing and low reasoning.</li>
       </ul>
 
@@ -207,7 +207,7 @@
           </thead>
           <tbody>
             <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
-            <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
+            <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022, translation only)</td></tr>
             <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong> ("body sleeve")</td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code> "body", <code>köpeny</code> "cloak", <code>héj</code> "peel/husk")</td><td class="good">11 / 11 (100% canonical show term)</td></tr>
             <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong> (elite warrior)</td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
             <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong> (cortical stack)</td><td class="num">1</td><td class="bad">0 / 1 (<code>veretét</code> = "coinage/stamp")</td><td class="good">1 / 1 (100%)</td></tr>
@@ -272,10 +272,10 @@
       </div>
 
       <div class="note">
-        <strong>Practical takeaway and honest caveats:</strong> On the 9 scripted movies and episodes, <code>z-ai/glm-5.3-flash</code> completed all 18 jobs cleanly for <strong>$0.2000 total</strong> (~2.2x cheaper and faster on 7 of 9 scripted titles). On long, noisy live sports commentary (1,332 cues), <code>deepseek/deepseek-v4.1-flash-1214</code> was <strong>2.8x faster</strong>, half the cost ($0.2649 vs $0.5232), and completed 100% of batches with zero partial fallbacks. Average full-pipeline cost across all 10 titles is roughly <strong>$0.07 per title</strong> (or $0.00 on free-tier/local Ollama models).
+        <strong>What this means:</strong> On the 9 scripted movies and episodes, <code>z-ai/glm-5.3-flash</code> completed all 18 jobs cleanly for <strong>$0.2000 total</strong> (~2.2x cheaper and faster end to end on 8 of 9 scripted titles). On long, noisy live sports commentary (1,332 cues), <code>deepseek/deepseek-v4.1-flash-1214</code> finished repair <strong>2.8x faster</strong> (about 1.9x end to end), cost half as much ($0.2649 vs $0.5232), and completed 100% of batches with no partial fallbacks. Average full-pipeline cost across all 10 titles is roughly <strong>$0.07 per title</strong> (or $0.00 on free-tier/local Ollama models).
       </div>
 
-      <h2 id="enrichment-and-sports">Zero-Seeding Enrichment &amp; Sports Rosters</h2>
+      <h2 id="enrichment-and-sports">Enrichment and Sports Rosters</h2>
       <p>Every enrichment run executes strictly on demand and skips sources that do not apply to the media type (for example, sports titles query Wikidata sports, TheSportsDB, and Wikipedia sports rosters while skipping anime-only AniList):</p>
 
       <div class="table-wrap">
@@ -284,7 +284,7 @@
             <tr><th>Scenario</th><th>Sources Used</th><th>Measured Result</th></tr>
           </thead>
           <tbody>
-            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve</code> and 4/4 <code>Envoy</code> canonical term locks.</td></tr>
+            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with no manual entries; drove 11/11 <code>sleeve</code> and 4/4 <code>Envoy</code> canonical term locks.</td></tr>
             <tr><td><strong>Cross-episode corroboration</strong></td><td>Season Pre-Scan / Episode 1 &rarr; Episode 3</td><td class="good">7/7 recurring high-signal inbox items surfaced automatically (fixing <code>The Raven</code> hotel across episodes).</td></tr>
             <tr><td><strong>NHL 2026: Sharks vs Wild</strong></td><td>Wikidata sports + TheSportsDB + Wikipedia rosters</td><td class="good">Seeded clubs, rosters, and hockey terms with no paid API key; drove <code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, and <code>Sharks 28 &rarr; 63</code> clean repairs.</td></tr>
             <tr><td><strong>Workflow <code>context_enrich</code> step</strong></td><td>Cold fetch vs warm idempotent check</td><td class="num good">7.07s cold &rarr; 2.02s warm re-run</td></tr>
@@ -300,7 +300,7 @@
         </a>
         <a class="crosslink-card" href="ai-repair.html">
           <strong>AI Subtitle Repair</strong>
-          <span>Zero-network post-processor fixing Whisper mishearings, OCR typos, and punctuation with Context Memory.</span>
+          <span>Post-processor that fixes Whisper mishearings, OCR typos, and punctuation with Context Memory.</span>
         </a>
         <a class="crosslink-card" href="ai-translator.html">
           <strong>AI Subtitle Translator</strong>

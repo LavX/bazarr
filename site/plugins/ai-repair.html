@@ -10,7 +10,7 @@
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="AI Subtitle Repair - Bazarr+ Plugins">
-  <meta property="og:description" content="Zero-network subtitle post-processor fixing Whisper ASR hallucinations, OCR errors, and proper noun misspellings via your configured AI Translator back ends.">
+  <meta property="og:description" content="Subtitle repair plugin that fixes Whisper ASR hallucinations, OCR errors, and proper noun misspellings via your configured AI Translator back ends.">
   <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/ai-repair.html">
   <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI Subtitle Repair - Bazarr+ Plugins">
-  <meta name="twitter:description" content="Zero-network subtitle post-processor fixing Whisper ASR hallucinations, OCR errors, and proper noun misspellings in Bazarr+.">
+  <meta name="twitter:description" content="Subtitle repair plugin that fixes Whisper ASR hallucinations, OCR errors, and proper noun misspellings in Bazarr+.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
   <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
@@ -62,7 +62,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "AI Subtitle Repair Plugin",
-    "description": "Zero-network AI Subtitle Repair post-processor for Bazarr+ with 3-column Bare Whisper vs AI Repair vs Context Memory benchmarks and 10-title edit matrix.",
+    "description": "AI Subtitle Repair post-processor for Bazarr+ with 3-column Bare Whisper vs AI Repair vs Context Memory benchmarks and 10-title edit matrix.",
     "url": "https://lavx.github.io/bazarr/plugins/ai-repair.html",
     "author": {
       "@type": "Person",
@@ -112,13 +112,13 @@
 
     <article class="content">
 
-      <p class="lede">A zero-network subtitle post-processor that repairs speech-to-text hallucinations, OCR look-alike errors (<code>l/I/1</code>, <code>rn/m</code>), broken punctuation, line wrapping, and phonetic proper-noun misspellings while keeping timestamps and ASS/SRT tags intact. It calls through your existing <a href="ai-translator.html">AI Subtitle Translator</a> back ends via <code>host.ai_transform.v1</code> and optionally queries <a href="context-memory.html">Per-Title Context Memory</a> for canonical names, teams, venues, and jargon.</p>
+      <p class="lede">A subtitle post-processor that repairs speech-to-text hallucinations, OCR look-alike errors (<code>l/I/1</code>, <code>rn/m</code>), broken punctuation, line wrapping, and phonetic proper-noun misspellings while keeping timestamps and ASS/SRT tags intact. It calls through your existing <a href="ai-translator.html">AI Subtitle Translator</a> back ends via <code>host.ai_transform.v1</code> and optionally queries <a href="context-memory.html">Per-Title Context Memory</a> for canonical names, teams, venues, and jargon.</p>
 
       <dl class="plugin-meta">
         <div><dt>Kind</dt><dd>Post-Processor (<code>bazarr.post_processor.v1</code>)</dd></div>
         <div><dt>Version</dt><dd>0.1.0</dd></div>
         <div><dt>Runtime</dt><dd>Python worker (<code>pysubs2==1.9.1</code>)</dd></div>
-        <div><dt>Permissions</dt><dd>None (zero network, zero <code>data_dir</code>)</dd></div>
+        <div><dt>Permissions</dt><dd>None (no network access, no <code>data_dir</code>)</dd></div>
         <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
         <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_repair" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
       </dl>
@@ -130,6 +130,10 @@
         <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
       </div>
 
+      <div class="note note-warning">
+        <strong>Repair overwrites the subtitle by default.</strong> It keeps a backup, and you can preview the changes before they are written. Repair runs on your configured AI back ends, so paid models add cost.
+      </div>
+
       <h2 id="profiles">Repair profiles and configuration</h2>
       <p>Run AI Subtitle Repair on demand from any subtitle row's <strong>Tools</strong> menu (including a dry-run diff preview before writing), in bulk from batch operations, or automatically inside <a href="workflow.html">Subtitle Workflows</a>.</p>
 
@@ -139,6 +143,7 @@
             <tr><th>Setting / Profile</th><th>Default</th><th>What it does</th></tr>
           </thead>
           <tbody>
+            <tr><td><strong>Default Output Mode</strong></td><td>Overwrite with Backup</td><td>Replaces the subtitle and keeps a backup of the original. Choose <strong>Keep Original and Save Copy</strong> to leave the original untouched.</td></tr>
             <tr><td><strong>Use Per-Title Context Memory</strong></td><td><code>true</code></td><td>Queries <code>context_memory.v1</code> via <code>host.plugins.v1</code> when installed to inject canonical spellings without translating into another language. Degrades silently when Context Memory is not installed.</td></tr>
             <tr><td><strong>ASR Cleanup</strong> (<code>asr_cleanup</code>)</td><td>Default profile</td><td>Fixes speech-to-text punctuation, capitalization, sentence boundaries, and phonetic proper-noun errors from <a href="whisper.html">WhisperAI</a>.</td></tr>
             <tr><td><strong>Whisper Hallucination Cleanup</strong></td><td>Preset</td><td>Detects and strips repeat loops and silence phantom phrases produced by speech-to-text models.</td></tr>
@@ -179,7 +184,7 @@
       <div class="crosslinks">
         <a class="crosslink-card" href="whisper.html">
           <strong>WhisperAI</strong>
-          <span>Generate local or GPU speech-to-text subtitles that AI Subtitle Repair cleans into broadcast-ready SRTs.</span>
+          <span>Generate local or GPU speech-to-text subtitles for AI Subtitle Repair to correct.</span>
         </a>
         <a class="crosslink-card" href="context-memory.html">
           <strong>Per-Title Context Memory</strong>

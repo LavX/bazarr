@@ -136,7 +136,7 @@
       <ul>
         <li><strong>Supported models:</strong> Faster-Whisper <code>Large-v3-Turbo</code> and <code>Large-v3</code> with Silero VAD pre-filtering. Model files download on first use into a persistent volume so subsequent jobs start quickly without re-downloading.</li>
         <li><strong>On-demand VRAM release:</strong> the daemon boots when WhisperAI requests a transcription and shuts down automatically after its idle timeout, leaving your GPU free for Plex/Jellyfin transcoding or local LLM inference.</li>
-        <li><strong>Zero host port exposure:</strong> the container never publishes ports onto your LAN; only Bazarr+ communicates with it over the isolated internal network.</li>
+        <li><strong>No published ports:</strong> the container never publishes ports onto your LAN; only Bazarr+ communicates with it over the isolated internal network.</li>
       </ul>
 
       <h2 id="requirements">Host requirements and NVIDIA Container Toolkit</h2>

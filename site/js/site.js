@@ -11,6 +11,36 @@
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* -------------------------------------------------------------------------
+     Wide tables
+
+     A table that scrolls sideways has to be reachable by keyboard. One that
+     fits stays out of the tab order.
+     ------------------------------------------------------------------------- */
+  var tables = Array.prototype.slice.call(document.querySelectorAll(".table-wrap"));
+
+  function markScrollable() {
+    tables.forEach(function (wrap) {
+      if (wrap.scrollWidth > wrap.clientWidth) {
+        var heading = wrap.previousElementSibling;
+        while (heading && !/^H[23]$/.test(heading.tagName)) heading = heading.previousElementSibling;
+        wrap.setAttribute("tabindex", "0");
+        wrap.setAttribute("role", "region");
+        wrap.setAttribute("aria-label", (heading ? heading.textContent.trim() + ", " : "") + "scrollable table");
+      } else {
+        wrap.removeAttribute("tabindex");
+        wrap.removeAttribute("role");
+        wrap.removeAttribute("aria-label");
+      }
+    });
+  }
+
+  if (tables.length) {
+    markScrollable();
+    window.addEventListener("load", markScrollable);
+    window.addEventListener("resize", markScrollable);
+  }
+
+  /* -------------------------------------------------------------------------
      FAQ
 
      The answer animates between grid-template-rows 0fr and 1fr, so it resolves

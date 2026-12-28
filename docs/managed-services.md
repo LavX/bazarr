@@ -1,6 +1,6 @@
 # Managed Services and FlareSolverr Setup
 
-Subtitle providers such as OpenSubtitles.org, LegendasDivx, NapiProjekt, Prijevodi-Online, SubScene, Subs4Series, TurkceAltyazi.org, Wizdom, and Yavka.net use FlareSolverr when a site returns a Cloudflare browser challenge. Instead of repeating the same URL on every provider, Bazarr+ supplies one shared setup across all nine FlareSolverr-capable official providers plus any third-party plugin declaring `requires: ["flaresolverr.v1"]`:
+Subtitle providers such as OpenSubtitles.org, LegendasDivx, NapiProjekt, Prijevodi-Online, SubScene, Subs4Free, Subs4Series, TurkceAltyazi.org, Wizdom, and Yavka.net use FlareSolverr when a site returns a Cloudflare browser challenge. Instead of repeating the same URL on every provider, Bazarr+ supplies one shared setup across all ten FlareSolverr-capable official providers plus any third-party plugin declaring `requires: ["flaresolverr.v1"]`:
 
 1. **External FlareSolverr URL** (`Subtitle Hub > My Providers > FlareSolverr > FlareSolverr address` or `FLARESOLVERR_URL`)
 2. **Bazarr-managed container** (`FlareSolverr` OCI plugin in Docker)

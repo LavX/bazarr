@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Per-Title Context Memory - Bazarr+ Plugins</title>
-  <meta name="description" content="Official Per-Title Context Memory plugin v1.0.0 for Bazarr+. Offline SQLite WAL + FTS5 + pure-Python hybrid vector store for character glossaries, T/V address registers, sports League-to-Event inheritance, and verified Altered Carbon S01E03 translation benchmarks.">
+  <meta name="description" content="Official Per-Title Context Memory plugin v1.0.1 for Bazarr+. Offline SQLite WAL + FTS5 + pure-Python hybrid vector store for character glossaries, T/V address registers, sports League-to-Event inheritance, and verified Altered Carbon S01E03 translation benchmarks.">
   <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/context-memory.html">
 
   <!-- Open Graph -->
@@ -106,7 +106,7 @@
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Per-Title Context Memory</span>
     </nav>
-    <h1>Per-Title Context Memory <span class="badge-new" aria-label="Version 1.0.0">v1.0.0</span></h1>
+    <h1>Per-Title Context Memory <span class="badge-new" aria-label="Version 1.0.1">v1.0.1</span></h1>
 
     <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
 
@@ -116,9 +116,9 @@
 
       <dl class="plugin-meta">
         <div><dt>Kind</dt><dd>Extension (<code>bazarr.extension.v1</code>)</dd></div>
-        <div><dt>Version</dt><dd>1.0.0</dd></div>
-        <div><dt>Runtime</dt><dd>Pure Python worker (zero external wheels)</dd></div>
-        <div><dt>Permissions</dt><dd><code>data_dir</code> only (zero network)</dd></div>
+        <div><dt>Version</dt><dd>1.0.1</dd></div>
+        <div><dt>Runtime</dt><dd>Pure Python worker (no external packages)</dd></div>
+        <div><dt>Permissions</dt><dd><code>data_dir</code> only (no network access)</dd></div>
         <div><dt>Min Bazarr+</dt><dd>2.8.3 (SDK 0.3.0)</dd></div>
         <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/context_memory" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
       </dl>
@@ -134,7 +134,7 @@
       <p>Pure vector databases struggle with subtitles: short cues like <em>"Tell him now."</em> carry little semantic signal for character gender or formal vs. informal address, and subword embeddings blur rare proper nouns. Per-Title Context Memory uses a three-layer hybrid store inside a single plugin-owned SQLite WAL database (no external vector server, no Bazarr+ database migrations, works identically on SQLite and PostgreSQL hosts):</p>
       <ol>
         <li><strong>Structured registry:</strong> Language-neutral entities (<code>person</code>, <code>place</code>, <code>org</code>, <code>item</code>, <code>idiom</code>, plus sports types <code>team</code>, <code>athlete</code>, <code>venue</code>, <code>jargon</code>), BCP-47 language-scoped glossary rules with <code>do_not_translate</code>, and directed pairwise T/V address registers.</li>
-        <li><strong>Deterministic lexical matcher and dual FTS5:</strong> Exact word-boundary matching (case-sensitive for short 3-letter names like <code>Al</code> or <code>Ed</code>), inflection prefix matching, CJK substring and honorific matching, and dual FTS5 indexes (<code>unicode61</code> + CJK <code>trigram</code>).</li>
+        <li><strong>Deterministic lexical matcher and dual FTS5:</strong> Exact word-boundary matching (case-sensitive for names of up to three letters, like <code>Al</code> or <code>Ed</code>), inflection prefix matching, CJK substring and honorific matching, and dual FTS5 indexes (<code>unicode61</code> + CJK <code>trigram</code>).</li>
         <li><strong>Optional pure-Python hybrid vector retrieval:</strong> For deep franchises with more than 30 approved Fact Cards, scores compact 512-dim <code>int8</code> vectors in C via Python's stdlib <code>math.sumprod</code> combined with Entity-Graph and FTS5 BM25 via Reciprocal Rank Fusion (RRF), falling back automatically to FTS5 when embeddings are unconfigured.</li>
       </ol>
 
@@ -181,7 +181,7 @@
       </div>
 
       <h2 id="benchmarks">Benchmarks and footprint</h2>
-      <p>On a 300-card title with 512-dim <code>int8</code> vectors, local query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total SQLite database size including dual FTS5 indexes is <strong>708 KiB</strong>. In full-episode translation testing on <em>Altered Carbon S01E03</em> (644 cues, zero hand-seeding), enabling Context Memory moved domain terms from 0% to 100% consistency for <strong>+$0.0022</strong> extra API cost.</p>
+      <p>On a 300-card title with 512-dim <code>int8</code> vectors, local query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total SQLite database size including dual FTS5 indexes is <strong>708 KiB</strong>. In full-episode translation testing on <em>Altered Carbon S01E03</em> (644 cues, no manual entries), Context Memory took four of five tracked terms from 0% to 100% correct for <strong>$0.0022</strong> more in translation cost. Using it during AI repair costs extra.</p>
 
       <div class="crosslinks">
         <a class="crosslink-card" href="benchmarks.html#context-memory">
