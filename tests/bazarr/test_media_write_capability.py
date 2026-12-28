@@ -220,6 +220,39 @@ def test_worker_spec_grants_read_write_only_to_target_parent_when_media_write_de
     assert os.path.realpath(str(video)) in set(spec_disabled.policy.read_files)
 
 
+def test_worker_spec_lifts_the_file_size_limit_only_for_a_granted_media_write(
+    tmp_path, monkeypatch
+):
+    """A plugin that rewrites a video writes a file as large as the video, so 512 MiB would stop it."""
+    from provider_hub import plugin_host
+    from provider_hub.sandbox.policy import Limits
+
+    _cfg, data_dir, temp_dir = _setup_worker_dirs(tmp_path, monkeypatch)
+    video = tmp_path / "media" / "movie.mkv"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"video")
+
+    def limits(permissions, *, allow_media_write, video_path=video):
+        return plugin_host.worker_spec(
+            _resolved_worker(tmp_path, permissions),
+            data_dir,
+            temp_dir,
+            frozenset(),
+            video_path=video_path,
+            allow_media_write=allow_media_write,
+        ).limits
+
+    granted = limits(["media_read", "media_write"], allow_media_write=True)
+    assert granted.fsize is None
+    # Nothing else is relaxed for it.
+    assert granted == Limits(fsize=None)
+
+    # The permission, the host's approval of this call and a target video are all needed.
+    assert limits(["media_read"], allow_media_write=True) == Limits()
+    assert limits(["media_write"], allow_media_write=False) == Limits()
+    assert limits(["media_write"], allow_media_write=True, video_path=None) == Limits()
+
+
 def test_worker_spec_media_write_rejects_symlink_and_protected_dirs_and_exec_in_media_dir(
     tmp_path, monkeypatch
 ):
