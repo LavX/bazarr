@@ -2330,9 +2330,12 @@ def host_subtitles_call(
         from subliminal_patch.core import SZProviderPool
         from subzero.language import Language
         from subtitles.download import _get_pool
+        from subtitles.pool import _update_pool
         from subtitles.utils import _get_scores, get_video
 
         pool_type = "series" if rt.media_type == "episode" else "movie"
+        # The pool keeps the providers of its last search until it is updated.
+        _update_pool(pool_type, rt.profile_id)
         base_pool = _get_pool(pool_type, rt.profile_id)
         allowed_providers = [
             p
