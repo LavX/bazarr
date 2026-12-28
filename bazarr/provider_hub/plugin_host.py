@@ -1577,6 +1577,13 @@ def worker_spec(
             ),
         },
     )
+    if is_transcriber:
+        limits = PROVIDER_LIMITS
+    elif media_write_dir is not None:
+        # A plugin that rewrites the video writes a file as large as the video itself.
+        limits = Limits(fsize=None)
+    else:
+        limits = Limits()
     return RuntimeSpec(
         interpreter=os.fspath(resolved.interpreter),
         args=(
@@ -1591,7 +1598,7 @@ def worker_spec(
         cwd=os.fspath(resolved.bundle),
         env=env,
         policy=policy,
-        limits=PROVIDER_LIMITS if is_transcriber else Limits(),
+        limits=limits,
         seccomp=True,
         block_mptcp=True,
         require_capabilities=True,
