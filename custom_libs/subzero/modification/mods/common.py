@@ -23,7 +23,7 @@ _NON_WORD_ONLY_CHARS = frozenset("_-.:<>~\"'")
 _RTL_LEAD_CHARS = frozenset(".!?:'-,")
 # Match HTML tags first so lowercase 'i' inside <i>, </i>, < i >, or tag attributes
 # stays untouched while standalone English 'i' words are capitalized (LavX/bazarr#1049).
-_EN_LOWERCASE_I_RE = re.compile(r'(?u)(<[ \t]*/?[ \t]*[a-zA-Z][^<>]*>)|\bi\b')
+_EN_LOWERCASE_I_RE = re.compile(r'(?u)(<[ \t]*(?:/[ \t]*)?[a-zA-Z][^<>]*>)|\bi\b')
 
 
 def _strip_non_word_only(content):

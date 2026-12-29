@@ -26,10 +26,10 @@ def _alternative_key(title: str) -> str:
 
 def _iter_titles(value):
     if value is None:
-        return ()
+        return []
     if isinstance(value, str):
-        return (value,)
-    return tuple(value)
+        return [value]
+    return list(value)
 
 
 def _merge_alternatives(primary, existing, candidates) -> list[str]:

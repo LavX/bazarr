@@ -296,35 +296,33 @@ describe("ProfileEditForm generic plugin options", () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
     const rawSelectable = JSON.parse(
-      JSON.stringify({
-        constructor: [
-          {
-            plugin_id: "runner_a",
-            id: "bad",
-            label: "Bad Constructor",
-            description: "",
-          },
-        ],
-        prototype: [
-          {
-            plugin_id: "runner_a",
-            id: "bad_proto",
-            label: "Bad Prototype",
-            description: "",
-          },
-        ],
-        toString: [
-          {
-            plugin_id: "runner_a",
-            id: "safe_fmt",
-            label: "Safe Format",
-            description: "",
-          },
-        ],
-      }).replace(
-        "{",
-        '{"__proto__":[{"plugin_id":"runner_a","id":"bad_dunder","label":"Bad Dunder","description":""}],',
-      ),
+      '{"__proto__":[{"plugin_id":"runner_a","id":"bad_dunder","label":"Bad Dunder","description":""}],' +
+        JSON.stringify({
+          constructor: [
+            {
+              plugin_id: "runner_a",
+              id: "bad",
+              label: "Bad Constructor",
+              description: "",
+            },
+          ],
+          prototype: [
+            {
+              plugin_id: "runner_a",
+              id: "bad_proto",
+              label: "Bad Prototype",
+              description: "",
+            },
+          ],
+          toString: [
+            {
+              plugin_id: "runner_a",
+              id: "safe_fmt",
+              label: "Safe Format",
+              description: "",
+            },
+          ],
+        }).slice(1),
     ) as Record<string, PluginSelectableOption[]>;
     const rawSaved = JSON.parse(
       '{"constructor":"evil","prototype":"evil","__proto__":"evil","safe_slot":"kept"}',

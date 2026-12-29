@@ -1396,6 +1396,10 @@ def test_subzero_redos_fixes_stay_linear_on_pathological_50k_inputs():
             lambda: common_procs["CM_EN_lowercase_i"].process("<a" * 25000),
         ),
         (
+            "CM_EN_lowercase_i_spaces",
+            lambda: common_procs["CM_EN_lowercase_i"].process("<" + " " * 25000 + "!"),
+        ),
+        (
             "CM_RTL_reverse",
             lambda: rtl_procs["CM_RTL_reverse"].process("a" + " " * 50000),
         ),

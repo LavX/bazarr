@@ -196,20 +196,34 @@
     });
     activeConnectPromise = readyPromise;
 
-    function post(message) {
+    function announceReady() {
       if (destroyed) {
         return;
       }
-      if (hostPort !== null) {
-        hostPort.postMessage(message);
-        return;
+      // Only the static non-sensitive ready announcement uses window.postMessage;
+      // all subsequent RPC and bridge traffic travels strictly over hostPort.
+      parentWindow.postMessage(
+        { type: "bazarr:plugin-ui-ready", protocolVersion: PROTOCOL_VERSION },
+        targetOrigin,
+      );
+    }
+
+    function post(message) {
+      if (destroyed || hostPort === null) {
+        return false;
       }
-      parentWindow.postMessage(message, targetOrigin);
+      hostPort.postMessage(message);
+      return true;
     }
 
     function sendRpc(message, timeoutOverride) {
       if (destroyed) {
         return Promise.reject(makeRpcError("Plugin UI bridge has been destroyed.", "destroyed"));
+      }
+      if (hostPort === null) {
+        return Promise.reject(
+          makeRpcError("Host MessagePort channel is not connected.", "not_connected"),
+        );
       }
       seq += 1;
       const id = "bzui_" + seq;
@@ -596,7 +610,7 @@
           cleanup(makeRpcError("Timed out waiting for host bazarr:plugin-ui-init handshake.", "timeout"));
         }
       }, initTimeoutMs);
-      post({ type: "bazarr:plugin-ui-ready", protocolVersion: PROTOCOL_VERSION });
+      announceReady();
     } catch (err) {
       cleanup(err);
     }

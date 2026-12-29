@@ -237,6 +237,14 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export function resolvePluginUiUrl(
   url: string,
   version: string | null | undefined,
@@ -272,7 +280,7 @@ export function resolvePluginUiUrl(
   } catch {
     return "about:blank";
   }
-  const base = Environment.baseUrl.replace(/\/+$/, "");
+  const base = stripTrailingSlashes(Environment.baseUrl);
   const resolved = `${base}${url}`;
   if (!version) {
     return resolved;
@@ -694,18 +702,17 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
       port.start();
       const current = latestRef.current;
       try {
-        source.postMessage(
-          buildInitPayload(
-            pluginId,
-            panelKind,
-            panelId ?? null,
-            current.theme,
-            current.initData,
-            current.target,
-          ),
-          "*",
-          [channel.port2],
+        const initPayload = buildInitPayload(
+          pluginId,
+          panelKind,
+          panelId ?? null,
+          current.theme,
+          current.initData,
+          current.target,
         );
+        // Opaque "null" origin (sandbox="allow-scripts") requires "*" for the
+        // one-time MessageChannel port handoff after verifying event.source.
+        source.postMessage(initPayload, "*", [channel.port2]); // NOSONAR
       } catch {
         severChannel();
       }

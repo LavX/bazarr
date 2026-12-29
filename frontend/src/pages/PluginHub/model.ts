@@ -264,6 +264,18 @@ function cleanAuthor(value: unknown): string | null {
   return trimmed;
 }
 
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === "/") {
+    start += 1;
+  }
+  while (end > start && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 function fallbackGitHubUrl(manifest: Record<string, unknown>): string | null {
   const src = manifest.source as
     | { type?: unknown; repo?: unknown; ref?: unknown; path?: unknown }
@@ -277,13 +289,13 @@ function fallbackGitHubUrl(manifest: Record<string, unknown>): string | null {
   }
   const rawPath = typeof src.path === "string" ? src.path.trim() : "";
   const rawRef = typeof src.ref === "string" ? src.ref.trim() : "main";
-  const cleanRef = rawRef.replace(/^\/+|\/+$/g, "");
+  const cleanRef = trimSlashes(rawRef);
   const ref =
     cleanRef && SAFE_REF_RE.test(cleanRef) && hasSafePathSegments(cleanRef)
       ? cleanRef
       : "main";
   if (rawPath && SAFE_PATH_RE.test(rawPath)) {
-    const cleanPath = rawPath.replace(/^\/+|\/+$/g, "");
+    const cleanPath = trimSlashes(rawPath);
     if (cleanPath && hasSafePathSegments(cleanPath)) {
       return `https://github.com/${repo}/tree/${encodeURI(ref)}/${encodeURI(cleanPath)}`;
     }
