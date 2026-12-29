@@ -234,6 +234,8 @@ describe("v2.8.3 patch slides", () => {
     const plugins = slides.find((slide) => slide.cta?.to === "/plugin-hub");
     expect(plugins).toBeDefined();
     expect(plugins!.body).toContain("Context Memory");
+    expect(plugins!.body).toContain("Subtitle Check");
+    expect(plugins!.body).toContain("Ad Removal");
     expect(plugins!.body).toContain("MKV Subtitle Remux");
 
     const translation = slides.find(
@@ -260,6 +262,8 @@ describe("v2.8.3 patch slides", () => {
       (slide) => slide.cta?.to === "/settings/providers",
     );
     expect(providers).toBeDefined();
+    expect(providers!.body).toContain("My Providers");
+    expect(providers!.body).toContain("General > Security");
     expect(providers!.body).toContain("Trawl");
 
     const status = slides.find((slide) => slide.cta?.to === "/system/status");
