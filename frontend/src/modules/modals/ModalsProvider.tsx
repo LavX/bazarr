@@ -14,7 +14,11 @@ const DefaultModalProps: MantineModalsProviderProps["modalProps"] = {
       borderRadius: "var(--bz-radius-lg)",
     },
     header: {
-      background: "transparent",
+      // Mantine keeps the modal header sticky at top: 0 inside the scrolling
+      // content box, so give it the same opaque surface as content instead of
+      // transparent, keeping zIndex aligned with Mantine (below its 1001 scrollbar).
+      background: "var(--bz-surface-overlay)",
+      zIndex: 1000,
     },
     body: {
       background: "transparent",

@@ -277,6 +277,19 @@ class PluginsLocalInstallConsent(Resource):
             service.discard_local_package(package_path)
 
 
+def _parse_replace_flag():
+    """Parse optional multipart ``replace`` flag (``true``/``1`` or ``false``/``0``)."""
+    raw = request.form.get("replace")
+    if raw is None or raw == "":
+        return False, None
+    normalized = raw.strip().lower()
+    if normalized in ("true", "1"):
+        return True, None
+    if normalized in ("false", "0"):
+        return False, None
+    return False, ("replace must be true or false", 400)
+
+
 @api_ns_plugins.route("plugins/installations/local")
 class PluginsLocalInstallations(Resource):
     @authenticate
@@ -289,9 +302,13 @@ class PluginsLocalInstallations(Resource):
     @api_ns_plugins.response(413, "Package is too large")
     def post(self):
         package_path, filename, error = _spool_local_package()
-        if error is not None:
-            return error
+        if error is not None or package_path is None:
+            return error or ("a .zip package file is required", 400)
         try:
+            replace, replace_error = _parse_replace_flag()
+            if replace_error is not None:
+                service.discard_local_package(package_path)
+                return replace_error
             consent = request.form.get("consent")
             try:
                 service.check_local_install_consent(consent, package_path)
@@ -304,9 +321,14 @@ class PluginsLocalInstallations(Resource):
             ) as install_error:
                 service.discard_local_package(package_path)
                 return str(install_error), 400
-            job_id = hub_jobs.queue_install_local_plugin(
-                package_path, filename, consent=consent or None
-            )
+            if replace:
+                job_id = hub_jobs.queue_install_local_plugin(
+                    package_path, filename, consent=consent or None, replace=True
+                )
+            else:
+                job_id = hub_jobs.queue_install_local_plugin(
+                    package_path, filename, consent=consent or None
+                )
         except BaseException:
             service.discard_local_package(package_path)
             raise

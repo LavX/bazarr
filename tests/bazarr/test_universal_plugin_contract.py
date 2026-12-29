@@ -1266,3 +1266,235 @@ def test_execute_reloads_config_and_secrets_after_lock_wait(monkeypatch, tmp_pat
     assert seen[0]["endpoint_hint"] == "https://new.example.com/v1"
     assert seen[0]["secrets"] is None
     assert (seen[0]["config"] or {}).get("server_url") == "https://new.example.com/v1"
+
+
+def test_universal_plugin_worker_spec_enforces_seccomp_limits_ports_and_clean_path(
+    monkeypatch, tmp_path
+):
+    """worker_spec enables seccomp + MPTCP blocking, scopes limits/PATH, and keeps offline connect_ports empty."""
+    import os
+    import stat
+
+    from provider_hub.kinds import EXTENSION, POST_PROCESSOR, WORKFLOW
+    from provider_hub.sandbox.policy import DEFAULT_PATH, PROVIDER_LIMITS, Limits
+
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    (cfg_dir / "db").mkdir(parents=True)
+    hub_dir = tmp_path / "hub"
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    data_dir = tmp_path / "data"
+    temp_dir = tmp_path / "tmp"
+
+    leaked_host_dir = tmp_path / "host-secret-bin"
+    leaked_host_dir.mkdir()
+    custom_ffmpeg_dir = tmp_path / "ffmpeg-custom"
+    custom_ffmpeg_dir.mkdir()
+    fake_ffmpeg = custom_ffmpeg_dir / "ffmpeg"
+    fake_ffmpeg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_ffmpeg.chmod(fake_ffmpeg.stat().st_mode | stat.S_IXUSR)
+
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(cfg_dir)))
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: hub_dir)
+    monkeypatch.setenv("PATH", f"{leaked_host_dir}{os.pathsep}/usr/bin:/bin")
+    monkeypatch.setattr(
+        "provider_hub.provider_roots.binary_folders",
+        lambda: [str(custom_ffmpeg_dir)],
+    )
+
+    for kind in (EXTENSION, POST_PROCESSOR, WORKFLOW):
+        resolved = plugin_host.ResolvedWorker(
+            plugin_id=f"sample_{kind}",
+            interpreter=Path(sys.executable),
+            bundle=bundle_dir,
+            entry="mod:Plugin",
+            manifest={"entry_module": "mod", "entry_class": "Plugin"},
+            kind=kind,
+        )
+        spec = plugin_host.worker_spec(resolved, data_dir, temp_dir, frozenset())
+        assert spec.seccomp is True
+        assert spec.block_mptcp is True
+        assert spec.require_capabilities is True
+        assert spec.limits == Limits()
+        assert spec.policy.connect_ports == frozenset()
+        assert 53 not in spec.policy.connect_ports
+        path_parts = spec.env["PATH"].split(":")
+        assert path_parts[0] == str(Path(sys.executable).parent)
+        assert str(leaked_host_dir) not in path_parts
+        assert str(custom_ffmpeg_dir) not in path_parts
+        assert DEFAULT_PATH in spec.env["PATH"]
+        assert str(leaked_host_dir.resolve()) not in spec.policy.read_only
+        assert str(custom_ffmpeg_dir.resolve()) not in spec.policy.read_only
+
+    # Transcribers keep seccomp + MPTCP blocking and clean host PATH, while retaining
+    # PROVIDER_LIMITS (large models/ffmpeg temp files) and safe binary_folders() for ffmpeg.
+    transcriber = plugin_host.ResolvedWorker(
+        plugin_id="whisper",
+        interpreter=Path(sys.executable),
+        bundle=bundle_dir,
+        entry="whisper:Plugin",
+        manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+        kind=TRANSCRIBER,
+    )
+    offline_spec = plugin_host.worker_spec(transcriber, data_dir, temp_dir, frozenset())
+    assert offline_spec.seccomp is True
+    assert offline_spec.block_mptcp is True
+    assert offline_spec.require_capabilities is True
+    assert offline_spec.limits == PROVIDER_LIMITS
+    assert offline_spec.policy.connect_ports == frozenset()
+    trans_path = offline_spec.env["PATH"].split(":")
+    assert trans_path[0] == str(Path(sys.executable).parent)
+    assert str(leaked_host_dir) not in trans_path
+    assert str(custom_ffmpeg_dir) in trans_path
+    assert str(custom_ffmpeg_dir.resolve()) in offline_spec.policy.read_only
+    assert str(leaked_host_dir.resolve()) not in offline_spec.policy.read_only
+
+    online_spec = plugin_host.worker_spec(
+        transcriber, data_dir, temp_dir, frozenset({80, 443})
+    )
+    assert online_spec.policy.connect_ports == frozenset({53, 80, 443})
+
+
+def test_sandbox_spawn_options_fail_closed_when_enabled_and_probe_degraded(
+    monkeypatch, tmp_path
+):
+    """When general.provider_hub_sandbox is enabled on Linux, a failed probe refuses to run unsandboxed."""
+    from provider_hub import sandbox as sandbox_mod
+    from provider_hub.sandbox.policy import SandboxRefused
+    from provider_hub.sandbox.spawn import SandboxProbe
+
+    monkeypatch.setattr(sandbox_mod, "provider_profile_enabled", lambda: True)
+    monkeypatch.setattr(sandbox_mod.landlock, "is_supported_platform", lambda: True)
+
+    # Canary escaped / broken sandbox on a Landlock-capable kernel -> require_sandbox=True
+    broken = SandboxProbe(
+        abi=6,
+        verified=False,
+        reads_verified=False,
+        absent=False,
+        reason="canary escaped",
+    )
+    monkeypatch.setattr(sandbox_mod, "probe_sandbox", lambda *_a, **_k: broken)
+    probe, required = plugin_host._sandbox_spawn_options()
+    assert probe is broken
+    assert required is True
+
+    # Kernel genuinely lacks Landlock -> declared fallback allowed
+    absent = SandboxProbe(abi=0, verified=False, absent=True, reason="ENOSYS")
+    monkeypatch.setattr(sandbox_mod, "probe_sandbox", lambda *_a, **_k: absent)
+    probe, required = plugin_host._sandbox_spawn_options()
+    assert probe is absent
+    assert required is False
+
+    # Older ABI 1-2 kernel whose filesystem canary passed -> declared fallback allowed
+    old_abi = SandboxProbe(
+        abi=2, verified=False, reads_verified=True, absent=False, reason="ABI 2"
+    )
+    monkeypatch.setattr(sandbox_mod, "probe_sandbox", lambda *_a, **_k: old_abi)
+    probe, required = plugin_host._sandbox_spawn_options()
+    assert probe is old_abi
+    assert required is False
+
+    # Setting switched off -> require_sandbox=False (still enforces on working kernels)
+    monkeypatch.setattr(sandbox_mod, "provider_profile_enabled", lambda: False)
+    probe, required = plugin_host._sandbox_spawn_options()
+    assert probe is None
+    assert required is False
+
+    # End-to-end smoke_test_worker raises SandboxRefused when probe is broken and setting is on.
+    monkeypatch.setattr(sandbox_mod, "provider_profile_enabled", lambda: True)
+    monkeypatch.setattr(sandbox_mod, "probe_sandbox", lambda *_a, **_k: broken)
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    bundle_dir = tmp_path / "bundle"
+    manifest = _build_acme_bundle(bundle_dir)
+    validated = TranscriberKind().validate_manifest(
+        manifest, trusted=True, allow_local_source=True
+    )
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(cfg_dir)))
+    with pytest.raises(SandboxRefused, match="canary escaped"):
+        plugin_host.smoke_test_worker(
+            validated, bundle_dir, Path(sys.executable), kind=TRANSCRIBER, timeout=10.0
+        )
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux sandbox only")
+def test_universal_plugin_worker_enforces_seccomp_and_mptcp_at_runtime(
+    monkeypatch, tmp_path
+):
+    """A real worker spawned from plugin_host.worker_spec() blocks chmod (seccomp) and MPTCP sockets."""
+    import ctypes
+    import errno
+    import json
+    import subprocess
+
+    from provider_hub.kinds import EXTENSION
+    from provider_hub.sandbox import probe_sandbox, seccomp, spawn_worker
+
+    probe = probe_sandbox()
+    if not probe.enforced or probe.abi < 4 or not probe.network_enforced:
+        pytest.skip("host cannot enforce Landlock ABI 4+ with seccomp")
+    if not seccomp.supported():
+        pytest.skip("no seccomp filter for this architecture")
+
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    (cfg_dir / "db").mkdir(parents=True)
+    hub_dir = tmp_path / "hub"
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    data_dir = tmp_path / "data"
+    temp_dir = tmp_path / "tmp"
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(cfg_dir)))
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: hub_dir)
+
+    resolved = plugin_host.ResolvedWorker(
+        plugin_id="seccomp_probe",
+        interpreter=Path(sys.executable),
+        bundle=bundle_dir,
+        entry="probe:Plugin",
+        manifest={"entry_module": "probe", "entry_class": "Plugin"},
+        kind=EXTENSION,
+    )
+    spec = plugin_host.worker_spec(resolved, data_dir, temp_dir, frozenset())
+    assert spec.policy.connect_ports == frozenset()
+
+    probe_file = data_dir / "probe.txt"
+    probe_file.write_text("ok", encoding="utf-8")
+    sock_nr = 41 if seccomp.native_audit_arch() == seccomp.AUDIT_ARCH_X86_64 else 198
+    script = (
+        "import ctypes, json, os\n"
+        f"libc = ctypes.CDLL(None, use_errno=True)\n"
+        "libc.syscall.restype = ctypes.c_long\n"
+        "ctypes.set_errno(0)\n"
+        f"fd = libc.syscall(ctypes.c_long({sock_nr}), ctypes.c_long(2), ctypes.c_long(1), ctypes.c_long({seccomp.IPPROTO_MPTCP}))\n"
+        "mptcp_err = 0 if fd >= 0 else ctypes.get_errno()\n"
+        "if fd >= 0: os.close(fd)\n"
+        "try:\n"
+        f"    os.chmod({str(probe_file)!r}, 0o600)\n"
+        "    chmod_err = 0\n"
+        "except OSError as exc:\n"
+        "    chmod_err = exc.errno\n"
+        "print(json.dumps({'chmod': chmod_err, 'mptcp': mptcp_err}))\n"
+    )
+    import dataclasses
+
+    runtime_spec = dataclasses.replace(spec, args=("-I", "-c", script))
+    proc = spawn_worker(
+        runtime_spec,
+        probe=probe,
+        require_sandbox=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        out, err = proc.communicate(timeout=20)
+        assert proc.returncode == 0, (proc.returncode, out, err)
+        result = json.loads(out.decode("utf-8"))
+        assert result["chmod"] == errno.EPERM
+        assert result["mptcp"] == errno.EPROTONOSUPPORT
+    finally:
+        proc.stop(1.0)
+    del ctypes

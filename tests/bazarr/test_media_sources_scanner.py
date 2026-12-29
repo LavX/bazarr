@@ -1015,3 +1015,179 @@ def test_deleting_library_cancels_active_scan_and_matching_jobs(library, tmp_pat
             if running_job in scanner.jobs_queue.jobs_running_queue:
                 scanner.jobs_queue.jobs_running_queue.remove(running_job)
             scanner.jobs_queue.jobs_pending_queue = original_pending
+
+
+def test_folder_scan_reports_unreadable_file_and_error_severity(library, monkeypatch):
+    from media_sources import repository, scanner
+    from media_sources.kinds import folder
+    from utilities import video_analyzer
+
+    session, source_id, library_id, root = library
+    locked = video(root / "Locked.2024.mkv")
+
+    def deny_index(item_id, *args, **kwargs):
+        video_analyzer.record_permission_error(str(locked), "Permission denied")
+        return None
+
+    monkeypatch.setattr(scanner, "index_item", deny_index)
+    severities = []
+    monkeypatch.setattr(
+        scanner.jobs_queue,
+        "set_job_severity",
+        lambda job_id, severity: severities.append((job_id, severity)) or True,
+    )
+    monkeypatch.setattr(scanner.jobs_queue, "update_job_progress", lambda **kw: True)
+    monkeypatch.setattr(scanner.jobs_queue, "raise_if_cancelled", lambda job_id: None)
+
+    scanner.scan_media_source(source_id, job_id=19)
+    row = repository.get_library(library_id, session)
+    assert row.last_scan_status == "partial"
+    assert f"1 path could not be read due to permissions: {locked}" in (
+        row.last_scan_message
+    )
+    assert severities == [(19, "warning")]
+
+    # A library that fails validation produces status "error" and job severity "error".
+    severities.clear()
+    monkeypatch.setattr(folder, "config_directory", lambda: str(root))
+    scanner.scan_media_source(source_id, job_id=20)
+    row = repository.get_library(library_id, session)
+    assert row.last_scan_status == "error"
+    assert severities == [(20, "error")]
+
+
+def test_folder_scan_emits_media_imported_on_empty_library_and_repath_and_path_only(
+    library, monkeypatch
+):
+    from provider_hub.hooks import events as plugin_events
+
+    _session, source_id, library_id, root = library
+    batches: list[list[dict]] = []
+    monkeypatch.setattr(
+        plugin_events,
+        "enqueue_media_imported_batch",
+        lambda items, **kw: batches.append([dict(item) for item in items]),
+    )
+
+    first = video(root / f"{MATRIX}.mkv", size=1000)
+    second = video(root / "Dune.2021.1080p.mkv", size=1100)
+    (initial,) = _scan(source_id)
+    assert (initial.status, initial.inserted) == ("ok", 2)
+    items_map = _items(library_id)
+    first_item = items_map[str(first)]
+    second_item = items_map[str(second)]
+    assert len(batches) == 1
+    assert batches[0] == sorted(
+        [
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(first),
+            },
+            {
+                "media_type": "source",
+                "id": second_item.id,
+                "arr_instance_id": None,
+                "video_path": str(second),
+            },
+        ],
+        key=lambda entry: entry["id"],
+    )
+
+    # An unchanged rescan emits no batch.
+    batches.clear()
+    (unchanged,) = _scan(source_id)
+    assert (unchanged.status, unchanged.unchanged) == ("ok", 2)
+    assert batches == []
+
+    # Renaming the same inode triggers repathed (3-tuple) and batches media_imported.
+    batches.clear()
+    renamed = root / f"{ALIEN}.mkv"
+    os.rename(first, renamed)
+    (moved,) = _scan(source_id)
+    assert (moved.status, moved.moved) == ("ok", 1)
+    assert batches == [
+        [
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(renamed),
+            }
+        ]
+    ]
+
+    # Replacing the file at the same path with a new inode and size triggers path_only (2-tuple).
+    batches.clear()
+    replacement = video(root / "tmp_replacement.mkv", size=2048)
+    os.replace(replacement, renamed)
+    (replaced,) = _scan(source_id)
+    assert (replaced.status, replaced.updated) == ("ok", 1)
+    assert batches == [
+        [
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(renamed),
+            }
+        ]
+    ]
+
+
+def test_folder_scan_skips_media_imported_for_permission_denied_items(
+    library, monkeypatch
+):
+    from media_sources import scanner
+    from provider_hub.hooks import events as plugin_events
+    from utilities import video_analyzer
+
+    _session, source_id, library_id, root = library
+    readable = video(root / f"{MATRIX}.mkv", size=1000)
+    locked = video(root / f"{ALIEN}.mkv", size=1200)
+
+    batches: list[list[dict]] = []
+    monkeypatch.setattr(
+        plugin_events,
+        "enqueue_media_imported_batch",
+        lambda items, **kw: batches.append([dict(item) for item in items]),
+    )
+
+    real_index = scanner.index_item
+
+    def deny_locked(item_id, *args, **kwargs):
+        from media_sources import repository
+
+        rec = repository.get_item(item_id, args[0])
+        if rec is not None and rec.path == str(locked):
+            video_analyzer.record_permission_error(str(locked), "Permission denied")
+            return None
+        return real_index(item_id, *args, **kwargs)
+
+    monkeypatch.setattr(scanner, "index_item", deny_locked)
+    (result,) = _scan(source_id)
+    assert result.status == "partial"
+    assert result.permission_denied == 1
+    assert len(batches) == 1
+    assert [payload["video_path"] for payload in batches[0]] == [str(readable)]
+
+    # When every newly imported item is denied, no batch is enqueued at all.
+    batches.clear()
+    second_locked = video(root / "Arrival.2016.mkv", size=1300)
+
+    def deny_second(item_id, *args, **kwargs):
+        from media_sources import repository
+
+        rec = repository.get_item(item_id, args[0])
+        if rec is not None and rec.path == str(second_locked):
+            video_analyzer.record_permission_error(
+                str(second_locked), "Permission denied"
+            )
+            return None
+        return real_index(item_id, *args, **kwargs)
+
+    monkeypatch.setattr(scanner, "index_item", deny_second)
+    (result_all_denied,) = _scan(source_id)
+    assert result_all_denied.status == "partial"
+    assert batches == []

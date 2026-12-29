@@ -2,6 +2,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, it, vi } from "vitest";
+import { isJobCompletionClaimed } from "@/modules/jobs";
 import EditorPage from "@/pages/SubtitleEditor/EditorPage";
 import { AllProviders } from "@/providers";
 import { act, fireEvent, rawRender, screen, waitFor } from "@/tests";
@@ -16,6 +17,7 @@ async function openSourceEditor(multipleEngines = false) {
   const user = userEvent.setup();
   const poll = Promise.withResolvers<void>();
   const polled = vi.fn();
+  const pollSignals: AbortSignal[] = [];
   const saved: { language: string; content: string; etag: string | null }[] =
     [];
   server.use(
@@ -72,8 +74,9 @@ async function openSourceEditor(multipleEngines = false) {
         { status: 202 },
       ),
     ),
-    http.get("/api/editor/sync", async () => {
+    http.get("/api/editor/sync", async ({ request }) => {
       polled();
+      pollSignals.push(request.signal);
       await poll.promise;
       const content = "1\n00:00:03,000 --> 00:00:04,000\nSynced English\n";
       return HttpResponse.json({
@@ -103,7 +106,7 @@ async function openSourceEditor(multipleEngines = false) {
     </AllProviders>,
   );
   await screen.findAllByText("Original en");
-  return { user, poll, polled, saved };
+  return { user, poll, polled, pollSignals, saved };
 }
 
 async function startSync(user: ReturnType<typeof userEvent.setup>) {
@@ -145,16 +148,16 @@ it("offers only existing subtitles in the source language menu", async () => {
 });
 
 it("keeps the newly selected subtitle and its ETag when an earlier sync finishes", async () => {
-  const { user, poll, polled, saved } = await openSourceEditor();
+  const { user, poll, polled, pollSignals, saved } = await openSourceEditor();
   await startSync(user);
   await waitFor(() => expect(polled).toHaveBeenCalled());
   await switchLanguage(user, "en", "hu");
+  expect(pollSignals[0]?.aborted).toBe(true);
+  expect(isJobCompletionClaimed(77, "selection-test")).toBe(false);
   await act(async () => {
     poll.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
   });
-  await screen.findByText(
-    "Sync finished for a different subtitle; its cues were not loaded.",
-  );
   expect(screen.queryByText("Synced English")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saved).toHaveLength(1));
@@ -169,11 +172,13 @@ it.each([
   { scenario: "editing in place", leaveAndReturn: false },
   { scenario: "reopening and editing the same subtitle", leaveAndReturn: true },
 ])("keeps an edit and its undo after $scenario", async ({ leaveAndReturn }) => {
-  const { user, poll, polled } = await openSourceEditor();
+  const { user, poll, polled, pollSignals } = await openSourceEditor();
   await startSync(user);
   await waitFor(() => expect(polled).toHaveBeenCalled());
   if (leaveAndReturn) {
     await switchLanguage(user, "en", "hu");
+    expect(pollSignals[0]?.aborted).toBe(true);
+    expect(isJobCompletionClaimed(77, "selection-test")).toBe(false);
     await switchLanguage(user, "hu", "en");
   }
   fireEvent.change(screen.getByDisplayValue("Original en"), {
@@ -181,8 +186,13 @@ it.each([
   });
   await act(async () => {
     poll.resolve();
+    if (leaveAndReturn) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   });
-  await screen.findByText(/The sync result was not loaded/);
+  if (!leaveAndReturn) {
+    await screen.findByText(/The sync result was not loaded/);
+  }
   expect(screen.getByDisplayValue("Edited English")).toBeInTheDocument();
   expect(screen.queryByText("Synced English")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Undo" }));
@@ -190,15 +200,18 @@ it.each([
 });
 
 it("discards a pending sync after switching away and back without edits", async () => {
-  const { user, poll, polled } = await openSourceEditor();
+  const { user, poll, polled, pollSignals } = await openSourceEditor();
   await startSync(user);
   await waitFor(() => expect(polled).toHaveBeenCalled());
   await switchLanguage(user, "en", "hu");
+  expect(pollSignals[0]?.aborted).toBe(true);
+  expect(isJobCompletionClaimed(77, "selection-test")).toBe(false);
   await switchLanguage(user, "hu", "en");
   await act(async () => {
     poll.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
   });
-  await screen.findByText(/The sync result was not loaded/);
+  expect(screen.queryByText("Synced English")).not.toBeInTheDocument();
   expect(screen.getByDisplayValue("Original en")).toBeInTheDocument();
 });
 

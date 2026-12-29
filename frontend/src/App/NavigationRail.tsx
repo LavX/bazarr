@@ -114,8 +114,12 @@ export default function NavigationRail({
         <Menu
           key={route.path}
           position="right-start"
+          offset={12}
           width={240}
           withinPortal
+          floatingStrategy="fixed"
+          transitionProps={{ duration: 0 }}
+          zIndex={10002}
           classNames={{ dropdown: styles.navigationMenu }}
         >
           <Menu.Target>
@@ -128,7 +132,7 @@ export default function NavigationRail({
               aria-current={isCurrent ? "page" : undefined}
             >
               {iconWithBadge}
-              <span>{label}</span>
+              <span className={styles.railLabel}>{label}</span>
               <FontAwesomeIcon
                 icon={faChevronRight}
                 className={styles.menuChevron}
@@ -177,7 +181,7 @@ export default function NavigationRail({
           onClick={() => show(false)}
         >
           {iconWithBadge}
-          <span>{label}</span>
+          <span className={styles.railLabel}>{label}</span>
         </NavLink>
       </Tooltip>
     );

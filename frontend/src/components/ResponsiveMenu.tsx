@@ -5,6 +5,7 @@ import {
   Menu,
   MenuDropdownProps,
   MenuProps,
+  MenuSubProps,
   ModalBaseCloseButtonProps,
 } from "@mantine/core";
 import { useMediaQuery, useUncontrolled } from "@mantine/hooks";
@@ -128,6 +129,54 @@ const ResponsiveMenuDropdown: FunctionComponent<MenuDropdownProps> = ({
   );
 };
 
+export interface ResponsiveMenuSubProps {
+  label: ReactNode;
+  leftSection?: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+  subProps?: Omit<MenuSubProps, "children">;
+}
+
+const ResponsiveMenuSub: FunctionComponent<ResponsiveMenuSubProps> = ({
+  label,
+  leftSection,
+  disabled,
+  children,
+  subProps,
+}) => {
+  const ctx = useContext(ResponsiveMenuContext);
+  if (ctx?.isPhone) {
+    return (
+      <>
+        <Menu.Label>{label}</Menu.Label>
+        {children}
+      </>
+    );
+  }
+  return (
+    <Menu.Sub
+      position="left-start"
+      offset={4}
+      openDelay={60}
+      closeDelay={120}
+      middlewares={{ flip: true, shift: { padding: 8 } }}
+      {...subProps}
+    >
+      <Menu.Sub.Target>
+        <Menu.Sub.Item leftSection={leftSection} disabled={disabled}>
+          {label}
+        </Menu.Sub.Item>
+      </Menu.Sub.Target>
+      <Menu.Sub.Dropdown
+        style={{ maxHeight: "min(65vh, 420px)", overflowY: "auto" }}
+      >
+        {children}
+      </Menu.Sub.Dropdown>
+    </Menu.Sub>
+  );
+};
+
 ResponsiveMenu.Dropdown = ResponsiveMenuDropdown;
+ResponsiveMenu.Sub = ResponsiveMenuSub;
 
 export default ResponsiveMenu;

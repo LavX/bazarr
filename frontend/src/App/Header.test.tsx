@@ -3,24 +3,31 @@ import { AppShell } from "@mantine/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import NavbarProvider from "@/contexts/Navbar";
 import { AllProviders } from "@/providers";
-import { act, rawRender, screen } from "@/tests";
+import { RouterItemContext } from "@/Router";
+import type { CustomRouteObject } from "@/Router/type";
+import { act, rawRender, screen, within } from "@/tests";
 import AppHeader from "./Header";
 
-function mountHeader() {
+function mountHeader(
+  initialEntry = "/discover",
+  routeItems: CustomRouteObject[] = [],
+) {
   const router = createMemoryRouter(
     [
       {
-        path: "/discover",
+        path: "*",
         element: (
-          <NavbarProvider value={{ showed: false, show: vi.fn() }}>
-            <AppShell header={{ height: 60 }}>
-              <AppHeader />
-            </AppShell>
-          </NavbarProvider>
+          <RouterItemContext.Provider value={routeItems}>
+            <NavbarProvider value={{ showed: false, show: vi.fn() }}>
+              <AppShell header={{ height: 60 }}>
+                <AppHeader />
+              </AppShell>
+            </NavbarProvider>
+          </RouterItemContext.Provider>
         ),
       },
     ],
-    { initialEntries: ["/discover"] },
+    { initialEntries: [initialEntry] },
   );
   rawRender(
     <AllProviders>
@@ -71,4 +78,22 @@ it("ignores a scroll too small to put anything behind it", () => {
 it("starts with a surface when the page is restored part-way down", () => {
   window.scrollY = 400;
   expect(mountHeader()).toHaveAttribute("data-scrolled", "true");
+});
+
+it("shows the matched plugin page label in the header", () => {
+  const routeItems: CustomRouteObject[] = [
+    {
+      path: "/",
+      children: [{ path: "plugins/sample_ext/overview", name: "Insights" }],
+    },
+  ];
+  const matched = mountHeader("/plugins/sample_ext/overview", routeItems);
+  expect(within(matched).getByText("Insights")).toBeVisible();
+});
+
+it("falls back to Plugins in the header when a plugin page route is unmatched", () => {
+  const fallback = mountHeader("/plugins/missing_ext/page", [
+    { path: "/", children: [] },
+  ]);
+  expect(within(fallback).getByText("Plugins")).toBeVisible();
 });

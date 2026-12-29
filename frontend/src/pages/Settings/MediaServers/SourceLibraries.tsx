@@ -8,6 +8,7 @@ import {
   Code,
   Divider,
   Group,
+  List,
   Modal,
   Select,
   Stack,
@@ -35,7 +36,10 @@ import type {
   SourceContentKind,
   SourceLibrary,
 } from "@/apis/raw/mediaSources";
-import { CONTENT_KIND_LABELS } from "@/pages/Settings/Connections/LibraryRows";
+import {
+  CONTENT_KIND_LABELS,
+  LibraryScanStatus,
+} from "@/pages/Settings/Connections/LibraryRows";
 
 interface Props {
   instance: MediaServerInstance;
@@ -134,6 +138,10 @@ export function SourceLibraryEditor({
     (!currentRoots || validation.isPending || validation.isFetching);
   const validationError =
     validateRoots && currentRoots && !checkingRoots && validation.isError;
+  const validationWarnings =
+    validateRoots && currentRoots && !checkingRoots && validation.isSuccess
+      ? validation.data
+      : [];
   const canSubmit =
     validateRoots &&
     currentRoots &&
@@ -470,6 +478,15 @@ export function SourceLibraryEditor({
                     </Stack>
                   </Alert>
                 )}
+                {validationWarnings.length > 0 && (
+                  <Alert role="status" color="yellow" title="Folder warnings">
+                    <List size="sm" style={{ overflowWrap: "anywhere" }}>
+                      {[...new Set(validationWarnings)].map((warning) => (
+                        <List.Item key={warning}>{warning}</List.Item>
+                      ))}
+                    </List>
+                  </Alert>
+                )}
               </Stack>
             )}
             {(preview.isError || write.isError) && (
@@ -558,15 +575,16 @@ export default function SourceLibraries({ instance, kind }: Props) {
               <Button
                 size="xs"
                 variant="default"
-                loading={scan.isPending}
+                loading={scan.isPending || Boolean(source.scanning)}
                 disabled={
                   !available ||
                   !source.enabled ||
+                  Boolean(source.scanning) ||
                   !source.libraries.some((library) => library.enabled)
                 }
                 onClick={() => scan.mutate(source)}
               >
-                Scan libraries
+                {source.scanning ? "Scanning..." : "Scan libraries"}
               </Button>
             </Group>
           </Group>
@@ -605,6 +623,7 @@ export default function SourceLibraries({ instance, kind }: Props) {
                   <Code style={{ overflowWrap: "anywhere" }}>{local_path}</Code>
                 </Group>
               ))}
+              <LibraryScanStatus library={library} />
             </Stack>
           ))}
           {scan.isSuccess && (

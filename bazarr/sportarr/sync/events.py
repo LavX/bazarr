@@ -136,7 +136,7 @@ def _prune_events(session, league_id, owner, keep):
 
 
 def refresh_event_files(
-    event_ids, arr_instance_id, cancel=None, *, search_event_ids=()
+    event_ids, arr_instance_id, cancel=None, *, search_event_ids=(), emit_events=True
 ):
     """Post-commit hook for the subtitle indexer, using exact local file-row IDs."""
     from sportarr.hash_index import refresh_recording_index
@@ -145,6 +145,24 @@ def refresh_event_files(
     from subtitles.indexer.sports import refresh_sports_files
 
     refresh_sports_files(event_ids, arr_instance_id, cancel=cancel)
+    if search_event_ids and emit_events:
+        from provider_hub.hooks.events import emit_plugin_event
+        from sportarr.identity import resolve_event_in_session
+
+        for ev_id in search_event_ids:
+            try:
+                sctx = resolve_event_in_session(database, ev_id, arr_instance_id)
+                emit_plugin_event(
+                    "media_imported",
+                    {
+                        "media_type": "sports",
+                        "id": ev_id,
+                        "arr_instance_id": arr_instance_id,
+                        "video_path": sctx.mapped_path,
+                    },
+                )
+            except Exception:
+                pass
     from sportarr.workflows import search_after_sync
 
     if search_event_ids:
@@ -463,6 +481,14 @@ def sync_event_leagues(
         )
         ids_by_league = {local: [] for local in snapshots}
         search_event_ids = []
+        initial_empty_sportarr = (
+            database.execute(
+                select(TableSportsEvents.id)
+                .where(TableSportsEvents.arr_instance_id == arr_instance_id)
+                .limit(1)
+            ).first()
+            is None
+        )
         with sports_transaction(database) as transaction:
             instance = revalidate(transaction, arr_instance_id, expected, cancel)
             for local in snapshots:
@@ -560,6 +586,7 @@ def sync_event_leagues(
                 arr_instance_id,
                 cancel=cancel,
                 search_event_ids=search_event_ids,
+                emit_events=not initial_empty_sportarr,
             )
         notify(all_ids)
         if (

@@ -537,7 +537,7 @@ describe("rolling back a plugin from its card", () => {
     const { user, dialog, confirm } = await openRollback();
     await user.click(confirm);
     expect(await within(dialog).findByText(dependency)).toBeVisible();
-    expect(screen.getByText(/v1\.0\.0 from Official/)).toBeVisible();
+    expect(screen.getByText(/v1\.0\.0, Translator back end/)).toBeVisible();
   });
 
   it.each(["activated", "waiting"] as const)(
@@ -579,7 +579,7 @@ describe("rolling back a plugin from its card", () => {
         }),
       );
       const { user, confirm } = await openRollback();
-      expect(screen.getByText(/v1\.0\.0 from Official/)).toBeVisible();
+      expect(screen.getByText(/v1\.0\.0, Translator back end/)).toBeVisible();
       await user.click(confirm);
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -588,7 +588,7 @@ describe("rolling back a plugin from its card", () => {
         expect(
           await screen.findByText("1 plugin change is waiting for a restart."),
         ).toBeVisible();
-        expect(screen.getByText(/v1\.0\.0 from Official/)).toBeVisible();
+        expect(screen.getByText(/v1\.0\.0, Translator back end/)).toBeVisible();
         expect(screen.getByText("Rollback staged")).toBeVisible();
         expect(screen.getByText("Rollback awaiting restart")).toBeVisible();
         expect(screen.queryByText("Update staged")).not.toBeInTheDocument();
@@ -607,7 +607,9 @@ describe("rolling back a plugin from its card", () => {
           screen.getByText("1 plugin change is waiting for a restart."),
         ).toBeVisible();
       } else {
-        expect(await screen.findByText(/v0\.9\.0 from Official/)).toBeVisible();
+        expect(
+          await screen.findByText(/v0\.9\.0, Translator back end/),
+        ).toBeVisible();
         expect(
           screen.queryByRole("button", { name: "Restart Bazarr now" }),
         ).not.toBeInTheDocument();
@@ -999,6 +1001,7 @@ describe("one change at a time", () => {
         onRollback={none}
         onLog={none}
         onRemove={none}
+        onDetails={none}
       />,
     );
     await userEvent.click(
@@ -1021,6 +1024,22 @@ describe("one change at a time", () => {
     const user = await menuOf("AI Subtitle Translator");
     await user.click(await screen.findByRole("menuitem", { name: "View log" }));
     await screen.findByLabelText("Loading the log").catch(() => undefined);
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "AI Subtitle Translator actions" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("returns focus to the card's actions button when details opened from the menu is closed", async () => {
+    showPage();
+    const user = await menuOf("AI Subtitle Translator");
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "AI Subtitle Translator Official",
+    });
+    await waitFor(() => expect(dialog).toBeVisible());
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(
@@ -1095,6 +1114,7 @@ describe("an update and a removal while something else is going on", () => {
         onRollback={none}
         onLog={none}
         onRemove={none}
+        onDetails={none}
       />,
     );
     await userEvent.click(

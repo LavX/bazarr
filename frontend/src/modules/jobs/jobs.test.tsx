@@ -1,5 +1,5 @@
 /* eslint-disable camelcase -- API fixtures retain transport field names. */
-import { cleanNotifications } from "@mantine/notifications";
+import { cleanNotifications, showNotification } from "@mantine/notifications";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,12 @@ import {
   registerJobAction,
   releaseJobClaim,
 } from ".";
+
+vi.mock("@mantine/notifications", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@mantine/notifications")>();
+  return { ...actual, showNotification: vi.fn(actual.showNotification) };
+});
 
 let nextId = 5000;
 
@@ -356,3 +362,24 @@ it("announces the late finish of a job its feature gave up following", async () 
   act(() => notifyJobOutcome(own));
   expect(await screen.findByText(own.job_name)).toBeInTheDocument();
 });
+
+it.each([
+  ["warning", "yellow"],
+  ["error", "red"],
+  [null, "green"],
+] as const)(
+  "maps completed user job severity %s to notification color %s",
+  (severity, expectedColor) => {
+    vi.mocked(showNotification).mockClear();
+    rawRender(<AllProviders>{null}</AllProviders>);
+    const finished = job({
+      origin: "user",
+      progress_message: "Scan finished",
+      severity,
+    });
+    act(() => notifyJobOutcome(finished));
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ color: expectedColor }),
+    );
+  },
+);

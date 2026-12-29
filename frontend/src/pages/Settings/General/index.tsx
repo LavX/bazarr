@@ -1,6 +1,7 @@
 import { FunctionComponent, useState } from "react";
 import {
   Box,
+  Divider,
   Group as MantineGroup,
   PasswordInput,
   Text as MantineText,
@@ -39,6 +40,7 @@ import {
   proxyOptions,
   securityOptions,
 } from "./options";
+import ProviderSandboxSetting from "./ProviderSandbox";
 import RunSetupAgain from "./RunSetupAgain";
 
 // Auth password input that NEVER displays the stored value.
@@ -320,6 +322,8 @@ const SettingsGeneralView: FunctionComponent = () => {
           Allow third parties to make requests towards your Bazarr installation.
           Requires a restart of Bazarr when changed
         </Message>
+        <Divider color="var(--bz-border-card)" my="xs" />
+        <ProviderSandboxSetting />
       </Section>
       <Section header="Jobs Manager">
         <Selector

@@ -4484,14 +4484,18 @@
     align-items: flex-start;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid var(--bz-border-card);
-    border-left: 3px solid var(--bz-warning, #e5a13a);
+    border: 1px solid
+      color-mix(in srgb, var(--bz-warning, #e5a13a) 28%, var(--bz-border-card));
     border-radius: 10px;
     background: var(--bz-surface-raised);
     font-size: 13px;
   }
   li[data-severity="error"] {
-    border-left-color: var(--bz-danger, #d9534f);
+    border-color: color-mix(
+      in srgb,
+      var(--bz-danger, #d9534f) 32%,
+      var(--bz-border-card)
+    );
   }
   li > svg {
     width: 14px;

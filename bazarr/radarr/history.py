@@ -79,7 +79,7 @@ def history_log_movie(
         ai_translated=ai_translated,
         score=score,
         score_out_of=MAX_SCORES["movie"]
-        if score or (ai_translated is True and score == 0)
+        if score or (score == 0 and (ai_translated is True or action == 6))
         else None,
         subs_id=subs_id,
         subtitles_path=subtitles_path,

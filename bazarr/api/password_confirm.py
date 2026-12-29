@@ -34,6 +34,7 @@ def password_confirm_refusal():
     """The 403 that names the missing confirmation."""
     return {
         "code": CONFIRM_PASSWORD_REASON,
+        "auth_type": settings.auth.type,
         "message": "This action needs a signed-in user who has just confirmed the "
         "password. Confirm your password, then try again.",
     }, 403

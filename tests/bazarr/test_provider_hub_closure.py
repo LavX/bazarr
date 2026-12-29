@@ -259,7 +259,10 @@ def test_install_and_update_use_a_matching_external_service(
     )
     if expected:
         staged.clear()
-        service.apply_update("consumer_fixture")
+        delta = service.update_consent("consumer_fixture")
+        assert delta["needs_consent"] is True
+        assert delta["added"]["external_requirements"] == [capability]
+        service.apply_update("consumer_fixture", consent_digest=delta["digest"])
         assert staged == [("consumer_fixture", "2.0.0")]
     else:
         refused = service.apply_update("consumer_fixture")
@@ -314,16 +317,20 @@ def test_an_update_only_stages_the_dependencies_checked_for_consent(
         lambda manifest, **kwargs: staged.append(manifest["id"]) or manifest,
     )
 
+    delta = service.update_consent("consumer_fixture")
+    assert delta["needs_consent"] is True
+    assert delta["added"]["external_requirements"] == [capability]
+
     original_delta = service._update_delta
 
     def clear_address_after_check(*args, **kwargs):
-        delta = original_delta(*args, **kwargs)
+        checked = original_delta(*args, **kwargs)
         monkeypatch.setitem(settings.endpoints, endpoints.FLARESOLVERR_SETTING_KEY, "")
-        return delta
+        return checked
 
     monkeypatch.setattr(service, "_update_delta", clear_address_after_check)
 
-    service.apply_update("consumer_fixture")
+    service.apply_update("consumer_fixture", consent_digest=delta["digest"])
 
     assert staged == ["consumer_fixture"]
 

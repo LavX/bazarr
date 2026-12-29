@@ -152,7 +152,7 @@ function ProviderSandboxValue({
     return (
       <>
         Off: subtitle provider plugins run without a sandbox (switched off in
-        the Subtitle Hub settings)
+        Settings &gt; General &gt; Security)
       </>
     );
   }

@@ -38,27 +38,38 @@ def test_socket_is_same_origin_unless_cors_is_turned_on():
 def test_same_origin_mode_follows_forwarded_headers():
     """
     A reverse-proxied install has to keep working, so the same-origin value
-    engineio computes must honour the forwarded scheme and host rather than the
-    internal one.
+    engineio computes must honour the forwarded scheme and host applied by
+    ForwardedHeadersMiddleware for trusted proxies, while ignoring spoofed
+    forwarded headers from untrusted peers.
     """
+    from app.proxy_headers import apply_forwarded_headers
     from engineio import Server
 
     server = Server(cors_allowed_origins=None)
-    allowed = server._cors_allowed_origins(
-        {
-            "wsgi.url_scheme": "http",
-            "HTTP_HOST": "127.0.0.1:6767",
-            "HTTP_X_FORWARDED_PROTO": "https",
-            "HTTP_X_FORWARDED_HOST": "bazarr.example",
-        }
-    )
 
-    # _cors_allowed_origins returns the list of origins engineio will accept:
-    # the origin it computed from the connection itself, then the forwarded one.
-    # Assert the list, because an origin policy is exact membership, and a
-    # substring test over it would pass for an origin that merely contains this
-    # one.
-    assert allowed == ["http://127.0.0.1:6767", "https://bazarr.example"]
+    trusted_environ = {
+        "REMOTE_ADDR": "127.0.0.1",
+        "wsgi.url_scheme": "http",
+        "HTTP_HOST": "127.0.0.1:6767",
+        "HTTP_X_FORWARDED_PROTO": "https",
+        "HTTP_X_FORWARDED_HOST": "bazarr.example",
+    }
+    apply_forwarded_headers(trusted_environ, "127.0.0.1")
+    allowed_trusted = list(dict.fromkeys(server._cors_allowed_origins(trusted_environ)))
+    assert allowed_trusted == ["https://bazarr.example"]
+
+    untrusted_environ = {
+        "REMOTE_ADDR": "203.0.113.10",
+        "wsgi.url_scheme": "http",
+        "HTTP_HOST": "127.0.0.1:6767",
+        "HTTP_X_FORWARDED_PROTO": "https",
+        "HTTP_X_FORWARDED_HOST": "evil.example",
+    }
+    apply_forwarded_headers(untrusted_environ, "127.0.0.1")
+    allowed_untrusted = list(
+        dict.fromkeys(server._cors_allowed_origins(untrusted_environ))
+    )
+    assert allowed_untrusted == ["http://127.0.0.1:6767"]
 
 
 @pytest.mark.parametrize(

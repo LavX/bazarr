@@ -205,6 +205,7 @@ describe("any-event reducers", () => {
     ["settings", [QueryKeys.System]],
     ["languages", [QueryKeys.System, QueryKeys.Languages]],
     ["badges", [QueryKeys.System, QueryKeys.Badges]],
+    ["badges", [QueryKeys.System, "health"]],
     ["backup", [QueryKeys.System, QueryKeys.Backups]],
     ["movie-history", [QueryKeys.Movies, QueryKeys.History]],
     ["movie-blacklist", [QueryKeys.Movies, QueryKeys.Blacklist]],

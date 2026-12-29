@@ -1266,12 +1266,17 @@ def _do_fanout(
     # throttled. Re-check the membership we already hold, per fanout, against
     # the same gate.
     throttled = {name for name in pool.providers if not provider_is_usable(name)}
-    exclude = (
-        health_discarded
-        | requested_exclude
-        | throttled
-        | (set() if video_has_file else set(_SKIP_FOR_VIRTUAL_VIDEO))
-    )
+    virtual_skip = set()
+    if not video_has_file:
+        from provider_hub.traits import provider_traits
+
+        virtual_skip = set(_SKIP_FOR_VIRTUAL_VIDEO) | {
+            name
+            for name in pool.providers
+            if provider_traits(name).generated_subtitle
+            or provider_traits(name).local_only
+        }
+    exclude = health_discarded | requested_exclude | throttled | virtual_skip
     # Per-request / per-key allow-list (only_providers). None means no allow-list
     # (every enabled provider is in play); a list (even empty) scopes the search
     # to exactly those names, so everything else the pool knows about is excluded.

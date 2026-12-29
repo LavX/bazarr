@@ -13,6 +13,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { safeHttpUrl } from "@/utilities/url";
 import { applyChoice, choiceOf, itemOf } from "./fields";
 import GroupWrapper from "./GroupWrapper";
 import KeyListField from "./KeyListField";
@@ -61,17 +62,18 @@ const asList = (value: PluginValue | undefined) =>
   Array.isArray(value) ? value : [];
 
 function Help({ field }: { field: PluginField }): ReactNode {
-  if (!field.help && !field.help_url) {
+  const helpUrl = safeHttpUrl(field.help_url);
+  if (!field.help && !helpUrl) {
     return undefined;
   }
   return (
     <>
       {field.help}
-      {field.help_url && (
+      {helpUrl && (
         <>
           {" "}
           <Anchor
-            href={field.help_url}
+            href={helpUrl}
             target="_blank"
             rel="noopener noreferrer"
             size="xs"
@@ -293,7 +295,11 @@ const FieldRenderer: FunctionComponent<FieldRendererProps> = ({
         return (
           <GroupWrapper
             label={label}
-            description={field.help || field.help_url ? description : undefined}
+            description={
+              field.help || safeHttpUrl(field.help_url)
+                ? description
+                : undefined
+            }
             error={error}
             role="radiogroup"
           >
@@ -398,7 +404,9 @@ const FieldRenderer: FunctionComponent<FieldRendererProps> = ({
       return (
         <GroupWrapper
           label={label}
-          description={field.help || field.help_url ? description : undefined}
+          description={
+            field.help || safeHttpUrl(field.help_url) ? description : undefined
+          }
           error={error}
         >
           <SortableList

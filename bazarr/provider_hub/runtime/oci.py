@@ -61,6 +61,7 @@ from ..plugin_manifest import (
 from ..service_spec import (
     GPU_PROFILE_CUDA,
     GPU_PROFILE_VULKAN,
+    ROUTE_PROFILE_AI_HARNESS,
     ROUTE_PROFILE_FLARESOLVERR,
     ServiceSpec,
     is_allowed_cache_volume_target,
@@ -619,6 +620,9 @@ def ai_harness_spec(
         "index_digest": index_digest,
         "port": 8195,
         "env": {
+            # Managed containers run on a private Docker bridge reachable only
+            # through FrontRuntime, so bind all container interfaces explicitly.
+            "HARNESS_HOST": "0.0.0.0",
             "HARNESS_PORT": "8195",
             "DISABLE_AUTOUPDATER": "1",
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
@@ -758,12 +762,16 @@ def build_declarative_container_spec(
     NVIDIA device request, ``vulkan`` adds ``/dev/dri`` (resolved to render nodes, with their supplementary
     groups, when the container is created), ``none`` adds neither. ``route_profile`` ``flaresolverr`` forces
     ``LOG_LEVEL=warning`` after the manifest's env, because that route serves a browser that logs cookies at
-    info. The health check is always the host's loopback probe.
+    info. ``route_profile`` ``ai_harness`` defaults ``HARNESS_HOST=0.0.0.0`` when not explicitly set so
+    managed containers on the private Docker bridge remain reachable through ``FrontRuntime``. The health
+    check is always the host's loopback probe.
     """
     spec = parse_service_spec(service_spec)
     env = spec.env_map
     if spec.route_profile == ROUTE_PROFILE_FLARESOLVERR:
         env["LOG_LEVEL"] = "warning"
+    elif spec.route_profile == ROUTE_PROFILE_AI_HARNESS:
+        env.setdefault("HARNESS_HOST", "0.0.0.0")
     devices: tuple[str, ...] = (
         ("/dev/dri",) if spec.gpu_profile == GPU_PROFILE_VULKAN else ()
     )

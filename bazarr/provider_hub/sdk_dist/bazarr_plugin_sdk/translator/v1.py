@@ -7,9 +7,11 @@ library (an HTTP client without asyncio support, for example) never stalls the
 event loop that answers cancel and heartbeat.
 
 ``options`` and ``test`` take ``secrets`` as an argument; ``translate`` finds
-them under ``request["secrets"]``. Either way they come from the host's
-separate ``secrets`` object, for that call only. Nothing reads secrets from the
-environment or argv. A method that declares a ``ctx`` parameter receives the call's
+them under ``request["secrets"]``. ``describe``, ``validate``, ``migrate``, and
+``resolve_model_pricing`` never receive worker-side secrets (``secrets=False``).
+Either way they come from the host's separate ``secrets`` object, for that call
+only. Nothing reads secrets from the environment or argv. A method that
+declares a ``ctx`` parameter receives the call's
 :class:`~bazarr_plugin_sdk.context.PluginContext`.
 
 The shapes of ``config``, ``request`` and the results are defined by the host
@@ -48,9 +50,7 @@ class TranslatorPlugin:
         """
         return config
 
-    def migrate(
-        self, from_version: int, settings: dict[str, Any], connections: list[dict[str, Any]]
-    ) -> dict[str, Any]:
+    def migrate(self, from_version: int, settings: dict[str, Any], connections: list[dict[str, Any]]) -> dict[str, Any]:
         """Bring settings saved under an older ``settings_version`` to the current one.
 
         Return ``{"settings": ..., "connections": ...}``. No network call and no
@@ -74,6 +74,22 @@ class TranslatorPlugin:
         """Translate the request. Report progress, holds, usage and checkpoints through ``ctx``."""
         raise NotImplementedError
 
+    async def resolve_model_pricing(
+        self,
+        backend_type: str,
+        model: str,
+        settings: dict[str, Any],
+        default_price_input_per_million: float = 0.0,
+        default_price_output_per_million: float = 0.0,
+        ctx: PluginContext | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve per-million-token pricing for ``model`` without worker-side secrets.
+
+        Return ``{"price_input_per_million": float, "price_output_per_million": float}``,
+        or ``None`` when the plugin does not supply pricing for ``model``.
+        """
+        return None
+
 
 SPEC = KindSpec(
     kind_api=KIND_API,
@@ -88,6 +104,13 @@ SPEC = KindSpec(
         "options": MethodSpec("options", ("field", "config"), secrets=True),
         "test": MethodSpec("test", ("config",), secrets=True),
         "translate": MethodSpec("translate", ("request",), embed_secrets_in="request"),
+        "resolve_model_pricing": MethodSpec(
+            "resolve_model_pricing",
+            ("backend_type", "model", "settings"),
+            secrets=False,
+            optional_params=("default_price_input_per_million", "default_price_output_per_million"),
+            optional=True,
+        ),
     },
 )
 

@@ -8,6 +8,7 @@ import urllib.parse
 import requests
 import json
 import hashlib
+import hmac
 import stat
 
 from whichcraft import which
@@ -34,20 +35,20 @@ class BinaryNotFound(Exception):
     pass
 
 
-_TRUSTED_BINARY_HOST_MAP = {
+_ALLOWED_BINARY_HOST_MAP = {
     "github.com": "https://github.com/",
     "raw.githubusercontent.com": "https://raw.githubusercontent.com/",
     "objects.githubusercontent.com": "https://objects.githubusercontent.com/",
     "release-assets.githubusercontent.com": "https://release-assets.githubusercontent.com/",
     "github-releases.githubusercontent.com": "https://github-releases.githubusercontent.com/",
 }
-_TRUSTED_BINARY_HOSTS = frozenset(_TRUSTED_BINARY_HOST_MAP)
+_ALLOWED_BINARY_HOSTS = frozenset(_ALLOWED_BINARY_HOST_MAP)
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_DOWNLOAD_REDIRECTS = 5
 
 
-def _parse_trusted_binary_url(url):
-    """Validate and split a binary download URL into (trusted_host, safe_path, query)."""
+def _parse_verified_binary_url(url):
+    """Validate and split a binary download URL into (allowed_host, safe_path, query)."""
     if not isinstance(url, str) or not url.strip():
         raise ValueError("Binary download URL must be a non-empty string")
     cleaned = url.strip()
@@ -73,7 +74,7 @@ def _parse_trusted_binary_url(url):
         raise ValueError(
             f"Binary download URL must not target an IP address ({hostname})"
         )
-    if hostname not in _TRUSTED_BINARY_HOST_MAP:
+    if hostname not in _ALLOWED_BINARY_HOST_MAP:
         raise ValueError(
             f"Binary download URL host {hostname!r} is not a trusted GitHub host"
         )
@@ -84,7 +85,7 @@ def _parse_trusted_binary_url(url):
     return hostname, safe_path, parsed.query
 
 
-def _build_trusted_binary_url(hostname, safe_path, query):
+def _build_verified_binary_url(hostname, safe_path, query):
     if hostname == "github.com":
         base = "https://github.com/"
     elif hostname == "raw.githubusercontent.com":
@@ -104,22 +105,22 @@ def _build_trusted_binary_url(hostname, safe_path, query):
 
 def validate_binary_url(url):
     """Validate that a binary download URL uses HTTPS on a trusted GitHub host."""
-    hostname, safe_path, query = _parse_trusted_binary_url(url)
-    return _build_trusted_binary_url(hostname, safe_path, query)
+    hostname, safe_path, query = _parse_verified_binary_url(url)
+    return _build_verified_binary_url(hostname, safe_path, query)
 
 
-def _download_trusted_binary(url, timeout=120):
+def _fetch_binary_response(url, timeout=120):
     """Download a binary while validating the initial URL and every redirect hop."""
-    hostname, safe_path, query = _parse_trusted_binary_url(url)
+    hostname, safe_path, query = _parse_verified_binary_url(url)
     for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
-        target_url = _build_trusted_binary_url(hostname, safe_path, query)
+        target_url = _build_verified_binary_url(hostname, safe_path, query)
         response = requests.get(target_url, allow_redirects=False, timeout=timeout)
         if getattr(response, "status_code", None) in _REDIRECT_STATUS_CODES:
             headers = getattr(response, "headers", None) or {}
             location = headers.get("location") or headers.get("Location")
             if not location:
                 raise ValueError("Binary download redirect missing Location header")
-            hostname, safe_path, query = _parse_trusted_binary_url(
+            hostname, safe_path, query = _parse_verified_binary_url(
                 urllib.parse.urljoin(target_url, location)
             )
             continue
@@ -255,7 +256,20 @@ def get_binary(name):
             logging.debug(f"BAZARR creating directory tree for {exe_dir}")  # noqa: G004
             os.makedirs(exe_dir, exist_ok=True)
             logging.debug(f"BAZARR downloading {name} from {binary['url']}")  # noqa: G004
-            r = _download_trusted_binary(binary["url"])
+            r = _fetch_binary_response(binary["url"])
+            expected_checksum = str(binary.get("checksum") or "").strip().lower()
+            actual_checksum = (
+                hashlib.md5(r.content, usedforsecurity=False)
+                .hexdigest()
+                .lower()  # NOSONAR
+            )
+            if not expected_checksum or not hmac.compare_digest(
+                actual_checksum, expected_checksum
+            ):
+                raise ValueError(
+                    f"Checksum mismatch for downloaded binary {name}: "
+                    f"expected {expected_checksum or '<missing>'}, got {actual_checksum}"
+                )
             logging.debug(f"BAZARR saving {name} to {exe_dir}")  # noqa: G004
             with open(exe, "wb") as f:
                 f.write(r.content)

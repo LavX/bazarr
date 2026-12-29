@@ -1,19 +1,33 @@
 import { FunctionComponent } from "react";
-import { Anchor, Badge, Button, Tooltip, VisuallyHidden } from "@mantine/core";
+import { Anchor, Button, Tooltip } from "@mantine/core";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { faGithub } from "@fortawesome/free-brands-svg-icons";
 import {
   faArrowUp,
+  faArrowUpRightFromSquare,
+  faBookOpen,
   faCheck,
   faCircleCheck,
   faCircleInfo,
+  faCodeBranch,
+  faCubes,
+  faDiagramProject,
   faDownload,
-  faShieldHalved,
+  faLanguage,
+  faMicrochip,
+  faMicrophone,
+  faPuzzlePiece,
+  faServer,
+  faTriangleExclamation,
+  faWandMagicSparkles,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { CapabilityStatus } from "@/components/hub/CapabilityStatus";
+import { capabilityLabel } from "@/components/hub/CapabilityStatus";
 import { HubCard } from "@/components/hub/HubCard";
 import { ProviderStatusBadge } from "@/components/hub/StatusBadge";
 import { TrustBadge } from "@/components/hub/TrustBadge";
-import { kindLabel, permissionLabel } from "@/components/plugin-consent/format";
+import { kindLabel } from "@/components/plugin-consent/format";
+import { isGitHubUrl } from "./components/PluginDetailsModal";
 import { PluginMenu } from "./components/PluginMenu";
 import {
   FailureNote,
@@ -25,7 +39,6 @@ import {
   isAwaitingRestart,
   isInstalled,
   isRemoving,
-  permissionMark,
   PluginRow,
   SandboxFacts,
   sandboxNote as sandboxNoteOf,
@@ -59,11 +72,26 @@ export interface PluginCardProps {
   onLog: (row: PluginRow) => void;
   onRemove: (row: PluginRow) => void;
   onDismissReview: (row: PluginRow) => void;
+  onDetails: (row: PluginRow) => void;
 }
 
-/** The mark of the one plugin Bazarr+ ships itself, shown only when its source is the official one. */
+const KIND_ICONS = new Map<string, IconDefinition>([
+  ["translator", faLanguage],
+  ["translator_backend", faMicrochip],
+  ["transcriber", faMicrophone],
+  ["post_processor", faWandMagicSparkles],
+  ["workflow", faDiagramProject],
+  ["extension", faCubes],
+  ["service", faServer],
+]);
+
+function kindIcon(kind: string): IconDefinition {
+  return KIND_ICONS.get(kind) ?? faPuzzlePiece;
+}
+
+/** The mark of plugins from the official Bazarr+ catalog. */
 const OfficialMark: FunctionComponent = () => (
-  <Tooltip label="Made by Bazarr+ and installed from its official catalog">
+  <Tooltip label="From the official Bazarr+ plugin catalog">
     <span
       className={`${styles.pill} ${styles["tone-success"]}`}
       role="status"
@@ -193,7 +221,7 @@ const Action: FunctionComponent<PluginCardProps> = ({
   );
 };
 
-/** One plugin: what it is, where it comes from, what it may do, what it needs, and its one action. */
+/** One plugin: identity, creator, summary, actionable notices, links, and its one action. */
 export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
   const { row, sandbox } = props;
   const { installation, facts } = row;
@@ -202,23 +230,39 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
     sandbox,
     facts.runtimeArtifact,
   );
-  const needs = facts.requires;
   const status: PluginStatus | null = pluginStatus(row, props.openJobs);
   const installed = isInstalled(installation) ? installation : null;
   const busy = props.working || (props.openJobs.get(row.id)?.size ?? 0) > 0;
+  const unreadyCapabilities = (installed?.capabilities ?? []).filter(
+    (item) => !item.ready,
+  );
+
+  const metaParts = [
+    `v${row.version}`,
+    facts.author ? `by ${facts.author}` : null,
+    installation?.origin === "local"
+      ? "Local package"
+      : !row.official
+        ? `from ${row.sourceName}`
+        : null,
+    kindLabel(row.kind),
+  ].filter(Boolean);
+
   return (
     <HubCard
+      icon={kindIcon(row.kind)}
       name={
         <>
           {row.name}
-          {row.official && <OfficialMark />}
+          {row.official && (
+            <>
+              {" "}
+              <OfficialMark />
+            </>
+          )}
         </>
       }
-      meta={
-        <>
-          v{row.version} from {row.sourceName}
-        </>
-      }
+      meta={metaParts.join(", ")}
       menu={
         installed ? (
           <PluginMenu
@@ -231,6 +275,7 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
             onRollback={props.onRollback}
             onLog={props.onLog}
             onRemove={props.onRemove}
+            onDetails={props.onDetails}
           />
         ) : undefined
       }
@@ -245,8 +290,30 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
       extra={
         <>
           {installed && <RuntimeLine runtime={installed.runtime} />}
-          {installed && (
-            <CapabilityStatus capabilities={installed.capabilities} />
+          {unreadyCapabilities.length > 0 && (
+            <ul
+              className={pageStyles.capabilityAlerts}
+              aria-label="Unmet requirements"
+            >
+              {unreadyCapabilities.map((item) => (
+                <li
+                  key={item.capability}
+                  className={pageStyles.capabilityAlert}
+                >
+                  <FontAwesomeIcon
+                    icon={faTriangleExclamation}
+                    className={pageStyles.capabilityAlertIcon}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <span className={pageStyles.capabilityAlertName}>
+                      {capabilityLabel(item.capability)}
+                    </span>
+                    {item.reason ? `: ${item.reason}` : ": Not ready"}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
           {status?.cause && (
             <FailureNote cause={status.cause} onLog={() => props.onLog(row)} />
@@ -260,37 +327,18 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
               onDismiss={() => props.onDismissReview(row)}
             />
           )}
-          {(needs.length > 0 ||
-            facts.extendsId ||
-            row.dependents.length > 0) && (
+          {(row.extendsName || row.dependents.length > 0) && (
             <ul className={pageStyles.relations} aria-label="Dependencies">
-              {facts.extendsId && (
-                <li>
-                  <span className={pageStyles.relationLabel}>Extends</span>{" "}
-                  {facts.extendsId}
-                  {facts.extendsCapability
-                    ? ` (${facts.extendsCapability})`
-                    : ""}
-                </li>
-              )}
-              {needs.length > 0 && (
-                <li>
-                  <span className={pageStyles.relationLabel}>Needs</span>{" "}
-                  {needs.join(", ")}
-                </li>
-              )}
+              {row.extendsName && <li>{`Extends ${row.extendsName}`}</li>}
               {row.dependents.length > 0 && (
-                <li>
-                  <span className={pageStyles.relationLabel}>Needed by</span>{" "}
-                  {row.dependents.join(", ")}
-                </li>
+                <li>{`Needed by ${row.dependents.join(", ")}`}</li>
               )}
             </ul>
           )}
           {sandboxNote && (
             <div className={pageStyles.note} role="note">
               <FontAwesomeIcon icon={faCircleInfo} aria-hidden="true" />
-              {sandboxNote}
+              <span>{sandboxNote}</span>
             </div>
           )}
           {!installed &&
@@ -304,6 +352,7 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
                   Needs <code>BAZARR_MANAGED_CONTAINERS=true</code> and Docker
                   access (bridge network).{" "}
                   <Anchor
+                    inherit
                     href="https://lavx.github.io/bazarr/guides/managed-services.html"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -315,43 +364,67 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
             )}
         </>
       }
-      chips={
-        <>
-          <Badge size="xs" variant="outline" color="gray">
-            {kindLabel(row.kind)}
-          </Badge>
-          {installation?.origin === "local" && (
-            <Badge size="xs" variant="outline" color="gray">
-              Local
-            </Badge>
-          )}
-          {facts.permissions.map((name) => {
-            const mark = permissionMark(name, sandbox, facts.runtimeArtifact);
-            // On hover for a mouse, and in the text for a screen reader, since a badge has no role to name.
-            const explanation =
-              mark === "enforced"
-                ? "This host holds the plugin to this permission."
-                : "The plugin says it needs this, and nothing here confines it.";
-            return (
-              <Badge
-                key={name}
-                size="xs"
-                variant="outline"
-                color={mark === "enforced" ? "green" : "gray"}
-                leftSection={
-                  <FontAwesomeIcon
-                    icon={mark === "enforced" ? faShieldHalved : faCircleInfo}
-                    aria-hidden="true"
-                  />
-                }
-                title={explanation}
+      links={
+        <div className={pageStyles.cardLinksRow}>
+          <div className={pageStyles.cardLinksGroup}>
+            {facts.docsUrl && (
+              <Anchor
+                href={facts.docsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={pageStyles.cardLink}
+                aria-label={`Docs for ${row.name}`}
               >
-                {permissionLabel(name)}: {mark}
-                <VisuallyHidden>. {explanation}</VisuallyHidden>
-              </Badge>
-            );
-          })}
-        </>
+                <FontAwesomeIcon icon={faBookOpen} aria-hidden="true" />
+                <span>Docs</span>
+              </Anchor>
+            )}
+            {facts.repositoryUrl && (
+              <Anchor
+                href={facts.repositoryUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={pageStyles.cardLink}
+                aria-label={`${
+                  isGitHubUrl(facts.repositoryUrl) ? "GitHub" : "Source"
+                } repository for ${row.name}`}
+              >
+                <FontAwesomeIcon
+                  icon={
+                    isGitHubUrl(facts.repositoryUrl) ? faGithub : faCodeBranch
+                  }
+                  aria-hidden="true"
+                />
+                <span>
+                  {isGitHubUrl(facts.repositoryUrl) ? "GitHub" : "Source"}
+                </span>
+              </Anchor>
+            )}
+            {facts.homepageUrl && (
+              <Anchor
+                href={facts.homepageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={pageStyles.cardLink}
+                aria-label={`Website for ${row.name}`}
+              >
+                <FontAwesomeIcon
+                  icon={faArrowUpRightFromSquare}
+                  aria-hidden="true"
+                />
+                <span>Website</span>
+              </Anchor>
+            )}
+          </div>
+          <button
+            type="button"
+            className={pageStyles.detailsButton}
+            onClick={() => props.onDetails(row)}
+            aria-label={`Details for ${row.name}`}
+          >
+            Details
+          </button>
+        </div>
       }
       pills={
         <>
@@ -373,7 +446,14 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
               Needs your consent
             </span>
           )}
-          <TrustBadge trusted={row.trusted} />
+          {installation?.origin === "local" && (
+            <span className={`${styles.pill} ${styles["tone-neutral"]}`}>
+              Local
+            </span>
+          )}
+          {!row.official && installation?.origin !== "local" && (
+            <TrustBadge trusted={row.trusted} />
+          )}
         </>
       }
       action={<Action {...props} />}

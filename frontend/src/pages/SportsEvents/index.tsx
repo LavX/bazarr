@@ -13,6 +13,7 @@ import {
   Container,
   Group,
   Menu,
+  Stack,
   Text,
 } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
@@ -57,6 +58,8 @@ import { SubtitleDownloadModal } from "@/components/forms/SubtitleDownloadForm";
 import SubtitleToolsModal, {
   SportsToolsItem,
 } from "@/components/modals/SubtitleToolsModal";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import PluginMediaPanels from "@/components/PluginMediaPanels";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import FolderMediaNotice from "@/pages/views/FolderMediaNotice";
@@ -185,6 +188,18 @@ const SportsEventsView: FunctionComponent = () => {
   const overviewItem = useMemo(
     () => (league ? toSportsLeagueRow(league) : null),
     [league],
+  );
+
+  const pluginEventTargets = useMemo(
+    () =>
+      (events ?? [])
+        .filter((event) => event.hasFile)
+        .map((event) => ({
+          id: event.id,
+          arrInstanceId: event.arr_instance_id,
+          label: event.title,
+        })),
+    [events],
   );
 
   const details = useMemo(
@@ -370,6 +385,16 @@ const SportsEventsView: FunctionComponent = () => {
             >
               History
             </Toolbox.Button>
+            {league && (
+              <PluginMediaActionsMenu
+                mediaType="sports"
+                targets={pluginEventTargets}
+                itemLabel={league.title}
+                scopeLabel="loaded events"
+                variant="toolbox"
+                disabled={automatic.isPending}
+              />
+            )}
           </Group>
           <Group gap="xs">
             <Toolbox.Button
@@ -434,37 +459,49 @@ const SportsEventsView: FunctionComponent = () => {
             </Menu>
           </Group>
         </Toolbox>
-        <ItemOverview item={overviewItem} details={details}></ItemOverview>
-        {automatic.isError && (
-          <Alert color="red" mb="md">
-            Could not queue the sports search.
-          </Alert>
-        )}
-        {indexSubtitles.isError && (
-          <Alert color="red" mb="md">
-            Could not index subtitles. Check the file path and try again.
-          </Alert>
-        )}
-        {combine.isError && (
-          <Alert color="red" mb="md">
-            Could not combine subtitles for this league.
-          </Alert>
-        )}
-        <SportsJobFeedback
-          queued={automatic.data}
-          owner={automatic.variables?.owner}
-        />
-        <Table
-          events={events}
-          ref={tableRef}
-          disabled={automatic.isPending}
-          profile={profile}
-          indexingId={
-            indexSubtitles.isPending ? indexSubtitles.variables?.id : undefined
-          }
-          onIndex={onIndex}
-          onAllRowsExpandedChanged={setIsAllRowExpanded}
-        ></Table>
+        <Stack>
+          <ItemOverview item={overviewItem} details={details}></ItemOverview>
+          {automatic.isError && (
+            <Alert color="red" mb="md">
+              Could not queue the sports search.
+            </Alert>
+          )}
+          {indexSubtitles.isError && (
+            <Alert color="red" mb="md">
+              Could not index subtitles. Check the file path and try again.
+            </Alert>
+          )}
+          {combine.isError && (
+            <Alert color="red" mb="md">
+              Could not combine subtitles for this league.
+            </Alert>
+          )}
+          <SportsJobFeedback
+            queued={automatic.data}
+            owner={automatic.variables?.owner}
+          />
+          <Table
+            events={events}
+            ref={tableRef}
+            disabled={automatic.isPending}
+            profile={profile}
+            indexingId={
+              indexSubtitles.isPending
+                ? indexSubtitles.variables?.id
+                : undefined
+            }
+            onIndex={onIndex}
+            onAllRowsExpandedChanged={setIsAllRowExpanded}
+          ></Table>
+          {league && (
+            <PluginMediaPanels
+              mediaType="sports"
+              entity="league"
+              itemId={league.id}
+              arrInstanceId={league.arr_instance_id}
+            />
+          )}
+        </Stack>
       </QueryOverlay>
     </Container>
   );

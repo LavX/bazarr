@@ -54,6 +54,8 @@ _MAX_HOST_CALLS_PER_REQUEST = 16
 _MAX_HOST_REPLY_PAYLOAD_BYTES = 32 * 1024
 _MAX_HOST_REPLY_PAYLOAD_BYTES_BY_CAPABILITY = {
     "host.translation.v1": 16 * 1024 * 1024,
+    "host.plugins.v1": 16 * 1024 * 1024,
+    "host.subtitles.v1": 16 * 1024 * 1024,
 }
 _HOST_REPLY_WRITE_SECONDS = 10.0
 _HOST_REPLY_WRITE_CHUNK_CHARS = 64 * 1024
@@ -1033,7 +1035,7 @@ class ProviderWorkerClient:
             raise WorkerError(
                 f"the sandbox could not be confirmed, so the provider was not started: {probe.reason}. "
                 "It is checked again on the next start; restarting Bazarr+ or switching the sandbox off "
-                "in the Subtitle Hub settings ends the refusal."
+                "in Settings > General > Security ends the refusal."
             )
 
         def start():

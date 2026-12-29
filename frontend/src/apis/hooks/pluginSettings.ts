@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { pluginActionsQueryKey } from "@/apis/hooks/pluginTools";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
@@ -50,6 +51,7 @@ export function useSavePluginSettings(pluginId: string) {
     onSuccess: (data) => {
       client.setQueryData(settingsKey(pluginId), data);
       void client.invalidateQueries({ queryKey: pagesKey });
+      void client.invalidateQueries({ queryKey: pluginActionsQueryKey });
       void client.invalidateQueries({ queryKey: [QueryKeys.System, "status"] });
       void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Settings],

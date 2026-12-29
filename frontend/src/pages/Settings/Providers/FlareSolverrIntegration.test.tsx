@@ -81,6 +81,27 @@ describe("FlareSolverrIntegration", () => {
     expect(screen.getByTestId("staged")).toHaveTextContent("{}");
   });
 
+  it("offers a detected Trawl the same way", async () => {
+    const trawl = "http://trawl:8191/v1";
+    server.use(
+      http.get("/api/providers/flaresolverr", () =>
+        HttpResponse.json(status({ detected: trawl })),
+      ),
+    );
+    customRender(
+      <Harness>
+        <FlareSolverrIntegration />
+      </Harness>,
+    );
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: `Use ${trawl}` }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("FlareSolverr address")).toHaveValue(trawl),
+    );
+  });
+
   it("fills the field only when the hint is accepted", async () => {
     server.use(
       http.get("/api/providers/flaresolverr", () =>
@@ -186,7 +207,7 @@ describe("FlareSolverrIntegration", () => {
       </Harness>,
     );
     expect(
-      await screen.findByText(/Looking for a FlareSolverr container/),
+      await screen.findByText(/Looking for a FlareSolverr or Trawl container/),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole(
@@ -333,7 +354,7 @@ describe("FlareSolverrIntegration", () => {
               ok: false,
               code: "unreachable",
               message:
-                "Could not connect. Check the host name, the port and that FlareSolverr is running.",
+                "Could not connect. Check the host name, the port and that FlareSolverr or Trawl is running.",
               version: null,
             }),
           ),

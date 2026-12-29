@@ -25,6 +25,8 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
 import cortexPosterUrl from "@/assets/media/whats-new-cortex-2.8.0-poster.webp";
+import cortex283VideoUrl from "@/assets/media/whats-new-cortex-2.8.3.mp4";
+import cortex283PosterUrl from "@/assets/media/whats-new-cortex-2.8.3-poster.webp";
 import { latestWhatsNewVersion } from "@/data/whatsNewVersion";
 
 export { latestWhatsNewVersion };
@@ -104,6 +106,54 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.3": [
+    {
+      title: "Watch the Bazarr+ 2.8.3 video",
+      body: "A 36-second tour of the five new plugins, consistent names in AI translation, searches that also try a title's other names, and the main fixes. Or step through the highlights below.",
+      image: cortex283PosterUrl,
+      video: {
+        src: cortex283VideoUrl,
+        poster: cortex283PosterUrl,
+        playLabel: "Play Bazarr+ 2.8.3 video",
+      },
+    },
+    {
+      title: "Seven new plugins and a redesigned Plugin Hub",
+      body: "Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Check, Ad Removal, Subtitle Workflows, and MKV Subtitle Remux join Plugin Hub. Plugins can add sidebar pages, Discover widgets, and media panels, while missing subtitles share one acquisition menu.",
+      icon: faPlug,
+      cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
+    },
+    {
+      title: "Consistent names and fewer failed translations",
+      body: "With Context Memory installed, AI translation reuses names and terms across episodes. Shift-JIS, UTF-16, and Windows-1252 subtitles now translate, positioning tags survive, and translated scores are saved. Update AI Subtitle Translator to use Gemini with a cost cap.",
+      icon: faLanguage,
+      cta: { label: "Open Translation", to: "/translation" },
+    },
+    {
+      title: "Multi-language and alternative title search",
+      body: "Media Sources now preserve original and alternative titles from filenames, Jellyfin, Emby, and TMDB without extra API calls. When a primary search returns no matches, Subtitle Hub runs a bounded, rate-limit-safe fallback across distinct alternative titles.",
+      icon: faCompass,
+      cta: { label: "Open Connections", to: "/settings/connections" },
+    },
+    {
+      title: "ALASS shift guard, mount writes, and SRT polish",
+      body: "ALASS now measures real cue offsets and rejects warped or clamped output so original subtitles stay intact and fallback engines run. Writes tolerate bind-mount chmod restrictions, Common Fixes keeps italic tags lowercase, and adaptive max age covers HI and forced variants.",
+      icon: faClockRotateLeft,
+      cta: { label: "Open Subtitles settings", to: "/settings/subtitles" },
+    },
+    {
+      title: "Cleaner My Providers, Trawl support, and catalog updates",
+      body: "My Providers now leads with enabled providers, while provider sandboxing moves to General > Security. Trawl works as a FlareSolverr address, and the 80-provider catalog adds Workflow Provider, Bayflix, GreekSubs.pro, and Subsland alongside OpenSubtitles anime, Titlovi, and Prijevodi-Online fixes.",
+      icon: faStore,
+      cta: { label: "Open Providers", to: "/settings/providers" },
+    },
+    {
+      title: "Sandbox hardening and three database migrations",
+      body: "Plugin workers harden Landlock and seccomp enforcement, protect gated settings and secrets, and surface Media Source permission errors in Health. Three Alembic migrations run automatically on first start; back up your database before upgrading.",
+      icon: faDatabase,
+      cta: { label: "Open System Status", to: "/system/status" },
+    },
+  ],
   "2.8.2": [
     {
       title: "LAPSE sync and isolated ffsubsync",

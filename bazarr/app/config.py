@@ -659,7 +659,7 @@ validators = [
         default=True,
         is_type_of=bool,
     ),
-    # "Sandbox subtitle provider plugins" in the Subtitle Hub.
+    # "Sandbox subtitle provider plugins" in Settings > General > Security.
     Validator(
         "general.provider_hub_sandbox", must_exist=True, default=True, is_type_of=bool
     ),
@@ -962,6 +962,9 @@ validators = [
     ),
     Validator(
         "translator.translator_info", must_exist=True, default=True, is_type_of=bool
+    ),
+    Validator(
+        "translator.use_context_memory", must_exist=True, default=True, is_type_of=bool
     ),
     Validator(
         "translator.translator_type",
@@ -4645,16 +4648,17 @@ def _save_settings(
             continue
 
         if (
-            settings_keys[0] == "settings"
-            and len(settings_keys) == 3
+            settings_keys[0].lower() == "settings"
+            and len(settings_keys) >= 3
             and is_system_secret(
                 f"{settings_keys[1].lower()}.{settings_keys[2].lower()}"
             )
-            and _is_mask(value)
         ):
-            # The settings read shows a system secret as the mask, and a client
-            # that sends back what it read means to keep the stored one. The
-            # mask must never become the secret.
+            # System secrets are backend-owned cryptographic keys (session
+            # signing, master encryption key, compat JWT/file_id signing,
+            # legacy Plex encryption key). The settings read masks them, and
+            # the settings save must never overwrite or clear them regardless
+            # of the submitted value.
             continue
 
         if key in {"settings-discover-tmdb_access_token", "settings-discover-locale"}:

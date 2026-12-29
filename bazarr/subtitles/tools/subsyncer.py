@@ -23,9 +23,11 @@ from radarr.history import history_log_movie
 from sonarr.history import history_log
 from subtitles.processing import ProcessSubtitlesResult
 from subtitles.tools import alass_ffprobe_shim
+from subtitles.tools.alass_analysis import analyze_alass_output
 from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
     ENGINE_LABELS,
+    InMemorySubsyncFailureStore,
     OUTPUT_MODE_OVERWRITE,
     REASON_NO_USABLE_ENGINE,
     RESULT_FAILED,
@@ -168,6 +170,8 @@ class SubSyncer:
         self.progress_callback = None
         self.sync_result = None
         self.job_id = None
+        # Set when the sync belongs to a request that can be given up without stopping a job.
+        self.cancel = None
 
     def _report_progress(self, message, value, total):
         if self.progress_callback:
@@ -708,7 +712,8 @@ class SubSyncer:
         and timeout with process-group termination and guaranteed reaping.
         """
         job = jobs_queue.get_job(self.job_id) if self.job_id is not None else None
-        cancel_event = getattr(job, "cancel_event", None) or Event()
+        # The watcher also reads the job's own flag, so a stopped job is seen either way.
+        cancel_event = self.cancel or getattr(job, "cancel_event", None) or Event()
         if cancel_event.is_set() or (
             job is not None and getattr(job, "cancelled", False)
         ):
@@ -903,6 +908,8 @@ class SubSyncer:
                 check=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=1800,
                 env=self._alass_environment() if engine == "alass" else None,
             )
@@ -913,11 +920,30 @@ class SubSyncer:
             raise RuntimeError(
                 f"{engine} exited with code {exc.returncode}: {details}"
             ) from exc
-        return {
+        raw_result = {
             "stdout": completed.stdout,
             "stderr": completed.stderr,
             "returncode": completed.returncode,
         }
+        if engine == "alass":
+            metrics = analyze_alass_output(
+                self.srtin,
+                output_path,
+                stdout=completed.stdout or "",
+                stderr=completed.stderr or "",
+                no_fix_framerate=bool(no_fix_framerate),
+            )
+            if metrics:
+                logging.debug(
+                    "BAZARR alass measured %s: offset=%s, scale=%s, p90=%s, clamped=%s",
+                    self.srtin,
+                    metrics.get("offset_seconds"),
+                    metrics.get("framerate_scale_factor"),
+                    metrics.get("p90_offset_seconds"),
+                    metrics.get("clamped_to_zero_count"),
+                )
+                raw_result.update(metrics)
+        return raw_result
 
     def _alass_environment(self):
         """Environment for alass, pointing its ffprobe at our shim.
@@ -1210,7 +1236,10 @@ class SubSyncer:
         expected_source_version=None,
         before_overwrite=None,
         on_overwrite_version=None,
+        measure_only=False,
+        cancel=None,
     ):
+        self.cancel = cancel
         self.reference = video_path
         self.srtin = srt_path
         self.progress_callback = progress_callback
@@ -1317,7 +1346,11 @@ class SubSyncer:
             )
             return raw_result
 
-        runner = SubsyncEngineRunner()
+        runner = (
+            SubsyncEngineRunner(InMemorySubsyncFailureStore(), measure_only=True)
+            if measure_only
+            else SubsyncEngineRunner()
+        )
         owner_index = {}
         source_guard = {}
         cleanup_outputs = (
@@ -1432,7 +1465,9 @@ class SubSyncer:
             return self.sync_result
 
         if not self.sync_result.success:
-            logging.error(f"BAZARR unable to sync subtitles: {self.srtin}")  # noqa: G004
+            # A check that no engine could answer is a result for the caller, not an error.
+            if not measure_only:
+                logging.error(f"BAZARR unable to sync subtitles: {self.srtin}")  # noqa: G004
         elif write_history and (source is not None or sonarr_episode_id or radarr_id):
             for success_result in self.sync_result.successful_results:
                 self._log_sync_history(

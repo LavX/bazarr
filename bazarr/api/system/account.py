@@ -5,8 +5,9 @@ import time
 import logging
 import threading
 from collections import OrderedDict
+from functools import wraps
 
-from flask import session, request
+from flask import after_this_request, request, session
 from flask_restx import Resource, Namespace, reqparse
 
 from api.utils import authenticate
@@ -85,6 +86,19 @@ def _clear_failed_attempts(ip):
         _login_attempts.pop(ip, None)
 
 
+def _no_store_response(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        @after_this_request
+        def _set_cache_control(response):
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
 @api_ns_system_account.hide
 @api_ns_system_account.route("system/account")
 class SystemAccount(Resource):
@@ -99,6 +113,7 @@ class SystemAccount(Resource):
         "password", type=str, required=False, help="Bazarr password"
     )
 
+    @_no_store_response
     @api_ns_system_account.doc(parser=post_request_parser)
     @api_ns_system_account.response(204, "Success")
     @api_ns_system_account.response(400, "Unknown action")
@@ -186,6 +201,7 @@ class SystemAccountConfirm(Resource):
         "password", type=str, required=False, help="Bazarr password"
     )
 
+    @_no_store_response
     @authenticate
     @api_ns_system_account.doc(parser=post_request_parser)
     @api_ns_system_account.response(204, "Success")

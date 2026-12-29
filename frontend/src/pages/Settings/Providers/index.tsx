@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   Accordion,
   Anchor,
+  Box,
   Button,
   Stack,
   Tabs,
@@ -16,6 +17,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useProviderHubCatalog, useProviderHubProviders } from "@/apis/hooks";
+import { useFlareSolverrStatus } from "@/apis/hooks/providers";
 import type { ProviderHubInstallation } from "@/apis/raw/providerHub";
 import { isRemoving, summarizeUpdates } from "@/components/hub/utils";
 import {
@@ -38,14 +40,15 @@ import {
 import { antiCaptchaOption } from "@/pages/Settings/Providers/options";
 import { useSettingValue } from "@/pages/Settings/utilities/hooks";
 import { ProviderView } from "./components";
-import FlareSolverrIntegration from "./FlareSolverrIntegration";
+import FlareSolverrIntegration, {
+  flaresolverrSettingKey,
+} from "./FlareSolverrIntegration";
 import {
   AvailableInput,
   IntegrationList,
   ProviderInfo,
   ProviderList,
 } from "./list";
-import ProviderSandboxSetting from "./ProviderSandbox";
 import TmdbIntegration from "./TmdbIntegration";
 
 type TabKey = "my-providers" | "marketplace" | "updates" | "activity";
@@ -201,26 +204,6 @@ const EnabledProvidersSection: FunctionComponent<{
     Array.isArray(enabled) && enabled.length === 0 && !disabled?.length;
   return (
     <Stack gap="xs">
-      <Check
-        label="Provider Priority"
-        settingKey="settings-general-use_provider_priority"
-      />
-      <Message>
-        Query providers in priority order and stop when a subtitle meeting the
-        minimum score is found. When disabled, all providers are queried
-        simultaneously and the best result is selected.
-      </Message>
-      <Number
-        label="AI-translated subtitle penalty (%)"
-        settingKey="settings-general-ai_translated_score_penalty"
-        description="Percentage points taken off the score of AI-translated subtitles, so a human subtitle of similar quality wins. 0 turns it off. A penalty can push AI translations below your minimum score; they are then only downloaded from manual search."
-        min={0}
-        max={100}
-        step={1}
-        clampBehavior="strict"
-        allowDecimal={false}
-      />
-      <ProviderSandboxSetting />
       {isEmpty && (
         <Stack gap="xs" align="flex-start" py="xs">
           <MantineText fw={600}>No providers enabled</MantineText>
@@ -242,75 +225,221 @@ const EnabledProvidersSection: FunctionComponent<{
   );
 };
 
+const SearchBehaviorSection: FunctionComponent = () => (
+  <Stack gap="md">
+    <Stack gap="xs">
+      <Check
+        label="Provider Priority"
+        settingKey="settings-general-use_provider_priority"
+      />
+      <Message>
+        Query providers in priority order and stop when a subtitle meeting the
+        minimum score is found. When disabled, all providers are queried
+        simultaneously and the best result is selected.
+      </Message>
+    </Stack>
+    <Number
+      label="AI-translated subtitle penalty (%)"
+      settingKey="settings-general-ai_translated_score_penalty"
+      description="Percentage points taken off the score of AI-translated subtitles, so a human subtitle of similar quality wins. 0 turns it off. A penalty can push AI translations below your minimum score; they are then only downloaded from manual search."
+      min={0}
+      max={100}
+      step={1}
+      clampBehavior="strict"
+      allowDecimal={false}
+      styles={{ wrapper: { maxWidth: 140 } }}
+    />
+  </Stack>
+);
+
 const AntiCaptchaSection: FunctionComponent = () => (
   <Stack gap="xs">
     <Selector
       clearable
-      label={"Choose the anti-captcha provider you want to use"}
+      label="Choose the anti-captcha provider you want to use"
       placeholder="Select a provider"
       settingKey="settings-general-anti_captcha_provider"
       options={antiCaptchaOption}
+      styles={{ wrapper: { maxWidth: 360 } }}
     />
-    <CollapseBox
-      settingKey="settings-general-anti_captcha_provider"
-      on={(value) => value === "anti-captcha"}
-    >
-      <Password
-        label="Account Key"
-        settingKey="settings-anticaptcha-anti_captcha_key"
-      />
-      <Anchor href="http://getcaptchasolution.com/eixxo1rsnw">
-        Anti-Captcha.com
-      </Anchor>
-      <Message>Link to subscribe</Message>
-    </CollapseBox>
-    <CollapseBox
-      settingKey="settings-general-anti_captcha_provider"
-      on={(value) => value === "death-by-captcha"}
-    >
-      <Text label="Username" settingKey="settings-deathbycaptcha-username" />
-      <Password
-        label="Password"
-        settingKey="settings-deathbycaptcha-password"
-      />
-      <Anchor href="https://www.deathbycaptcha.com">DeathByCaptcha.com</Anchor>
-      <Message>Link to subscribe</Message>
-    </CollapseBox>
-    <CollapseBox
-      settingKey="settings-general-anti_captcha_provider"
-      on={(value) => value === "captchaai"}
-    >
-      <Password label="API Key" settingKey="settings-captchaai-captchaai_key" />
-      <Anchor href="https://captchaai.com">CaptchaAI.com</Anchor>
-      <Message>Link to subscribe</Message>
-    </CollapseBox>
-    <CollapseBox
-      settingKey="settings-general-anti_captcha_provider"
-      on={(value) => value === "2captcha"}
-    >
-      <Password
-        label="API Key"
-        settingKey="settings-twocaptcha-twocaptcha_key"
-      />
-      <Anchor href="https://2captcha.com">2Captcha.com</Anchor>
-      <Message>Link to subscribe</Message>
-    </CollapseBox>
+    <Box maw={460}>
+      <CollapseBox
+        settingKey="settings-general-anti_captcha_provider"
+        on={(value) => value === "anti-captcha"}
+      >
+        <Password
+          label="Account Key"
+          settingKey="settings-anticaptcha-anti_captcha_key"
+        />
+        <Anchor
+          href="https://anti-captcha.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Anti-Captcha.com
+        </Anchor>
+        <Message>Link to subscribe</Message>
+      </CollapseBox>
+      <CollapseBox
+        settingKey="settings-general-anti_captcha_provider"
+        on={(value) => value === "death-by-captcha"}
+      >
+        <Text label="Username" settingKey="settings-deathbycaptcha-username" />
+        <Password
+          label="Password"
+          settingKey="settings-deathbycaptcha-password"
+        />
+        <Anchor
+          href="https://www.deathbycaptcha.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          DeathByCaptcha.com
+        </Anchor>
+        <Message>Link to subscribe</Message>
+      </CollapseBox>
+      <CollapseBox
+        settingKey="settings-general-anti_captcha_provider"
+        on={(value) => value === "captchaai"}
+      >
+        <Password
+          label="API Key"
+          settingKey="settings-captchaai-captchaai_key"
+        />
+        <Anchor
+          href="https://captchaai.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          CaptchaAI.com
+        </Anchor>
+        <Message>Link to subscribe</Message>
+      </CollapseBox>
+      <CollapseBox
+        settingKey="settings-general-anti_captcha_provider"
+        on={(value) => value === "2captcha"}
+      >
+        <Password
+          label="API Key"
+          settingKey="settings-twocaptcha-twocaptcha_key"
+        />
+        <Anchor
+          href="https://2captcha.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          2Captcha.com
+        </Anchor>
+        <Message>Link to subscribe</Message>
+      </CollapseBox>
+    </Box>
   </Stack>
 );
 
-const IntegrationsSection: FunctionComponent = () => (
+const ChallengeSolversSection: FunctionComponent = () => {
+  const flareUrl = useSettingValue<string>(flaresolverrSettingKey);
+  const flareStatus = useFlareSolverrStatus();
+  const antiCaptchaValue = useSettingValue<string>(
+    "settings-general-anti_captcha_provider",
+  );
+
+  const typedFlareUrl = (flareUrl ?? "").trim();
+  const flareStatusLabel =
+    typedFlareUrl.length > 0
+      ? "Configured"
+      : flareStatus.data?.source === "env"
+        ? "From environment"
+        : null;
+
+  const antiCaptchaLabel =
+    antiCaptchaOption.find((option) => option.value === antiCaptchaValue)
+      ?.label ?? null;
+
+  return (
+    <Accordion variant="default">
+      <Accordion.Item value="flaresolverr">
+        <Accordion.Control>
+          <span
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              paddingRight: 8,
+              width: "100%",
+              minWidth: 0,
+            }}
+          >
+            <span>FlareSolverr</span>
+            {flareStatusLabel && (
+              <MantineText
+                component="span"
+                size="xs"
+                c="var(--bz-text-tertiary)"
+                fw={400}
+                style={{
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {flareStatusLabel}
+              </MantineText>
+            )}
+          </span>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <FlareSolverrIntegration />
+        </Accordion.Panel>
+      </Accordion.Item>
+      <Accordion.Item value="anti-captcha">
+        <Accordion.Control>
+          <span
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              paddingRight: 8,
+              width: "100%",
+              minWidth: 0,
+            }}
+          >
+            <span>Anti-captcha</span>
+            {antiCaptchaLabel && (
+              <MantineText
+                component="span"
+                size="xs"
+                c="var(--bz-text-tertiary)"
+                fw={400}
+                style={{
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {antiCaptchaLabel}
+              </MantineText>
+            )}
+          </span>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <AntiCaptchaSection />
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+};
+
+const MetadataIntegrationsSection: FunctionComponent = () => (
   <Stack gap="md">
-    <Accordion id="metadata" variant="default" style={{ scrollMarginTop: 100 }}>
+    <Accordion variant="default" maw={720}>
       <Accordion.Item value="tmdb">
         <Accordion.Control>TMDB</Accordion.Control>
         <Accordion.Panel>
           <TmdbIntegration />
-        </Accordion.Panel>
-      </Accordion.Item>
-      <Accordion.Item value="flaresolverr">
-        <Accordion.Control>FlareSolverr</Accordion.Control>
-        <Accordion.Panel>
-          <FlareSolverrIntegration />
         </Accordion.Panel>
       </Accordion.Item>
       <Accordion.Item value="omdb">
@@ -448,8 +577,9 @@ const SettingsProvidersView: FunctionComponent = () => {
                 onBrowseMarketplace={() => setTab("marketplace")}
               />
             }
-            antiCaptcha={<AntiCaptchaSection />}
-            integrations={<IntegrationsSection />}
+            searchBehavior={<SearchBehaviorSection />}
+            challengeSolvers={<ChallengeSolversSection />}
+            metadataIntegrations={<MetadataIntegrationsSection />}
           />
         </Tabs.Panel>
 

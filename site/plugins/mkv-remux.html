@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MKV Subtitle Remux - Bazarr+ Plugins</title>
+  <meta name="description" content="Official MKV Subtitle Remux plugin v0.1.1 for Bazarr+. Add an external subtitle to its MKV file as a track with mkvmerge or ffmpeg, without re-encoding video or audio.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/mkv-remux.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MKV Subtitle Remux - Bazarr+ Plugins">
+  <meta property="og:description" content="Add an external subtitle to its MKV file as a track, without re-encoding video or audio.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/mkv-remux.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ MKV Subtitle Remux plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MKV Subtitle Remux - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Add an external subtitle to its MKV file as a track, without re-encoding video or audio.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "MKV Subtitle Remux",
+        "item": "https://lavx.github.io/bazarr/plugins/mkv-remux.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "MKV Subtitle Remux Plugin",
+    "description": "Add an external subtitle to its MKV file as a track, without re-encoding video or audio.",
+    "url": "https://lavx.github.io/bazarr/plugins/mkv-remux.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>MKV Subtitle Remux</span>
+    </nav>
+    <h1>MKV Subtitle Remux <span class="badge-new" aria-label="Version 0.1.1">v0.1.1</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Adds an external subtitle to its MKV file as a track, so players that ignore separate subtitle files can still show it. Video and audio are copied, not re-encoded.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Post-Processor (<code>bazarr.post_processor.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.1</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker (no external packages)</dd></div>
+        <div><dt>Permissions</dt><dd><code>binaries</code>, <code>media_read</code>, <code>media_write</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/mkv_remux" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="../guides/subtitle-processing.html">Guide: Subtitle Processing</a>
+      </div>
+
+      <div class="note note-warning">
+        <strong>This plugin changes your video files.</strong> The file size and hash change after a remux. Try it on one file first, and expect Sonarr, Radarr, or a torrent client to see a different file.
+      </div>
+
+      <h2 id="how-it-works">How it works</h2>
+      <p>Install <strong>MKV Subtitle Remux</strong> from <strong>Plugin Hub &gt; Marketplace</strong>. Then choose <strong>Remux into MKV</strong> for a subtitle, or turn on <strong>Run Automatically on Download</strong>.</p>
+      <ol class="steps">
+        <li>The plugin checks the MKV and the free space in its folder. It needs room for a full second copy of the video plus a margin.</li>
+        <li>It writes the new MKV to a temporary file in the same folder.</li>
+        <li>It verifies the new file, then replaces the original in one step.</li>
+      </ol>
+      <p>If the remux fails, times out, or is cancelled before the last step, the original file stays as it was.</p>
+
+      <h2 id="supported-files">Supported files</h2>
+      <ul>
+        <li><strong>Subtitles:</strong> SRT, ASS, SSA, and VTT.</li>
+        <li><strong>Video:</strong> MKV only. Other files are skipped and left untouched. Symlinked videos are refused.</li>
+        <li><strong>Tools:</strong> <code>mkvmerge</code>, or <code>ffmpeg</code> with <code>ffprobe</code>. The Bazarr+ Docker image includes <code>ffmpeg</code>.</li>
+      </ul>
+
+      <h2 id="configuration">Configuration</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Muxer Engine</strong></td><td>Auto</td><td>Uses <code>mkvmerge</code> when it is installed, otherwise <code>ffmpeg</code>. You can also require one of them.</td></tr>
+            <tr><td><strong>mkvmerge Path / ffmpeg Path</strong></td><td><code>mkvmerge</code> / <code>ffmpeg</code></td><td>Name on PATH or full path. <code>ffprobe</code> is found next to <code>ffmpeg</code> or on PATH.</td></tr>
+            <tr><td><strong>Remux Timeout</strong></td><td>600 seconds</td><td>Limit for one file, from 30 to 7200 seconds. Raise it for large files on slow disks. Bazarr+ stops a manual remux after 60 minutes and an automatic one after 30 minutes, whatever this is set to.</td></tr>
+            <tr><td><strong>Duplicate Track Policy</strong></td><td>Skip</td><td>What to do when the MKV already has a track with the same language, forced, and hearing-impaired flags: skip, replace, or append.</td></tr>
+            <tr><td><strong>Set Default Track Flag</strong></td><td>Off</td><td>Marks the new track as the default subtitle track.</td></tr>
+            <tr><td><strong>Track Title</strong></td><td>Empty</td><td>Optional title. Supports <code>{lang}</code>, <code>{lang_iso}</code>, <code>{forced}</code>, and <code>{hi}</code>.</td></tr>
+            <tr><td><strong>Remove Sidecar Subtitle After Remux</strong></td><td>Off</td><td>Deletes the external subtitle after the new MKV is verified and in place.</td></tr>
+            <tr><td><strong>Free Space Margin</strong></td><td>64 MiB / 5%</td><td>Extra free space to require. The larger of the two values applies.</td></tr>
+            <tr><td><strong>Run Automatically on Download</strong></td><td>Off</td><td>Remuxes after a download or upgrade. You can limit it by language, media type, and score, and skip generated, manual, or upgraded subtitles.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Correct the subtitle before you add it to the video.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/subtitle-processing.html">
+          <strong>Guide: Subtitle Processing</strong>
+          <span>Sync, OCR, embedded track tools, and post-processing in Bazarr+.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="workflow.html">&larr; Subtitle Workflows</a>
+        <a href="whisper.html">WhisperAI &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

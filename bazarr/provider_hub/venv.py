@@ -233,7 +233,15 @@ def _validated_below(
 ) -> Path | None:
     if has_parent_reference(path):
         return None
-    candidate = Path(os.path.abspath(path))
+    candidate_str = os.path.abspath(path)
+    hub_abs = os.path.abspath(root)
+    hub_real = os.path.realpath(root)
+    if not (
+        candidate_str.startswith(hub_abs + os.sep)
+        or candidate_str.startswith(hub_real + os.sep)
+    ):
+        return None
+    candidate = Path(candidate_str)
     hub = Path(path_key(root))
     for base in (Path(os.path.abspath(root)), hub):
         try:
@@ -506,18 +514,15 @@ def _link_target_trusted(env_dir: Path, python_path: Path) -> bool:
     ``/bin``). A hop that detours through anywhere else is refused even if the
     chain comes back, because that place can be repointed after the check.
     """
-    env_roots = {Path(os.path.realpath(env_dir)), Path(os.path.abspath(env_dir))}
-    host_roots = set()
+    env_real = os.path.realpath(env_dir)
+    env_abs = os.path.abspath(env_dir)
+    env_real_path = Path(env_real)
+    env_roots = {env_real_path, Path(env_abs)}
+    host_root_strs: set[str] = set()
     for prefix in {sys.base_prefix, sys.base_exec_prefix}:
         if prefix:
-            host_roots.add(Path(os.path.realpath(prefix)))
-            host_roots.add(Path(os.path.abspath(prefix)))
-
-    def trusted(path: Path) -> bool:
-        if any(path.is_relative_to(root) for root in env_roots | host_roots):
-            return True
-        real = Path(os.path.realpath(path))
-        return any(real.is_relative_to(root) for root in host_roots)
+            host_root_strs.add(os.path.realpath(prefix))
+            host_root_strs.add(os.path.abspath(prefix))
 
     def real_below_the_environment(path: Path) -> bool:
         """No directory between the environment and ``path`` is a symlink (the last component is the hop itself)."""
@@ -526,7 +531,7 @@ def _link_target_trusted(env_dir: Path, python_path: Path) -> bool:
                 parts = path.relative_to(root).parts
                 break
         else:
-            return True  # in the host tree, which is trusted as a whole
+            return False
         current = root
         for part in parts[:-1]:
             current = current / part
@@ -539,21 +544,43 @@ def _link_target_trusted(env_dir: Path, python_path: Path) -> bool:
                 return False
         return True
 
-    current = Path(os.path.abspath(python_path))
+    current_str = os.path.abspath(python_path)
     for _ in range(40):
+        current = Path(current_str)
         # A directory link inside the environment would carry a hop outside
         # while every name on the way still reads as the environment's own.
         if not real_below_the_environment(current):
             return False
-        if not os.path.islink(current):
+        # Re-anchor the parent directory via realpath after verifying no symlinked
+        # directories exist below env_dir, and enforce explicit containment under env_real.
+        parent_real = os.path.realpath(os.path.dirname(current_str))
+        name = os.path.basename(current_str)
+        if not name or name in (".", ".."):
+            return False
+        safe_current = os.path.join(parent_real, name)
+        if not (
+            safe_current.startswith(env_real + os.sep)
+            and Path(safe_current).is_relative_to(env_real_path)
+        ):
+            return False
+        if not os.path.islink(safe_current):
             return True
-        link = os.readlink(current)
+        link = os.readlink(safe_current)
         if has_parent_reference(link):
             return False
-        target = Path(os.path.abspath(os.path.join(os.path.dirname(current), link)))
-        if not trusted(target):
+        target_str = os.path.abspath(os.path.join(os.path.dirname(safe_current), link))
+        target = Path(target_str)
+        if any(target.is_relative_to(root) for root in env_roots):
+            current_str = target_str
+            continue
+        real_target_str = os.path.realpath(target_str)
+        if not any(
+            real_target_str.startswith(root_str + os.sep)
+            and Path(real_target_str).is_relative_to(Path(root_str))
+            for root_str in host_root_strs
+        ):
             return False
-        current = target
+        return not os.path.islink(real_target_str)
     return False
 
 
@@ -572,9 +599,17 @@ def validated_interpreter(
     """
     if has_parent_reference(python_path):
         return None
-    interpreter = Path(os.path.abspath(python_path))
-    env_dir = interpreter.parent.parent
-    if validated_hub_path(root, env_dir) is None:
+    interpreter_str = os.path.abspath(python_path)
+    hub_abs = os.path.abspath(root)
+    hub_real = os.path.realpath(root)
+    if not (
+        interpreter_str.startswith(hub_abs + os.sep)
+        or interpreter_str.startswith(hub_real + os.sep)
+    ):
+        return None
+    interpreter = Path(interpreter_str)
+    env_dir = validated_hub_path(root, interpreter.parent.parent)
+    if env_dir is None:
         return None
     try:
         if not stat.S_ISDIR(os.lstat(interpreter.parent).st_mode):

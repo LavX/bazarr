@@ -25,6 +25,7 @@ import {
 import api from "@/apis/raw";
 import { StatusBadge } from "@/components/hub/StatusBadge";
 import type { HarnessName } from "@/types/translation";
+import { safeHttpUrl } from "@/utilities/url";
 import { HARNESS_LABELS, harnessAuthLabel } from "./model";
 
 const MANAGED_SERVICES_GUIDE =
@@ -296,6 +297,8 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
     }
   };
 
+  const safeAuthUrl = safeHttpUrl(authSession?.url);
+
   const primaryLoginLabel =
     harness === "codex"
       ? "Sign in with ChatGPT"
@@ -493,9 +496,9 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
               <Stack gap="xs">
                 <Text size="sm">
                   1. Open{" "}
-                  {authSession.url ? (
+                  {safeAuthUrl ? (
                     <Anchor
-                      href={authSession.url}
+                      href={safeAuthUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -533,13 +536,13 @@ const HarnessAuthSection: FunctionComponent<HarnessAuthSectionProps> = ({
             ) : (
               <Text size="sm">
                 Open{" "}
-                {authSession.url ? (
+                {safeAuthUrl ? (
                   <Anchor
-                    href={authSession.url}
+                    href={safeAuthUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    {authSession.url}
+                    {safeAuthUrl}
                   </Anchor>
                 ) : (
                   "the verification link"

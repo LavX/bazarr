@@ -1,4 +1,5 @@
 /* eslint-disable camelcase */
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { customRender, screen, within } from "@/tests";
@@ -274,11 +275,40 @@ describe("score and provider of a subtitle file", () => {
     expect(await within(row).findByText("65%")).toBeInTheDocument();
   });
 
+  it("shows a translation's configured score without showing a provider", async () => {
+    const row = await rowFor([
+      record(6, 2, { score: "50.0%", provider: undefined }),
+      download,
+    ]);
+
+    expect(within(row).getByText("50.0%")).toBeInTheDocument();
+    expect(within(row).queryByText("81.0%")).not.toBeInTheDocument();
+    expect(within(row).queryByText("opensubtitles")).not.toBeInTheDocument();
+  });
+
+  it("shows a translation's zero score when recorded", async () => {
+    const row = await rowFor([
+      record(6, 2, { score: "0.0%", provider: undefined }),
+      download,
+    ]);
+
+    expect(within(row).getByText("0.0%")).toBeInTheDocument();
+    expect(within(row).queryByText("81.0%")).not.toBeInTheDocument();
+  });
+
   it("does not score a translation at the local score", async () => {
     withLocalScore(65);
     const row = await rowFor([record(6, 2, { score: undefined })]);
 
     await within(row).findByText("Test Movie.en.srt");
+    expect(within(row).queryByText("65%")).not.toBeInTheDocument();
+  });
+
+  it("shows a translation's own score instead of the local score", async () => {
+    withLocalScore(65);
+    const row = await rowFor([record(6, 2, { score: "50.0%" })]);
+
+    expect(await within(row).findByText("50.0%")).toBeInTheDocument();
     expect(within(row).queryByText("65%")).not.toBeInTheDocument();
   });
 
@@ -297,5 +327,93 @@ describe("score and provider of a subtitle file", () => {
 
     await screen.findAllByRole("row");
     expect(screen.queryByText("65%")).not.toBeInTheDocument();
+  });
+
+  it("wires missing-subtitle manual search, transcribe, and upload actions", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: { theme: "auto" },
+          auth: {},
+        }),
+      ),
+      http.get("/api/plugins/catalog", () => HttpResponse.json({ data: [] })),
+      http.get("/api/plugins", () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: "whisper",
+              enabled: true,
+              capabilities: ["subtitle.transcribe"],
+            },
+          ],
+        }),
+      ),
+      http.get("/api/providers/movies", () => HttpResponse.json({ data: [] })),
+    );
+    customRender(
+      <Table
+        movie={{
+          ...movie,
+          profileId: 1,
+          subtitles: [
+            {
+              ...english,
+              path: "/movies/Test Movie (2024)/Test Movie.en.srt",
+            },
+          ],
+          missing_subtitles: [
+            {
+              code2: "hu",
+              name: "Hungarian",
+              hi: false,
+              forced: false,
+              path: null,
+            },
+          ],
+        }}
+        history={[]}
+      />,
+    );
+
+    const missingRow = await screen.findByRole("row", { name: /HU/i });
+    const openMissingMenu = async () => {
+      await user.click(within(missingRow).getByLabelText("Subtitle Actions"));
+    };
+
+    await openMissingMenu();
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Manual Search...",
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await openMissingMenu();
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Transcribe with WhisperAI...",
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await openMissingMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Upload...", hidden: true }),
+    );
+    const uploadDialog = await screen.findByRole("dialog", {
+      name: "Upload Subtitles",
+    });
+    expect(uploadDialog).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(
+      screen.getByRole("dialog", { name: "Upload Subtitles" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
   });
 });

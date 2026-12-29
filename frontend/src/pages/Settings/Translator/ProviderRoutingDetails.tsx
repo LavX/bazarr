@@ -43,6 +43,7 @@ function CustomProviders() {
         {
           signal,
           credentials: "omit",
+          referrerPolicy: "no-referrer",
         },
       );
       if (!response.ok) throw new Error("Provider metadata unavailable");

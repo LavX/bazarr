@@ -14,6 +14,7 @@ from subzero.language import Language
 from provider_hub import protocol, registry, worker_runner
 from provider_hub.worker import RequestNotAdmitted
 from subliminal_patch import core, core_persistent
+from subliminal_patch.exceptions import SubtitleCandidateRejected
 from subliminal_patch.providers.utils import (
     get_archive_from_bytes,
     get_subtitle_from_archive,
@@ -42,7 +43,7 @@ def archive_payload(names, **extra):
     }
 
 
-def formatted_archive_payload(kind, members, **extra):
+def formatted_archive_payload(kind, members, *, rar_mode=0o100644, **extra):
     if kind == "zip":
         return archive_payload(members, **extra)
     buffer = io.BytesIO()
@@ -68,7 +69,7 @@ def formatted_archive_payload(kind, members, **extra):
                 20,
                 0x30,
                 len(encoded),
-                0o100644,
+                rar_mode,
             )
             buffer.write(block(0x74, 0x8000, header + encoded) + content)
         buffer.write(block(0x7B, 0, b""))
@@ -79,6 +80,28 @@ def formatted_archive_payload(kind, members, **extra):
         with py7zr.SevenZipFile(buffer, "w") as archive:
             for name, content in members.items():
                 archive.writestr(content, name)
+    body = buffer.getvalue()
+    return {
+        "archive_b64": base64.b64encode(body).decode("ascii"),
+        "archive_sha256": hashlib.sha256(body).hexdigest(),
+        "episode": 1,
+        **extra,
+    }
+
+
+def symlink_archive_payload(
+    kind, name="Show.S03E01.srt", target=b"private-target", **extra
+):
+    if kind == "rar":
+        return formatted_archive_payload(
+            "rar", {name: target}, rar_mode=(stat.S_IFLNK | 0o777), **extra
+        )
+    assert kind == "zip"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        member = zipfile.ZipInfo(name)
+        member.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(member, target)
     body = buffer.getvalue()
     return {
         "archive_b64": base64.b64encode(body).decode("ascii"),
@@ -141,7 +164,12 @@ def test_disk_extracted_seven_zip_rejects_all_colon_entries_before_read(
         "read",
         lambda *a: pytest.fail("unsafe member was read"),
     )
-    with pytest.raises(protocol.WorkerProtocolError, match="unsafe path"):
+    expected_exc = (
+        protocol.WorkerProtocolError
+        if mode == "pin" and colon_subtitle
+        else SubtitleCandidateRejected
+    )
+    with pytest.raises(expected_exc, match="unsafe path"):
         protocol.worker_download_to_content(
             candidate(), payload, select_member_cb=selector
         )
@@ -171,12 +199,13 @@ def test_disk_extracted_seven_zip_without_colons_still_downloads(mode):
         "C:unsafe.srt",
         "../unsafe.srt",
         "/unsafe.srt",
+        "\\unsafe.srt",
         "nested/../unsafe.srt",
         "\\\\server\\unsafe.srt",
     ],
 )
 def test_streamed_archives_keep_drive_absolute_and_traversal_guards(kind, name):
-    with pytest.raises(protocol.WorkerProtocolError, match="unsafe path"):
+    with pytest.raises(SubtitleCandidateRejected, match="unsafe path"):
         protocol.worker_download_to_content(
             candidate(), formatted_archive_payload(kind, {name: SRT})
         )
@@ -981,11 +1010,13 @@ def test_runner_does_not_turn_malformed_selector_into_candidate_rejection(respon
         archive_payload(["valid.srt"], archive_sha256="0" * 64),
         {"archive_b64": base64.b64encode(b"invalid archive").decode("ascii")},
         archive_payload(["valid.srt"], member=[]),
+        archive_payload(["valid.srt"], member="../unsafe.srt"),
+        archive_payload(["valid.srt"], member="/absolute.srt"),
+        archive_payload(["../unsafe.srt"], member="../unsafe.srt"),
+        symlink_archive_payload("zip", member="../unsafe.srt"),
         archive_payload(["valid.srt"], episode="1"),
         archive_payload(["valid.srt"], first_subtitle="yes"),
         archive_payload(["valid.srt"], select_member=True),
-        archive_payload(["../unsafe.srt"]),
-        archive_payload(["/absolute.srt"]),
     ],
 )
 def test_protocol_integrity_and_unsafe_payloads_still_discard_provider(
@@ -997,33 +1028,179 @@ def test_protocol_integrity_and_unsafe_payloads_still_discard_provider(
     assert pool.discarded_providers == {"fixture"}
 
 
-def test_archive_bomb_is_not_an_ordinary_candidate_rejection(monkeypatch):
-    monkeypatch.setattr(protocol, "_MAX_MEMBER_BYTES", 1)
-    pool, downloads, throttled = pool_for(
-        monkeypatch, archive_payload(["wrong.S03E03.srt"])
-    )
-    assert pool.download_subtitle(candidate()) is False
-    assert len(downloads) == len(throttled) == 1
-    assert pool.discarded_providers == {"fixture"}
+@pytest.mark.parametrize(
+    "payload,expected_reason",
+    [
+        (formatted_archive_payload("zip", {"../unsafe.srt": SRT}), "unsafe path"),
+        (formatted_archive_payload("zip", {"/absolute.srt": SRT}), "unsafe path"),
+        (formatted_archive_payload("zip", {"C:/drive.srt": SRT}), "unsafe path"),
+        (formatted_archive_payload("rar", {"../unsafe.srt": SRT}), "unsafe path"),
+        (formatted_archive_payload("rar", {"\\leading.srt": SRT}), "unsafe path"),
+        (symlink_archive_payload("zip"), "symbolic link"),
+        (symlink_archive_payload("rar"), "symbolic link"),
+        (archive_payload([]), "No usable subtitle member"),
+        (
+            {
+                "archive_b64": base64.b64encode(b"PK\x03\x04" + b"\x00" * 30).decode(
+                    "ascii"
+                ),
+                "episode": 1,
+            },
+            "Unreadable or corrupt subtitle archive",
+        ),
+        (
+            {
+                "archive_b64": base64.b64encode(b"7z\xbc\xaf\x27\x1ctruncated").decode(
+                    "ascii"
+                ),
+                "episode": 1,
+            },
+            "Unreadable or corrupt subtitle archive",
+        ),
+    ],
+)
+def test_unsafe_or_defective_archive_content_rejects_candidate_without_throttling(
+    monkeypatch, payload, expected_reason
+):
+    pool, downloads, throttled = pool_for(monkeypatch, payload)
+    rejected, accepted = candidate("bad-archive"), candidate("good-archive")
+
+    assert pool.download_subtitle(rejected) is False
+    assert rejected.content is None
+    assert expected_reason in getattr(rejected, "rejected_reason", "")
+    assert pool.download_subtitle(accepted) is True
+    assert accepted.content == SRT
+    assert downloads == [rejected, accepted]
+    assert throttled == []
+    assert pool.discarded_providers == set()
 
 
-def test_unsafe_link_is_checked_before_language_or_episode_rejection(monkeypatch):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        member = zipfile.ZipInfo("Show.S03E03.srt")
-        member.external_attr = (stat.S_IFLNK | 0o777) << 16
-        archive.writestr(member, "private-target")
-    payload = {
-        "archive_b64": base64.b64encode(buffer.getvalue()).decode("ascii"),
-        "episode": 1,
-        "select_member": True,
-    }
-    pool, _, throttled = pool_for(
-        monkeypatch, payload, lambda names: {"decision": "reject"}
-    )
-    assert pool.download_subtitle(candidate()) is False
-    assert len(throttled) == 1
-    assert pool.discarded_providers == {"fixture"}
+@pytest.mark.parametrize(
+    "limit_attr,limit_value,members,expected_reason",
+    [
+        (
+            "_MAX_MEMBER_BYTES",
+            1,
+            ["wrong.S03E03.srt"],
+            "member exceeds the size limit",
+        ),
+        (
+            "_MAX_ARCHIVE_TOTAL_BYTES",
+            len(SRT) + 1,
+            ["a.srt", "b.srt"],
+            "decompresses past the size limit",
+        ),
+        (
+            "_MAX_ARCHIVE_MEMBERS",
+            1,
+            ["a.srt", "b.srt"],
+            "too many members",
+        ),
+    ],
+)
+def test_archive_size_and_count_guards_reject_candidate_without_throttling(
+    monkeypatch, limit_attr, limit_value, members, expected_reason
+):
+    original_limit = getattr(protocol, limit_attr)
+    monkeypatch.setattr(protocol, limit_attr, limit_value)
+    pool, downloads, throttled = pool_for(monkeypatch, archive_payload(members))
+    rejected, accepted = candidate("oversized"), candidate("clean")
+
+    assert pool.download_subtitle(rejected) is False
+    assert rejected.content is None
+    assert expected_reason in getattr(rejected, "rejected_reason", "")
+    assert throttled == []
+    assert pool.discarded_providers == set()
+    # Restore only the size/count cap so the follow-up clean archive from the same provider succeeds.
+    monkeypatch.setattr(protocol, limit_attr, original_limit)
+    assert pool.download_subtitle(accepted) is True
+    assert accepted.content == SRT
+    assert downloads == [rejected, accepted]
+
+
+def test_excessive_member_count_rejection_does_not_materialize_namelist(monkeypatch):
+    class CountBombArchive:
+        def infolist(self):
+            return [SimpleNamespace(file_size=1) for _ in range(10)]
+
+        def namelist(self):
+            pytest.fail("namelist() must not run when member count exceeds cap")
+
+    monkeypatch.setattr(protocol, "_MAX_ARCHIVE_MEMBERS", 3)
+    with pytest.raises(SubtitleCandidateRejected, match="too many members") as exc:
+        protocol._guard_archive_members(CountBombArchive(), subtitle=candidate())
+    assert "members=[]" in str(exc.value)
+
+
+@pytest.mark.parametrize("member_name", ["", "sub\x00.srt", "../escape.srt"])
+def test_guard_archive_members_rejects_empty_and_null_byte_names(member_name):
+    class FakeArchive:
+        def infolist(self):
+            return [SimpleNamespace(file_size=10)]
+
+        def namelist(self):
+            return [member_name]
+
+    with pytest.raises(SubtitleCandidateRejected):
+        protocol._guard_archive_members(FakeArchive(), subtitle=candidate())
+
+
+def test_guard_archive_members_rejects_seven_zip_style_bool_symlink():
+    class FakeSevenZipArchive:
+        def infolist(self):
+            return [SimpleNamespace(is_symlink=True, uncompressed=10)]
+
+        def namelist(self):
+            return ["link.srt"]
+
+        def read(self, name):
+            pytest.fail("read() must not run after symlink detection")
+
+    with pytest.raises(SubtitleCandidateRejected, match="symbolic link"):
+        protocol._guard_archive_members(FakeSevenZipArchive(), subtitle=candidate())
+
+
+@pytest.mark.parametrize("kind", ["zip", "rar"])
+def test_unsafe_link_is_checked_before_language_or_episode_rejection(monkeypatch, kind):
+    payload = symlink_archive_payload(kind, name="Show.S03E03.srt", select_member=True)
+    selector_calls = []
+
+    def selector(names):
+        selector_calls.append(names)
+        return {"decision": "reject"}
+
+    pool, downloads, throttled = pool_for(monkeypatch, payload, selector)
+    rejected, accepted = candidate("symlink-first"), candidate("clean-second")
+
+    assert pool.download_subtitle(rejected) is False
+    assert selector_calls == []
+    assert rejected.content is None
+    assert "symbolic link" in getattr(rejected, "rejected_reason", "")
+    assert throttled == []
+    assert pool.discarded_providers == set()
+    assert pool.download_subtitle(accepted) is True
+    assert accepted.content == SRT
+    assert downloads == [rejected, accepted]
+
+
+def test_unsafe_path_rejection_diagnostic_redacts_directories_and_drives():
+    with pytest.raises(SubtitleCandidateRejected) as exc:
+        protocol.worker_download_to_content(
+            candidate("secret-cand"),
+            formatted_archive_payload(
+                "zip",
+                {
+                    "../../../../etc/secret_dir/passwd": SRT,
+                    "C:\\Users\\alice\\private.srt": SRT,
+                },
+            ),
+        )
+    message = str(exc.value)
+    assert "unsafe path" in message
+    assert "secret_dir" not in message
+    assert "Users" not in message
+    assert "C:" not in message
+    assert ".." not in message
 
 
 def test_rejection_diagnostic_is_bounded_and_excludes_paths_urls_and_contents(
@@ -1181,6 +1358,28 @@ def test_selection_loop_keeps_absolute_context_after_rejected_archive(
             archive_payload(["Show.S03E03.srt"], select_member=True),
             lambda members: {"decision": "defer"},
         ),
+        (formatted_archive_payload("zip", {"../unsafe.srt": SRT}), None),
+        (formatted_archive_payload("rar", {"/absolute.srt": SRT}), None),
+        (symlink_archive_payload("zip"), None),
+        (symlink_archive_payload("rar"), None),
+        (
+            {
+                "archive_b64": base64.b64encode(b"PK\x03\x04" + b"\x00" * 30).decode(
+                    "ascii"
+                ),
+                "episode": 1,
+            },
+            None,
+        ),
+        (
+            {
+                "archive_b64": base64.b64encode(b"7z\xbc\xaf\x27\x1ctruncated").decode(
+                    "ascii"
+                ),
+                "episode": 1,
+            },
+            None,
+        ),
     ],
 )
 def test_selection_loop_continues_after_archive_rejection(
@@ -1259,7 +1458,8 @@ def test_single_subtitle_selection_continues_after_invalid_subtitle_content(
             lambda members: {"decision": "unknown"},
         ),
         (archive_payload(["Show.S03E01.srt"], archive_sha256="0" * 64), None),
-        (archive_payload(["../unsafe.srt"]), None),
+        (archive_payload(["Show.S03E01.srt"], member="../unsafe.srt"), None),
+        (archive_payload(["../unsafe.srt"], member="../unsafe.srt"), None),
     ],
 )
 def test_single_subtitle_selection_preserves_provider_failure_boundary(
@@ -1326,3 +1526,199 @@ def test_existing_language_is_excluded_from_the_caller_search(monkeypatch):
     assert result == downloads == [accepted]
     assert listed_languages == [{Language("fra")}]
     assert not throttled and not pool.discarded_providers
+
+
+def test_language_from_payload_wraps_unsupported_language_as_protocol_error():
+    with pytest.raises(protocol.WorkerProtocolError, match="unsupported candidate"):
+        protocol.language_from_payload({"alpha3": "zzz"})
+    with pytest.raises(protocol.WorkerProtocolError, match="unsupported candidate"):
+        protocol.language_from_payload({"alpha3": "eng", "country_alpha2": "INVALID"})
+
+
+def test_schema1_list_subtitles_skips_malformed_candidates_when_valid_exist(caplog):
+    from provider_hub.worker import WorkerResult
+
+    class StubWorker:
+        def request(self, op, payload, timeout=None, **kwargs):
+            assert op == "search"
+            return WorkerResult(
+                ok=True,
+                payload={
+                    "candidates": [
+                        {
+                            "id": "good-1",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 1},
+                        },
+                        {
+                            "id": "",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 2},
+                        },
+                        {
+                            "id": "bad-lang",
+                            "language": {"alpha3": "zzz"},
+                            "provider_payload": {"file": 3},
+                        },
+                        "not-a-dict",
+                        {
+                            "id": "good-2",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 4},
+                        },
+                    ]
+                },
+                events=[],
+            )
+
+        def stop(self):
+            pass
+
+    class Proxy(registry.HubProxyProvider):
+        provider_name = "fixture"
+        languages = {Language("eng")}
+
+        def __init__(self):
+            super().__init__(worker_client=StubWorker())
+
+    video = core.Episode("/fixtures/Show.S03E01.mkv", "Show", 3, 1)
+    with caplog.at_level(logging.WARNING, logger="provider_hub.registry"):
+        listed = Proxy().list_subtitles(video, {Language("eng")})
+
+    assert [sub.worker_id for sub in listed] == ["good-1", "good-2"]
+    assert any(
+        "skipped 3 malformed candidate(s)" in rec.getMessage() for rec in caplog.records
+    )
+
+
+def test_schema1_list_subtitles_raises_when_all_candidates_are_malformed():
+    from provider_hub.worker import WorkerResult
+
+    class StubWorker:
+        def request(self, op, payload, timeout=None, **kwargs):
+            return WorkerResult(
+                ok=True,
+                payload={
+                    "candidates": [
+                        {
+                            "id": "",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 1},
+                        },
+                        {
+                            "id": "bad-lang",
+                            "language": {"alpha3": "zzz"},
+                            "provider_payload": {"file": 2},
+                        },
+                    ]
+                },
+                events=[],
+            )
+
+        def stop(self):
+            pass
+
+    class Proxy(registry.HubProxyProvider):
+        provider_name = "fixture"
+        languages = {Language("eng")}
+
+        def __init__(self):
+            super().__init__(worker_client=StubWorker())
+
+    video = core.Episode("/fixtures/Show.S03E01.mkv", "Show", 3, 1)
+    with pytest.raises(protocol.WorkerProtocolError, match="candidate.id is required"):
+        Proxy().list_subtitles(video, {Language("eng")})
+
+
+def test_schema2_list_subtitles_isolates_malformed_candidates_and_fails_when_none_valid(
+    monkeypatch, caplog
+):
+    from provider_hub import plugin_host
+
+    class SdkProxy(registry.SdkHubProxyProvider):
+        provider_name = "sdk_fixture"
+        languages = {Language("eng")}
+
+    monkeypatch.setattr(
+        plugin_host, "optional_context_config", lambda pid: (None, {}, {})
+    )
+    video = core.Movie("/fixtures/Film.2024.mkv", "Film", year=2024)
+
+    monkeypatch.setattr(
+        plugin_host,
+        "call_plugin",
+        lambda *a, **kw: {
+            "candidates": [
+                {"id": "", "language": "en"},
+                {"id": "bad-lang", "language": "not-a-lang"},
+                {"id": "ok-1", "language": "en"},
+            ]
+        },
+    )
+    with caplog.at_level(logging.WARNING, logger="provider_hub.registry"):
+        listed = SdkProxy().list_subtitles(video, {Language("eng")})
+    assert [sub.worker_id for sub in listed] == ["ok-1"]
+    assert any(
+        "skipped 2 malformed candidate(s)" in rec.getMessage() for rec in caplog.records
+    )
+
+    monkeypatch.setattr(
+        plugin_host,
+        "call_plugin",
+        lambda *a, **kw: {"candidates": [{"id": "", "language": "en"}]},
+    )
+    with pytest.raises(protocol.WorkerProtocolError, match="candidate.id is required"):
+        SdkProxy().list_subtitles(video, {Language("eng")})
+
+    monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"candidates": []})
+    assert SdkProxy().list_subtitles(video, {Language("eng")}) == []
+
+
+def test_pool_list_subtitles_does_not_throttle_when_valid_candidates_survive(
+    monkeypatch,
+):
+    from provider_hub.worker import WorkerResult
+
+    class StubWorker:
+        def request(self, op, payload, timeout=None, **kwargs):
+            return WorkerResult(
+                ok=True,
+                payload={
+                    "candidates": [
+                        {
+                            "id": "",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 1},
+                        },
+                        {
+                            "id": "good-1",
+                            "language": {"alpha3": "eng"},
+                            "provider_payload": {"file": 2},
+                        },
+                    ]
+                },
+                events=[],
+            )
+
+        def stop(self):
+            pass
+
+    class Proxy(registry.HubProxyProvider):
+        provider_name = "fixture"
+        languages = {Language("eng")}
+
+        def __init__(self):
+            super().__init__(worker_client=StubWorker())
+
+    throttled = []
+    monkeypatch.setattr(core, "provider_registry", {"fixture": Proxy})
+    pool = core.SZProviderPool(
+        ["fixture"], {}, throttle_callback=lambda *a, **kw: throttled.append(a)
+    )
+    video = core.Episode("/fixtures/Show.S03E01.mkv", "Show", 3, 1)
+
+    listed = pool.list_subtitles_provider("fixture", video, {Language("eng")})
+
+    assert [sub.worker_id for sub in listed] == ["good-1"]
+    assert throttled == []
+    assert pool.discarded_providers == set()
