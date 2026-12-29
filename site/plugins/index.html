@@ -58,7 +58,7 @@
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     "name": "Bazarr+ Official Plugins",
-    "description": "Documentation and verified benchmarks for all 12 official Bazarr+ plugins: AI Subtitle Translator, AI Harness, Google Translate, Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, MKV Subtitle Remux, WhisperAI, Whisper GPU (CUDA and Vulkan), and FlareSolverr.",
+    "description": "Documentation and verified benchmarks for all 14 official Bazarr+ plugins: AI Subtitle Translator, AI Harness, Google Translate, Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Check, Ad Removal, Subtitle Workflows, MKV Subtitle Remux, WhisperAI, Whisper GPU (CUDA and Vulkan), and FlareSolverr.",
     "url": "https://lavx.github.io/bazarr/plugins/",
     "isPartOf": {
       "@type": "WebSite",
@@ -98,7 +98,7 @@
       <a href="../">Home</a><span class="sep">/</span><span>Plugins</span>
     </nav>
     <h1>Official Plugins</h1>
-    <p class="guide-intro">The official catalog has 12 signed plugins. Use one on its own, or chain them: transcribe audio with WhisperAI, correct misheard names with AI Subtitle Repair and Per-Title Context Memory, then translate with names, terms, and formal or informal address kept consistent across a season.</p>
+    <p class="guide-intro">The official catalog has 14 signed plugins. Use one on its own, or chain them: transcribe audio with WhisperAI, correct misheard names with AI Subtitle Repair and Per-Title Context Memory, then translate with names, terms, and formal or informal address kept consistent across a season.</p>
 
     <section aria-labelledby="pipeline-results">
       <h2 id="pipeline-results" class="plugin-group-title">Verified pipeline benchmarks</h2>
@@ -175,6 +175,20 @@
           <div>
             <div class="guide-card-title">AI Subtitle Repair <span class="badge-new">v0.1.1</span></div>
             <div class="guide-card-desc">Fix Whisper ASR mishearings, OCR typos, punctuation, and proper-noun casing against verified Per-Title Context Memory without altering subtitle timestamps.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+        <a href="subtitle-check.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Subtitle Check <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-desc">Find subtitles in the wrong language, with broken characters, cut short, or out of time. Resync, replace, or ignore each one.</div>
+          </div>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
+        </a>
+        <a href="ad-removal.html" class="guide-card">
+          <div>
+            <div class="guide-card-title">Ad Removal <span class="badge-new">v0.1.0</span></div>
+            <div class="guide-card-desc">Take adverts for subtitle and betting sites out of new downloads and existing files. Dialogue, credits, and styling stay.</div>
           </div>
           <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>

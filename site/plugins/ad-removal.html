@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ad Removal - Bazarr+ Plugins</title>
+  <meta name="description" content="Ad Removal plugin for Bazarr+. Removes adverts for subtitle sites and betting sites from subtitles, and keeps dialogue, credits, and styling.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/ad-removal.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Ad Removal - Bazarr+ Plugins">
+  <meta property="og:description" content="Removes adverts for subtitle sites and betting sites from subtitles, and keeps dialogue, credits, and styling.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/ad-removal.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Ad Removal plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Ad Removal - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Removes adverts for subtitle sites and betting sites from subtitles, and keeps dialogue, credits, and styling.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Ad Removal",
+        "item": "https://lavx.github.io/bazarr/plugins/ad-removal.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Ad Removal Plugin",
+    "description": "Removes adverts for subtitle sites and betting sites from subtitles, and keeps dialogue, credits, and styling.",
+    "url": "https://lavx.github.io/bazarr/plugins/ad-removal.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Ad Removal</span>
+    </nav>
+    <h1>Ad Removal <span class="badge-new" aria-label="Version 0.1.0">v0.1.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Removes adverts for subtitle sites, download sites, and betting sites from your subtitles. Everything else in the file stays as it was, including styling, positions, and timing.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Post-Processor (<code>bazarr.post_processor.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.0</dd></div>
+        <div><dt>Permissions</dt><dd>None</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ad_removal" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="note note-warning">
+        <strong>It cleans new downloads as soon as it is installed.</strong> The original is kept as a backup. Turn off <strong>Run after each download</strong> if you only want to use it by hand.
+      </div>
+
+      <h2 id="what-goes">What goes and what stays</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>In the subtitle</th><th>Result</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Support us and become VIP member to remove all ads from www.OpenSubtitles.org</code></td><td>Removed, in any language</td></tr>
+            <tr><td><code>Downloaded from</code> followed by the address of a subtitle or film site</td><td>Removed</td></tr>
+            <tr><td>Betting adverts</td><td>Removed</td></tr>
+            <tr><td><code>Synced and corrected by someone</code></td><td>Stays, unless you turn on <strong>Remove credits too</strong></td></tr>
+            <tr><td>An ordinary web address, such as a helpline</td><td>Stays</td></tr>
+            <tr><td>Dialogue in the same cue as an advert</td><td>Stays. Only the advert's lines go</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>If more than 10 cues or 2% of a file look like adverts, whichever is larger, the file is left alone.</p>
+
+      <h2 id="how-to-use">How to use it</h2>
+      <ul>
+        <li><strong>New downloads</strong> are cleaned before other plugins see them.</li>
+        <li><strong>One subtitle:</strong> choose <strong>Remove ads</strong> in its <strong>Tools</strong> menu. A preview shows what would go.</li>
+        <li><strong>Many subtitles:</strong> open <strong>Mass Edit</strong> on a series, movie, or league page, tick the subtitles, and choose <strong>Remove ads</strong> under <strong>Select Action</strong>. Bazarr+ keeps the last 200 backups or 50 MB, so a very large run pushes out older ones.</li>
+      </ul>
+      <p>It reads SRT, ASS, SSA, and VTT files.</p>
+
+      <h2 id="configuration">Configuration</h2>
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Ad Removal settings</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/ad-removal-settings.webp">
+          <img src="../screenshots/plugins/ad-removal-settings.png" alt="Ad Removal settings with the switches Run after each download and Remove credits too, and the text boxes Your own patterns and Never remove" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Run after each download</strong></td><td>On</td><td>Cleans every new or upgraded subtitle.</td></tr>
+            <tr><td><strong>Remove credits too</strong></td><td>Off</td><td>Also removes lines that name the translator or the person who fixed the timing, in the first and last two minutes.</td></tr>
+            <tr><td><strong>Your own patterns</strong></td><td>Empty</td><td>One per line. Plain text matches anywhere in a line. Put a regular expression between slashes, such as <code>/^visit .+/</code>.</td></tr>
+            <tr><td><strong>Never remove</strong></td><td>Empty</td><td>Lines that match stay, whatever else matches them. Same format.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>An expression that repeats a part that already repeats, such as <code>/(a+)+/</code>, is refused, because it can take forever.</p>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="subtitle-check.html">
+          <strong>Subtitle Check</strong>
+          <span>Find subtitles in the wrong language, out of time, or cut short.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/subtitle-processing.html">
+          <strong>Guide: Subtitle Processing</strong>
+          <span>Sync, OCR, and embedded track tools in Bazarr+.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="subtitle-check.html">&larr; Subtitle Check</a>
+        <a href="workflow.html">Subtitle Workflows &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>
