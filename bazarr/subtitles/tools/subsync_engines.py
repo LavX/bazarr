@@ -1491,7 +1491,14 @@ def is_sync_engine_language_key(language):
 
 
 class SubsyncEngineRunner:
-    def __init__(self, failure_store=None, failure_threshold=FAILURE_THRESHOLD):
+    def __init__(
+        self,
+        failure_store=None,
+        failure_threshold=FAILURE_THRESHOLD,
+        measure_only=False,
+    ):
+        # A check asks about many files, and an engine that cannot tell is an ordinary answer there.
+        self.refusal_log_level = logging.DEBUG if measure_only else logging.WARNING
         self.failure_store = failure_store or DatabaseSubsyncFailureStore(
             failure_threshold=failure_threshold
         )
@@ -1758,7 +1765,8 @@ class SubsyncEngineRunner:
                 # The engine ran and rejected its own result. Nothing is broken, so
                 # this is logged as a plain warning: a traceback here reads like a
                 # crash and sends users hunting for a missing dependency.
-                logging.warning(
+                logging.log(
+                    self.refusal_log_level,
                     "BAZARR %s declined its own sync result for %s: %s",
                     engine,
                     srt_path,
@@ -1783,7 +1791,8 @@ class SubsyncEngineRunner:
             except SyncResultRejectedError as exc:
                 # The engine reported success but Bazarr refused the result, so the
                 # engine is not at fault either. Same reasoning as above.
-                logging.warning(
+                logging.log(
+                    self.refusal_log_level,
                     "BAZARR rejected the %s sync result for %s: %s",
                     engine,
                     srt_path,
