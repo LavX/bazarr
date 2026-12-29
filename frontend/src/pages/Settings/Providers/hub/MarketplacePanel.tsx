@@ -319,56 +319,75 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
     [localEntries, matchesFilters],
   );
 
+  const {
+    activePluginId: consentActivePluginId,
+    backgroundIds: consentBackgroundIds,
+    isBackgroundRunning: isConsentBackgroundRunning,
+    busy: consentBusy,
+  } = consent;
+
   const renderCard = useCallback(
-    (entry: ProviderHubCatalogEntry, isLocal: boolean) => (
-      <CatalogCard
-        key={`${entry.source ?? ""}-${entry.provider_id}-${entry.version}`}
-        entry={entry}
-        installed={
-          isLocal
-            ? (installedById.get(entry.provider_id) ?? null)
-            : installedFor(entry)
-        }
-        onInstall={handleInstall}
-        installBlocked={
-          (starting !== null || consent.busy) &&
-          starting !== cardKey(entry.source, entry.provider_id) &&
-          consent.activePluginId !== entry.provider_id
-            ? "Another plugin is being changed. Wait for it to finish."
-            : undefined
-        }
-        isInstalling={
-          starting === cardKey(entry.source, entry.provider_id) ||
-          consent.activePluginId === entry.provider_id ||
-          (install.isPending &&
-            install.variables !== undefined &&
-            "source" in install.variables &&
-            install.variables.source === entry.source &&
-            install.variables.provider_id === entry.provider_id)
-        }
-        onTest={(providerId) => testProvider.mutate(providerId)}
-        onUninstall={(providerId) => uninstall.mutate(providerId)}
-        onRepair={(providerId) =>
-          void runGated(
-            () => repair.mutate(providerId),
-            "repair this provider's environment",
-          )
-        }
-        isRepairing={repair.isPending && repair.variables === entry.provider_id}
-        isTesting={
-          testProvider.isPending && testProvider.variables === entry.provider_id
-        }
-        isLocal={isLocal}
-        source={isLocal ? undefined : sourceOf(entry)}
-      />
-    ),
+    (entry: ProviderHubCatalogEntry, isLocal: boolean) => {
+      const isInstalling =
+        starting === cardKey(entry.source, entry.provider_id) ||
+        consentActivePluginId === entry.provider_id ||
+        isConsentBackgroundRunning(entry.provider_id, entry.source) ||
+        (install.isPending &&
+          install.variables !== undefined &&
+          "source" in install.variables &&
+          install.variables.source === entry.source &&
+          install.variables.provider_id === entry.provider_id);
+      const sameIdOtherSource =
+        !isInstalling && consentBackgroundIds.has(entry.provider_id);
+      const installBlocked = isInstalling
+        ? undefined
+        : ((starting !== null || consentBusy) &&
+              starting !== cardKey(entry.source, entry.provider_id) &&
+              consentActivePluginId !== entry.provider_id) ||
+            sameIdOtherSource
+          ? "Another plugin is being changed. Wait for it to finish."
+          : undefined;
+      return (
+        <CatalogCard
+          key={`${entry.source ?? ""}-${entry.provider_id}-${entry.version}`}
+          entry={entry}
+          installed={
+            isLocal
+              ? (installedById.get(entry.provider_id) ?? null)
+              : installedFor(entry)
+          }
+          onInstall={handleInstall}
+          installBlocked={installBlocked}
+          isInstalling={isInstalling}
+          onTest={(providerId) => testProvider.mutate(providerId)}
+          onUninstall={(providerId) => uninstall.mutate(providerId)}
+          onRepair={(providerId) =>
+            void runGated(
+              () => repair.mutate(providerId),
+              "repair this provider's environment",
+            )
+          }
+          isRepairing={
+            repair.isPending && repair.variables === entry.provider_id
+          }
+          isTesting={
+            testProvider.isPending &&
+            testProvider.variables === entry.provider_id
+          }
+          isLocal={isLocal}
+          source={isLocal ? undefined : sourceOf(entry)}
+        />
+      );
+    },
     [
       installedById,
       installedFor,
       handleInstall,
       install,
-      consent.activePluginId,
-      consent.busy,
+      consentActivePluginId,
+      consentBackgroundIds,
+      isConsentBackgroundRunning,
+      consentBusy,
       starting,
       testProvider,
       uninstall,

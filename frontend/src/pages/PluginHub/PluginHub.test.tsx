@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
+import { QueryKeys } from "@/apis/queries/keys";
 import type {
   PluginCatalog,
   PluginInstallation,
@@ -800,6 +801,364 @@ describe("installing and updating from a card", () => {
       consent: "sha256:quiet",
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows a loading spinner on Install buttons while jobs run in the background, including multiple queued installs", async () => {
+    const systemJobs: Array<{
+      job_id: number;
+      job_name: string;
+      status: "running" | "completed";
+      is_progress: boolean;
+      progress_value: number;
+      progress_max: number;
+      progress_message: string;
+    }> = [];
+    let nextJobId = 900;
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        record("post", "install", body);
+        const jobId = ++nextJobId;
+        systemJobs.push({
+          job_id: jobId,
+          job_name: `Installing plugin ${body.id}`,
+          status: "running",
+          is_progress: true,
+          progress_value: 1,
+          progress_max: 5,
+          progress_message: "Downloading plugin bundle",
+        });
+        return HttpResponse.json({ job_id: jobId }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({ data: systemJobs }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    showPage();
+
+    // Send first plugin install to background.
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Install AI Subtitle Translator",
+      }),
+    );
+    const firstDialog = await dialogNamed("Install AI Subtitle Translator?");
+    const firstConfirm = await within(firstDialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(firstConfirm).toBeEnabled());
+    await user.click(firstConfirm);
+    await user.click(
+      await within(firstDialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    const firstInstallBtn = screen.getByRole("button", {
+      name: "Install AI Subtitle Translator",
+    });
+    expect(firstInstallBtn).toHaveAttribute("data-loading", "true");
+    expect(firstInstallBtn).toBeDisabled();
+
+    // Second card stays clickable so another install can also be queued in the background.
+    const secondInstallBtn = screen.getByRole("button", {
+      name: "Install Google Translate",
+    });
+    expect(secondInstallBtn).toBeEnabled();
+    expect(secondInstallBtn).not.toHaveAttribute("data-loading", "true");
+
+    await user.click(secondInstallBtn);
+    const secondDialog = await dialogNamed("Install Google Translate?");
+    const secondConfirm = await within(secondDialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(secondConfirm).toBeEnabled());
+    await user.click(secondConfirm);
+    await user.click(
+      await within(secondDialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Install AI Subtitle Translator" }),
+    ).toHaveAttribute("data-loading", "true");
+    expect(
+      screen.getByRole("button", { name: "Install Google Translate" }),
+    ).toHaveAttribute("data-loading", "true");
+
+    // Completing the first job transitions it to Installed while the second keeps spinning.
+    installed = [installedTranslator];
+    systemJobs[0] = {
+      ...systemJobs[0],
+      status: "completed",
+      progress_value: 5,
+    };
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [...systemJobs],
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: "Install AI Subtitle Translator",
+        }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Install Google Translate" }),
+    ).toHaveAttribute("data-loading", "true");
+
+    // Completing the second job finishes it cleanly.
+    installed = [
+      installedTranslator,
+      installation(
+        "google_translate",
+        "translator",
+        {},
+        { name: "Google Translate" },
+      ),
+    ];
+    systemJobs[1] = {
+      ...systemJobs[1],
+      status: "completed",
+      progress_value: 5,
+    };
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [...systemJobs],
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Install Google Translate" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows a loading spinner on Install when an open install job already exists on load", async () => {
+    jobs = [
+      {
+        id: "open-install",
+        action: "install",
+        state: "running",
+        target_kind: "provider",
+        target_id: "ai_translator",
+      },
+    ];
+    showPage();
+    const button = await screen.findByRole("button", {
+      name: "Install AI Subtitle Translator",
+    });
+    await waitFor(() => expect(button).toHaveAttribute("data-loading", "true"));
+    expect(button).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Install Google Translate" }),
+    ).toBeEnabled();
+  });
+
+  it("shows a loading spinner on Update when an open stage_update job exists, but only disables for a repair job", async () => {
+    current = catalog([aiTranslator, { ...googleTranslate, version: "1.1.0" }]);
+    installed = [
+      installedTranslator,
+      installation(
+        "google_translate",
+        "translator",
+        {},
+        { name: "Google Translate", active_version: "1.0.0" },
+      ),
+    ];
+    jobs = [
+      {
+        id: "open-update",
+        action: "stage_update",
+        state: "running",
+        target_kind: "provider",
+        target_id: "ai_translator",
+      },
+      {
+        id: "open-repair",
+        action: "repair",
+        state: "running",
+        target_kind: "provider",
+        target_id: "google_translate",
+      },
+    ];
+    showPage("?tab=updates");
+
+    const updatingBtn = await screen.findByRole("button", {
+      name: "Update AI Subtitle Translator to 2.0.0",
+    });
+    await waitFor(() =>
+      expect(updatingBtn).toHaveAttribute("data-loading", "true"),
+    );
+    expect(updatingBtn).toBeDisabled();
+
+    const repairingBtn = screen.getByRole("button", {
+      name: "Update Google Translate to 1.1.0",
+    });
+    expect(repairingBtn).toBeDisabled();
+    expect(repairingBtn).not.toHaveAttribute("data-loading", "true");
+  });
+
+  it("keeps the Update button spinning after Run in background until the update job finishes", async () => {
+    installed = [installedTranslator];
+    server.use(
+      http.post("/api/plugins/updates/apply", async ({ request }) => {
+        record("post", "apply", await request.json());
+        return HttpResponse.json({ job_id: 950 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 950,
+              job_name: "Updating plugin AI Subtitle Translator",
+              status: "running",
+              is_progress: true,
+              progress_value: 2,
+              progress_max: 5,
+              progress_message: "Staging update",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    showPage("?tab=updates");
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Update AI Subtitle Translator to 2.0.0",
+      }),
+    );
+    const dialog = await dialogNamed("Update AI Subtitle Translator?");
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    const updateBtn = screen.getByRole("button", {
+      name: "Update AI Subtitle Translator to 2.0.0",
+    });
+    expect(updateBtn).toHaveAttribute("data-loading", "true");
+    expect(updateBtn).toBeDisabled();
+
+    installed = [{ ...installedTranslator, active_version: "2.0.0" }];
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 950,
+          job_name: "Updating plugin AI Subtitle Translator",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Updated",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: "Update AI Subtitle Translator to 2.0.0",
+        }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("spins only the matching source card when two sources list the same plugin id", async () => {
+    current = {
+      sources: [officialSource, communitySource],
+      entries: [aiTranslator, { ...lookalike, blocked_reason: undefined }],
+    };
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        record("post", "install", await request.json());
+        return HttpResponse.json({ job_id: 951 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 951,
+              job_name: "Installing plugin AI Subtitle Translator",
+              status: "running",
+              is_progress: true,
+              progress_value: 1,
+              progress_max: 5,
+              progress_message: "Downloading",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    showPage();
+    const installButtons = await screen.findAllByRole("button", {
+      name: "Install AI Subtitle Translator",
+    });
+    expect(installButtons).toHaveLength(2);
+
+    await user.click(installButtons[0]);
+    const dialog = await dialogNamed("Install AI Subtitle Translator?");
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    const updatedButtons = screen.getAllByRole("button", {
+      name: "Install AI Subtitle Translator",
+    });
+    expect(updatedButtons[0]).toHaveAttribute("data-loading", "true");
+    expect(updatedButtons[0]).toBeDisabled();
+    expect(updatedButtons[1]).not.toHaveAttribute("data-loading", "true");
+    expect(updatedButtons[1]).toBeDisabled();
+
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 951,
+          job_name: "Installing plugin AI Subtitle Translator",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Installed",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(updatedButtons[0]).not.toHaveAttribute("data-loading", "true"),
+    );
   });
 });
 

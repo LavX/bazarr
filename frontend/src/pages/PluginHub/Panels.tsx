@@ -28,6 +28,10 @@ export interface CardActions extends Pick<
   | "onDetails"
 > {
   updating: string | null;
+  /** Plugins whose install or update was sent to run in the background from the consent dialog. */
+  backgroundIds: ReadonlySet<string>;
+  /** Whether a specific plugin (and optional catalog source) is currently running in the background. */
+  isBackgroundRunning: (pluginId: string, source?: string | null) => boolean;
   /** The plugin a turn on or off, a repair or a removal is on its way for. */
   working: string | null;
   /** The plugin whose review notice is being dismissed. */
@@ -39,25 +43,36 @@ export interface CardActions extends Pick<
 const Grid: FunctionComponent<{ rows: PluginRow[] } & CardActions> = ({
   rows,
   updating,
+  backgroundIds,
+  isBackgroundRunning,
   working,
   dismissing,
   needsConsent,
   ...actions
 }) => (
   <div className={pageStyles.pluginGrid}>
-    {rows.map((row) => (
-      <PluginCard
-        key={`${row.key}-${row.version}`}
-        row={row}
-        {...actions}
-        updating={updating === row.id}
-        blocked={updating !== null && updating !== row.id}
-        working={working === row.id}
-        elsewhere={working !== null && working !== row.id}
-        dismissing={dismissing === row.id}
-        needsConsent={row.update !== null && needsConsent.has(row.id)}
-      />
-    ))}
+    {rows.map((row) => {
+      const rowSource =
+        row.entry?.source ?? row.installation?.source_id ?? null;
+      const inBackground = isBackgroundRunning(row.id, rowSource);
+      const sameIdOtherSource = !inBackground && backgroundIds.has(row.id);
+      return (
+        <PluginCard
+          key={`${row.key}-${row.version}`}
+          row={row}
+          {...actions}
+          updating={updating === row.id}
+          inBackground={inBackground}
+          blocked={
+            (updating !== null && updating !== row.id) || sameIdOtherSource
+          }
+          working={working === row.id}
+          elsewhere={working !== null && working !== row.id}
+          dismissing={dismissing === row.id}
+          needsConsent={row.update !== null && needsConsent.has(row.id)}
+        />
+      );
+    })}
   </div>
 );
 

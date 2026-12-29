@@ -82,6 +82,10 @@ export interface PluginConsentProps {
   onInstall?: (digest: string) => Promise<void>;
   /** Called when an install/update/rollback attempt or consent load fails inside the dialog. */
   onError?: (target: PluginConsentTarget, message: string) => void;
+  /** Called when a queued job is sent to run in the background so cards keep showing progress. */
+  onBackgroundStart?: (runId: number, target: PluginConsentTarget) => void;
+  /** Called once a queued run settles (success or failure), clearing any background progress mark. */
+  onBackgroundEnd?: (runId: number) => void;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -121,6 +125,8 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   costCaps,
   onInstall,
   onError,
+  onBackgroundStart,
+  onBackgroundEnd,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -220,6 +226,11 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   };
 
   const runInBackground = () => {
+    if (!running.current || !target) {
+      return;
+    }
+    const backgroundRunId = runIdRef.current;
+    onBackgroundStart?.(backgroundRunId, target);
     runIdRef.current += 1;
     running.current = false;
     setBusy(false);
@@ -365,6 +376,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
       setProblem(message);
       onError?.(target, message);
     } finally {
+      onBackgroundEnd?.(thisRun);
       if (runIdRef.current === thisRun) {
         running.current = false;
         setBusy(false);

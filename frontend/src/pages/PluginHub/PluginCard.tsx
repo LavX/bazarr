@@ -54,6 +54,8 @@ export interface PluginCardProps {
   onUpdate: (row: PluginRow) => void;
   /** This plugin's update is being applied. */
   updating: boolean;
+  /** This plugin's install or update was sent to run in the background and has not settled yet. */
+  inBackground?: boolean;
   /** Another plugin's install or update is going ahead, so this one waits its turn. */
   blocked?: boolean;
   /** What the open jobs are doing, by plugin id. */
@@ -108,14 +110,22 @@ const Action: FunctionComponent<PluginCardProps> = ({
   onInstall,
   onUpdate,
   updating,
+  inBackground = false,
   blocked = false,
   working,
   elsewhere,
   openJobs,
 }) => {
   const { entry } = row;
-  // Something is already being done to this plugin, so an update does not start on top of it.
-  const occupied = working || (openJobs.get(row.id)?.size ?? 0) > 0;
+  const jobActions = openJobs.get(row.id);
+  const hasInstallJob = Boolean(
+    jobActions?.has("install") || jobActions?.has("activate"),
+  );
+  const hasUpdateJob = Boolean(
+    jobActions?.has("stage_update") || hasInstallJob,
+  );
+  // Something is already being done to this plugin, so an install or update does not start on top of it.
+  const occupied = working || (jobActions?.size ?? 0) > 0;
   // A row that only records a failed install is not an installation: the install is offered again.
   const installation = isInstalled(row.installation) ? row.installation : null;
   if (installation && isRemoving(installation)) {
@@ -143,19 +153,22 @@ const Action: FunctionComponent<PluginCardProps> = ({
     );
   }
   if (installation && row.update) {
+    const updateInProgress = updating || inBackground || hasUpdateJob;
     return (
       <Button
         size="xs"
         variant="light"
         color="yellow"
-        loading={updating}
-        disabled={blocked || occupied || elsewhere}
+        loading={updateInProgress}
+        disabled={!updateInProgress && (blocked || occupied || elsewhere)}
         title={
-          blocked || elsewhere
-            ? "Another plugin is being changed. Wait for it to finish."
-            : occupied
-              ? "Something is being done to this plugin. Wait for it to finish."
-              : undefined
+          updateInProgress
+            ? "This plugin is being updated. Wait for it to finish."
+            : blocked || elsewhere
+              ? "Another plugin is being changed. Wait for it to finish."
+              : occupied
+                ? "Something is being done to this plugin. Wait for it to finish."
+                : undefined
         }
         onClick={() => onUpdate(row)}
         leftSection={<FontAwesomeIcon icon={faArrowUp} />}
@@ -202,15 +215,21 @@ const Action: FunctionComponent<PluginCardProps> = ({
       </Button>
     );
   }
+  const installInProgress = updating || inBackground || hasInstallJob;
   return (
     <Button
       size="xs"
       variant="light"
-      disabled={blocked}
+      loading={installInProgress}
+      disabled={!installInProgress && (blocked || occupied)}
       title={
-        blocked
-          ? "Another plugin is being changed. Wait for it to finish."
-          : undefined
+        installInProgress
+          ? "This plugin is being installed. Wait for it to finish."
+          : blocked
+            ? "Another plugin is being changed. Wait for it to finish."
+            : occupied
+              ? "Something is being done to this plugin. Wait for it to finish."
+              : undefined
       }
       onClick={() => onInstall(row)}
       leftSection={<FontAwesomeIcon icon={faDownload} />}
@@ -268,7 +287,7 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
           <PluginMenu
             row={row}
             enabledDependents={row.enabledDependents}
-            busy={busy || props.updating}
+            busy={busy || props.updating || props.inBackground === true}
             elsewhere={props.elsewhere || props.blocked === true}
             onToggle={props.onToggle}
             onRepair={props.onRepair}
