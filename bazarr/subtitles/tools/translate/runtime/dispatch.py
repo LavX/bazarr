@@ -31,6 +31,7 @@ worker of the tests and a real plugin.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -1215,8 +1216,8 @@ class Dispatcher:
             prices = self.resolve_model_pricing(item, override_model_norm)
             return (
                 prices is not None
-                and float(prices[0]) == 0.0
-                and float(prices[1]) == 0.0
+                and math.isclose(float(prices[0]), 0.0, abs_tol=1e-12)
+                and math.isclose(float(prices[1]), 0.0, abs_tol=1e-12)
             )
 
         if budget_tight and candidates:

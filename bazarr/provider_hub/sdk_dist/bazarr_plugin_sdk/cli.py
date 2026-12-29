@@ -85,7 +85,7 @@ ACCOUNT_PATH = "/api/system/account"
 ACCOUNT_CONFIRM_PATH = "/api/system/account/confirm"
 _SECURE_COOKIE_ATTR_RE = re.compile(r";\s*secure(?:\s*;|\s*$)", re.IGNORECASE)
 _URL_USERINFO_RE = re.compile(r"((?:[a-zA-Z][a-zA-Z0-9+.-]*:|(?<![a-zA-Z0-9+.-:/]))//)([^\s/?#<>]+)@")
-_URL_SECRET_PARAM_RE = re.compile(
+_URL_REDACTED_PARAM_RE = re.compile(
     r"([?&](?:apikey|api_key|password|passwd|token|secret)=)([^&\s#<>]+)",
     re.IGNORECASE,
 )
@@ -126,18 +126,18 @@ def _safe_quote_variants(value: str) -> list[str]:
     return out
 
 
-def _sanitize_secrets(text: str, secrets: Iterable[str | None]) -> str:
-    tokens = sorted({item for item in secrets if item}, key=len, reverse=True)
+def _redact_text(text: str, values: Iterable[str | None]) -> str:
+    markers = sorted({item for item in values if item}, key=len, reverse=True)
     cleaned = text
-    for token in tokens:
-        cleaned = cleaned.replace(token, "[REDACTED]")
+    for marker in markers:
+        cleaned = cleaned.replace(marker, "[REDACTED]")
     cleaned = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", cleaned)
-    cleaned = _URL_SECRET_PARAM_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _URL_REDACTED_PARAM_RE.sub(r"\1[REDACTED]", cleaned)
     return cleaned
 
 
-def _sanitize_secret(text: str, secret: str | None) -> str:
-    return _sanitize_secrets(text, (secret,))
+def _redact_single(text: str, value: str | None) -> str:
+    return _redact_text(text, (value,))
 
 
 def _derive_plugin_id(directory: Path) -> str:
@@ -1335,43 +1335,43 @@ _HOST_AUTHORITY_RE = re.compile(r"([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?")
 
 def _reject_url_control_chars(raw: str, original_url: str) -> None:
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
 
 
 def _parse_strict_authority(netloc: str, original_url: str) -> tuple[str, int | None]:
     """Validate host[:port] strictly across Python versions, rejecting userinfo, %, and trailing bracket junk."""
     if not netloc:
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     if "@" in netloc:
         raise CliError(
             "Bazarr+ URL must not include embedded credentials; use --username with --password-file or --password-stdin",
             fatal=True,
         )
     if "%" in netloc or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in netloc):
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     if netloc.startswith("["):
         match = _IPV6_AUTHORITY_RE.fullmatch(netloc)
         if not match:
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
         host, port_text = match.group(1), match.group(2)
         try:
             ipaddress.IPv6Address(host)
         except ValueError:
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True) from None
     else:
         if "[" in netloc or "]" in netloc:
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
         match = _HOST_AUTHORITY_RE.fullmatch(netloc)
         if not match:
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
         host, port_text = match.group(1), match.group(2)
         if not host.strip(".") or ".." in host or host.startswith("."):
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     port: int | None = None
     if port_text is not None:
         port = int(port_text)
         if not (1 <= port <= 65535):
-            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+            raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     return host.lower().rstrip("."), port
 
 
@@ -1385,9 +1385,9 @@ def _validate_base_url(url: str) -> str:
         parsed = urllib.parse.urlsplit(base)
         _ = parsed.port
     except ValueError:
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True) from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not parsed.hostname:
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     _parse_strict_authority(parsed.netloc, url)
     if parsed.username is not None or parsed.password is not None:
         raise CliError(
@@ -1406,10 +1406,10 @@ def _canonical_destination(url: str) -> tuple[str, str, int | None, str]:
         parsed = urllib.parse.urlsplit(raw)
         _ = parsed.port
     except ValueError:
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True) from None
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     host, port = _parse_strict_authority(parsed.netloc, url)
     return (scheme, host, _effective_port(scheme, port), parsed.path.rstrip("/"))
 
@@ -1681,7 +1681,7 @@ def _http_request(
             raw = response.read().decode("utf-8", errors="replace")
             return status, resp_headers, raw
     except CliError as exc:
-        raise CliError(_sanitize_secrets(str(exc), all_secrets), fatal=exc.fatal, status_code=exc.status_code) from None
+        raise CliError(_redact_text(str(exc), all_secrets), fatal=exc.fatal, status_code=exc.status_code) from None
     except urllib.error.HTTPError as exc:
         raw_err = ""
         resp_headers = exc.headers if exc.headers is not None else Message()
@@ -1696,9 +1696,9 @@ def _http_request(
                 pass
         return int(exc.code), resp_headers, raw_err
     except urllib.error.URLError as exc:
-        raise CliError(_sanitize_secrets(f"request failed for {method} {url}: {exc.reason}", all_secrets)) from None
+        raise CliError(_redact_text(f"request failed for {method} {url}: {exc.reason}", all_secrets)) from None
     except OSError as exc:
-        raise CliError(_sanitize_secrets(f"request failed for {method} {url}: {exc}", all_secrets)) from None
+        raise CliError(_redact_text(f"request failed for {method} {url}: {exc}", all_secrets)) from None
 
 
 def _http_json(
@@ -1738,7 +1738,7 @@ def _http_json(
                 raise _ConfirmPasswordRequired(_CONFIRM_PASSWORD_GUIDANCE, auth_type=auth_type) from None
         detail = stripped or f"HTTP {status}"
         raise CliError(
-            _sanitize_secrets(f"HTTP {status} from {method} {url}: {detail}", all_secrets),
+            _redact_text(f"HTTP {status} from {method} {url}: {detail}", all_secrets),
             status_code=status,
         ) from None
 
@@ -1747,7 +1747,7 @@ def _http_json(
     try:
         return status, json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise CliError(_sanitize_secrets(f"invalid JSON response from {method} {url}: {exc}", all_secrets)) from None
+        raise CliError(_redact_text(f"invalid JSON response from {method} {url}: {exc}", all_secrets)) from None
 
 
 def _read_password_file(path_str: str) -> str:
@@ -1803,11 +1803,11 @@ def _raise_account_error(session: _AuthSession, step: str, status: int, headers:
     if status == 429:
         retry_after = headers.get("Retry-After")
         suffix = f" (Retry-After: {retry_after.strip()})" if retry_after and retry_after.strip() else ""
-        message = _sanitize_secrets(f"Bazarr+ {step} rate limited (HTTP 429){suffix}: {detail}", active_secrets)
+        message = _redact_text(f"Bazarr+ {step} rate limited (HTTP 429){suffix}: {detail}", active_secrets)
     elif status in (401, 403):
-        message = _sanitize_secrets(f"Bazarr+ {step} failed (HTTP {status}): {detail}", active_secrets)
+        message = _redact_text(f"Bazarr+ {step} failed (HTTP {status}): {detail}", active_secrets)
     else:
-        message = _sanitize_secrets(f"Bazarr+ {step} failed unexpectedly (HTTP {status}): {detail}", active_secrets)
+        message = _redact_text(f"Bazarr+ {step} failed unexpectedly (HTTP {status}): {detail}", active_secrets)
     session.clear()
     raise CliError(message, fatal=True, status_code=status)
 
@@ -1853,7 +1853,7 @@ def _ensure_password_transport(session: _AuthSession, url: str) -> None:
     """Enforce https:// or verified, pinned loopback http:// before transmitting passwords."""
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
         session.clear()
-        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
+        raise CliError(_redact_text("invalid Bazarr+ URL", ()), fatal=True)
     parsed = urllib.parse.urlsplit(url)
     scheme = parsed.scheme.lower()
     if scheme != "http" or session.allow_insecure_password:
@@ -1903,7 +1903,7 @@ def _authenticate_and_confirm(session: _AuthSession, auth_type_hint: str | None)
                 active = session.secrets()
                 session.clear()
                 raise CliError(
-                    _sanitize_secrets(str(exc), active),
+                    _redact_text(str(exc), active),
                     fatal=True,
                     status_code=exc.status_code,
                 ) from None
@@ -2184,7 +2184,7 @@ def install_package(
                 active = session.secrets()
                 session.clear()
                 raise CliError(
-                    _sanitize_secrets(
+                    _redact_text(
                         "HTTP 403 (confirm_password) persisted after password confirmation.",
                         active,
                     ),
@@ -2196,7 +2196,7 @@ def install_package(
                     active = session.secrets()
                     session.clear()
                     raise CliError(
-                        _sanitize_secrets(str(exc), active),
+                        _redact_text(str(exc), active),
                         fatal=True,
                         status_code=exc.status_code,
                     ) from None
@@ -2278,19 +2278,19 @@ def install_package(
                         return job
                     raise CliError(
                         f"install job {job_id} {job_status}: "
-                        f"{_sanitize_secrets(_format_job_error(job), session.secrets())}"
+                        f"{_redact_text(_format_job_error(job), session.secrets())}"
                     )
             if time.monotonic() >= deadline:
                 raise CliError(f"timed out waiting for install job {job_id}")
             sleep_fn(max(poll_interval, 0.01))
     except CliError as exc:
         raise CliError(
-            _sanitize_secrets(str(exc), session.secrets()),
+            _redact_text(str(exc), session.secrets()),
             fatal=exc.fatal,
             status_code=exc.status_code,
         ) from None
     except ManifestValidationError as exc:
-        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+        raise ManifestValidationError(_redact_text(str(exc), session.secrets())) from None
     finally:
         if owned_session is not None:
             owned_session.clear()
@@ -2387,12 +2387,12 @@ def cmd_install(args: argparse.Namespace) -> int:
         )
     except CliError as exc:
         raise CliError(
-            _sanitize_secrets(str(exc), session.secrets()),
+            _redact_text(str(exc), session.secrets()),
             fatal=exc.fatal,
             status_code=exc.status_code,
         ) from None
     except ManifestValidationError as exc:
-        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+        raise ManifestValidationError(_redact_text(str(exc), session.secrets())) from None
     finally:
         session.clear()
     return 0
@@ -2501,17 +2501,17 @@ def watch_and_install(
         except CliError as exc:
             if exc.fatal:
                 raise
-            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+            print(f"error: {_redact_text(str(exc), session.secrets())}", file=sys.stderr)
             return False, (packaged_snapshot or pre_snapshot)
         except ManifestValidationError as exc:
-            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+            print(f"error: {_redact_text(str(exc), session.secrets())}", file=sys.stderr)
             return False, (packaged_snapshot or pre_snapshot)
 
     try:
         try:
             initial_ok, initial_snapshot = _deploy("initial sync")
         except CliError as exc:
-            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+            print(f"error: {_redact_text(str(exc), session.secrets())}", file=sys.stderr)
             return 1
 
         if max_polls == 0:
@@ -2574,7 +2574,7 @@ def watch_and_install(
                 try:
                     ok, packaged_snapshot = _deploy(reason)
                 except CliError as exc:
-                    print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+                    print(f"error: {_redact_text(str(exc), session.secrets())}", file=sys.stderr)
                     return 1
 
                 recorded_snapshot = packaged_snapshot if packaged_snapshot is not None else current
@@ -2620,12 +2620,12 @@ def cmd_dev(args: argparse.Namespace) -> int:
         )
     except CliError as exc:
         raise CliError(
-            _sanitize_secrets(str(exc), session.secrets()),
+            _redact_text(str(exc), session.secrets()),
             fatal=exc.fatal,
             status_code=exc.status_code,
         ) from None
     except ManifestValidationError as exc:
-        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+        raise ManifestValidationError(_redact_text(str(exc), session.secrets())) from None
     finally:
         session.clear()
 
@@ -2761,8 +2761,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         env_pw = os.environ.get("BAZARR_PASSWORD", "")
         trimmed_env_pw = env_pw.rstrip("\r\n")
-        fallback_secrets = (api_key, *_safe_quote_variants(env_pw), *_safe_quote_variants(trimmed_env_pw))
-        print(f"error: {_sanitize_secrets(str(exc), fallback_secrets)}", file=sys.stderr)
+        fallback_values = (api_key, *_safe_quote_variants(env_pw), *_safe_quote_variants(trimmed_env_pw))
+        print(f"error: {_redact_text(str(exc), fallback_values)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
