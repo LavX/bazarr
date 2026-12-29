@@ -1193,8 +1193,12 @@ class TestWireTransformMode:
             missing_subtitles=[],
             audio_language=[],
         )
+
+        def _forbid_log_extracted(*_a, **_kw):
+            raise AssertionError("log_extracted must not be called")
+
         monkeypatch.setattr(
-            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+            "subtitles.tools.embedded_extract.log_extracted", _forbid_log_extracted
         )
         monkeypatch.setattr(
             "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
@@ -2144,11 +2148,15 @@ class TestReviewRegressions:
             missing_subtitles=[],
             audio_language=[],
         )
+
+        def _forbid_log_extracted(*_a, **_kw):
+            raise AssertionError("log_extracted must not be called")
+
         monkeypatch.setattr(
             "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
         )
         monkeypatch.setattr(
-            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+            "subtitles.tools.embedded_extract.log_extracted", _forbid_log_extracted
         )
         dest, _ = host_ops._write_subtitle_atomically(
             rt,
@@ -2273,11 +2281,15 @@ class TestReviewRegressions:
             missing_subtitles=[],
             audio_language=[],
         )
+
+        def _forbid_log_extracted(*_a, **_kw):
+            raise AssertionError("log_extracted must not be called")
+
         monkeypatch.setattr(
             "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
         )
         monkeypatch.setattr(
-            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+            "subtitles.tools.embedded_extract.log_extracted", _forbid_log_extracted
         )
         dest, _ = host_ops._write_subtitle_atomically(
             rt,
@@ -3159,17 +3171,20 @@ class TestLiveWorkflowRegressions:
         srt = tmp_path / "movie.en.srt"
         srt.write_bytes(b"old")
         os.chmod(srt, 0o644)
-        monkeypatch.setattr(
-            host_ops,
-            "_find_indexed_subtitle",
-            lambda rt, ref: ({"path": str(srt), "language": "en"}, str(srt)),
-        )
+        source_edits: list[tuple[object, ...]] = []
         monkeypatch.setattr(
             "subtitles.tools.subsync_engines.subtitle_mutation",
             lambda *a, **kw: contextlib.nullcontext(),
         )
         monkeypatch.setattr(
-            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+            "subtitles.tools.embedded_extract.log_extracted",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("log_extracted must not be called")
+            ),
+        )
+        monkeypatch.setattr(
+            "media_sources.subtitle_tools.log_source_edit",
+            lambda *a, **kw: source_edits.append(a),
         )
         monkeypatch.setattr(
             "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
@@ -3182,6 +3197,7 @@ class TestLiveWorkflowRegressions:
             arr_instance_id=None,
             video_path=str(tmp_path / "movie.mkv"),
             db_path=str(tmp_path / "movie.mkv"),
+            raw_subtitles=[["en", str(srt)]],
             source_context=SimpleNamespace(item_id=1),
         )
         dest, _ = host_ops._write_subtitle_atomically(
@@ -3197,6 +3213,9 @@ class TestLiveWorkflowRegressions:
         assert dest == str(srt)
         assert srt.read_bytes() == b"new"
         assert stat.S_IMODE(os.stat(srt).st_mode) == 0o644
+        assert source_edits == [
+            (rt.source_context, str(srt), "en", "Updated by plugin")
+        ]
 
     def test_third_party_multi_backend_translator_requires_usable_connection(
         self, monkeypatch
@@ -4438,3 +4457,1052 @@ class TestRound3ReviewFixes:
         assert disp._secrets(parent_inst, None, parent_info, parent_info) == {
             "service_token": parent_secret
         }
+
+
+class TestHostOpsSearchWriteFixes:
+    """Regression coverage for plugin search pool filters, source search context,
+    write format preservation, and upgrade/extraction history lineage."""
+
+    def test_filtered_search_pool_preserves_filters_and_hooks_with_real_pool(
+        self, tmp_path, monkeypatch
+    ):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+        from subliminal_patch.core import SZProviderPool, _Banlist, _Blacklist
+        from subzero.language import Language
+
+        throttled: list[tuple[object, ...]] = []
+
+        def _throttle(
+            provider,
+            exc,
+            ids=None,
+            language=None,
+            sports_context=None,
+            operation=None,
+            announce=None,
+            source_context=None,
+            provider_owner=None,
+        ):
+            throttled.append((provider, exc, operation))
+
+        def _announce(name, err, operation=None):
+            return (name, err, operation)
+
+        def _pre(sub):
+            return sub
+
+        def _post(sub):
+            return sub
+
+        def _lang_hook(lang):
+            return lang
+
+        def _gate(name):
+            return name == "opensubtitlescom"
+
+        lang_pair = (Language("spa"), Language("spa", "MX"))
+        blacklist = _Blacklist(
+            [("opensubtitlescom", "blk-1")],
+            catalog_aliases=[("opensubtitlescom", "alias-1")],
+        )
+        base_pool = SZProviderPool(
+            providers=["opensubtitlescom", "subdl"],
+            provider_configs={
+                "opensubtitlescom": {"apikey": "k1"},
+                "subdl": {"apikey": "k2"},
+            },
+            blacklist=blacklist,
+            ban_list={"must_contain": ["WEB-DL"], "must_not_contain": ["CAM"]},
+            language_equals=[lang_pair],
+            throttle_callback=_throttle,
+            throttle_announce=_announce,
+            pre_download_hook=_pre,
+            post_download_hook=_post,
+            language_hook=_lang_hook,
+            adoption_gate=_gate,
+        )
+        filtered_pool = None
+        try:
+            filtered_pool = host_ops._build_filtered_search_pool(
+                base_pool, ["opensubtitlescom"]
+            )
+            assert isinstance(filtered_pool, SZProviderPool)
+            assert filtered_pool.providers == ["opensubtitlescom"]
+            assert filtered_pool.provider_configs["opensubtitlescom"] == {
+                "apikey": "k1"
+            }
+            assert isinstance(filtered_pool.blacklist, _Blacklist)
+            assert (
+                filtered_pool.blacklist.is_valid(
+                    "opensubtitlescom", SimpleNamespace(id="blk-1")
+                )
+                is False
+            )
+            assert (
+                filtered_pool.blacklist.is_valid(
+                    "opensubtitlescom",
+                    SimpleNamespace(
+                        id="alias-1",
+                        source_provider="opensubtitlescom",
+                        _official_catalog_ids_allowed=lambda: True,
+                    ),
+                )
+                is False
+            )
+            assert isinstance(filtered_pool.ban_list, _Banlist)
+            assert filtered_pool.ban_list.must_contain == ["WEB-DL"]
+            assert filtered_pool.ban_list.must_not_contain == ["CAM"]
+            assert (
+                filtered_pool.ban_list.is_valid(
+                    SimpleNamespace(release_info="Movie.2025.CAM.x264")
+                )
+                is False
+            )
+            assert (
+                filtered_pool.ban_list.is_valid(
+                    SimpleNamespace(release_info="Movie.2025.BluRay.x264")
+                )
+                is False
+            )
+            assert (
+                filtered_pool.ban_list.is_valid(
+                    SimpleNamespace(release_info="Movie.2025.WEB-DL.x264")
+                )
+                is True
+            )
+            assert list(filtered_pool.lang_equals) == [lang_pair]
+            assert filtered_pool.throttle_announce is _announce
+            assert filtered_pool.pre_download_hook is _pre
+            assert filtered_pool.post_download_hook is _post
+            assert filtered_pool.language_hook is _lang_hook
+            assert filtered_pool.adoption_gate is _gate
+            filtered_pool.throttle_callback("opensubtitlescom", RuntimeError("429"))
+            assert len(throttled) == 1
+            assert throttled[0][0] == "opensubtitlescom"
+        finally:
+            if filtered_pool is not None:
+                filtered_pool.terminate()
+            base_pool.terminate()
+
+        # Verify _extract_ban_list and minimal test doubles (Mapping, None, opaque object, language_equals attr).
+        assert host_ops._extract_ban_list(None) is None
+        assert host_ops._extract_ban_list(object()) is None
+        assert host_ops._extract_ban_list({"must_contain": ["1080p"]}) == {
+            "must_contain": ["1080p"],
+            "must_not_contain": [],
+        }
+        minimal_pool = SimpleNamespace(
+            provider_configs=None,
+            blacklist=[("subdl", "99")],
+            ban_list={"must_not_contain": ["HDTS"]},
+            language_equals=[lang_pair],
+        )
+        built_minimal = host_ops._build_filtered_search_pool(minimal_pool, ["subdl"])
+        try:
+            assert built_minimal.ban_list.must_not_contain == ["HDTS"]
+            assert built_minimal.ban_list.must_contain == []
+            assert list(built_minimal.lang_equals) == [lang_pair]
+            assert ("subdl", "99") in built_minimal.blacklist
+        finally:
+            built_minimal.terminate()
+
+        # Verify host_subtitles_call(op="search") forwards all pool attributes, filters providers,
+        # applies min_score override, and returns downloaded bytes.
+        vid = tmp_path / "movie.mkv"
+        vid.write_bytes(b"video")
+        rt = host_ops.ResolvedTarget(
+            media_type="movie",
+            item_id=7,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="Movie",
+            year=2025,
+            profile_id=3,
+            series_id=None,
+            scene_name="Movie.2025.WEB-DL",
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        )
+        monkeypatch.setattr(host_ops, "resolve_media_target", lambda _t: rt)
+        monkeypatch.setattr("subtitles.pool._update_pool", lambda *_a, **_kw: False)
+        base_stub = SimpleNamespace(
+            providers=["opensubtitlescom", "subdl"],
+            provider_configs={"opensubtitlescom": {"k": "v"}},
+            blacklist=blacklist,
+            ban_list=_Banlist(must_not_contain=["CAM"], must_contain=["WEB-DL"]),
+            lang_equals=[lang_pair],
+            throttle_callback=_throttle,
+            throttle_announce=_announce,
+            pre_download_hook=_pre,
+            post_download_hook=_post,
+            language_hook=_lang_hook,
+            adoption_gate=_gate,
+        )
+        monkeypatch.setattr(
+            "subtitles.download._get_pool", lambda *_a, **_kw: base_stub
+        )
+        monkeypatch.setattr(host_ops, "is_fallback_provider", lambda _p: False)
+        monkeypatch.setattr(
+            host_ops, "is_generated_subtitle_provider", lambda _p: False
+        )
+        monkeypatch.setattr("subtitles.utils.get_video", lambda *_a, **_kw: object())
+        monkeypatch.setattr("subtitles.utils._get_scores", lambda *_a: (60, 120, {}))
+        monkeypatch.setattr(
+            "languages.get_languages.alpha3_from_alpha2",
+            lambda code: {"en": "eng", "fr": "fra"}.get(code, code),
+        )
+        captured: dict[str, object] = {}
+
+        class _CapturingPool:
+            _FALLBACK_PROVIDER_NAMES = frozenset()
+
+            def __init__(self, **kw):
+                captured["init_kwargs"] = kw
+
+            def list_subtitles(self, *_a):
+                return [SimpleNamespace(id="1")]
+
+            def download_best_subtitles(self, *_a, **kw):
+                captured["min_score"] = kw["min_score"]
+                return [
+                    SimpleNamespace(
+                        content=b"1\n00:00:01,000 --> 00:00:02,000\nHi\n",
+                        format="srt",
+                        provider_name="opensubtitlescom",
+                        score=90,
+                    )
+                ]
+
+            def terminate(self):
+                captured["terminated"] = True
+
+        monkeypatch.setattr("subliminal_patch.core.SZProviderPool", _CapturingPool)
+        res = host_ops.host_subtitles_call(
+            {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 7},
+                "target_language": "en",
+                "providers": ["opensubtitlescom"],
+                "min_score": 75,
+            },
+            10.0,
+            caller_id="ext_p",
+        )
+        assert res["found"] is True
+        assert res["provider"] == "opensubtitlescom"
+        assert res["score"] == 75.0
+        assert captured["min_score"] == 90
+        assert captured["terminated"] is True
+        init_kw = captured["init_kwargs"]
+        assert isinstance(init_kw, dict)
+        assert init_kw["providers"] == ["opensubtitlescom"]
+        assert init_kw["blacklist"] is blacklist
+        assert init_kw["ban_list"] == {
+            "must_contain": ["WEB-DL"],
+            "must_not_contain": ["CAM"],
+        }
+        assert init_kw["language_equals"] == [lang_pair]
+        assert init_kw["throttle_callback"] is _throttle
+        assert init_kw["throttle_announce"] is _announce
+        assert init_kw["pre_download_hook"] is _pre
+        assert init_kw["post_download_hook"] is _post
+        assert init_kw["language_hook"] is _lang_hook
+        assert init_kw["adoption_gate"] is _gate
+
+        with pytest.raises(HostCallError) as bad_prov:
+            host_ops.host_subtitles_call(
+                {
+                    "op": "search",
+                    "target": {"media_type": "movie", "id": 7},
+                    "providers": "opensubtitlescom",
+                },
+                10.0,
+                caller_id="ext_p",
+            )
+        assert bad_prov.value.code == "invalid"
+
+    def test_search_passes_source_and_sports_context_and_scales_scores(
+        self, tmp_path, monkeypatch
+    ):
+        from app.config import settings
+        from media_sources.context import SourceItemContext
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+
+        vid = tmp_path / "show_s01e01.mkv"
+        vid.write_bytes(b"v")
+
+        def _make_source_ctx(kind: str) -> SourceItemContext:
+            return SourceItemContext(
+                item_id=101,
+                kind=kind,
+                source_id=1,
+                library_id=2,
+                path=str(vid),
+                profile_id=5,
+                title="Target Title",
+                year=2025,
+                group_title="Group" if kind != "movie" else None,
+                season=1 if kind == "episode" else None,
+                episode=2 if kind == "episode" else None,
+                event_date="2025-05-01" if kind == "sports_event" else None,
+                imdb_id="tt1234567",
+                tmdb_id="555",
+                tvdb_id=None,
+                series_imdb_id=None,
+                series_tvdb_id=None,
+                publication_type="sports" if kind == "sports_event" else kind,
+            )
+
+        calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+        def _update_pool(*a, **kw):
+            calls.append(("update_pool", a, kw))
+            return False
+
+        def _get_pool(*a, **kw):
+            calls.append(("get_pool", a, kw))
+            return SimpleNamespace(providers=["opensubtitlescom"], provider_configs={})
+
+        def _get_video(*a, **kw):
+            calls.append(("get_video", a, kw))
+            return object()
+
+        def _get_scores(*a):
+            calls.append(("get_scores", a, {}))
+            return (50, 360 if a[0] == "series" else 120, {})
+
+        class _EmptyPool:
+            _FALLBACK_PROVIDER_NAMES = frozenset()
+
+            def __init__(self, **_kw):
+                pass
+
+            def list_subtitles(self, *_a):
+                return []
+
+            def terminate(self):
+                pass
+
+        monkeypatch.setattr("subtitles.pool._update_pool", _update_pool)
+        monkeypatch.setattr("subtitles.download._get_pool", _get_pool)
+        monkeypatch.setattr("subtitles.utils.get_video", _get_video)
+        monkeypatch.setattr("subtitles.utils._get_scores", _get_scores)
+        monkeypatch.setattr("subliminal_patch.core.SZProviderPool", _EmptyPool)
+        monkeypatch.setattr(
+            "languages.get_languages.alpha3_from_alpha2",
+            lambda code: {"en": "eng", "fr": "fra"}.get(code, code),
+        )
+        monkeypatch.setattr(host_ops, "is_fallback_provider", lambda _p: False)
+        monkeypatch.setattr(
+            host_ops, "is_generated_subtitle_provider", lambda _p: False
+        )
+        monkeypatch.setattr(settings.general, "minimum_score", 90)
+        monkeypatch.setattr(settings.general, "minimum_score_movie", 70)
+        monkeypatch.setattr(settings.general, "minimum_score_sports", 60)
+
+        def _rt(media_type: str, *, source_context=None, sports_context=None):
+            return host_ops.ResolvedTarget(
+                media_type=media_type,
+                item_id=101,
+                arr_instance_id=3 if media_type in ("episode", "sports") else None,
+                video_path=str(vid),
+                db_path=str(vid),
+                title="Target Title",
+                year=2025,
+                profile_id=5,
+                series_id=10 if media_type == "episode" else None,
+                scene_name=None,
+                raw_subtitles=[],
+                missing_subtitles=[],
+                audio_language=[],
+                source_context=source_context,
+                sports_context=sports_context,
+            )
+
+        # Missing source_context -> not_found.
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("source", source_context=None),
+        )
+        with pytest.raises(HostCallError) as missing_src:
+            host_ops.host_subtitles_call(
+                {"op": "search", "target": {"media_type": "source", "id": 101}},
+                10.0,
+            )
+        assert missing_src.value.code == "not_found"
+
+        # Missing sports_context -> not_found.
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("sports", sports_context=None),
+        )
+        with pytest.raises(HostCallError) as missing_sp:
+            host_ops.host_subtitles_call(
+                {"op": "search", "target": {"media_type": "sports", "id": 101}},
+                10.0,
+            )
+        assert missing_sp.value.code == "not_found"
+
+        # Source episode -> pool_type="series", source=sctx.
+        ep_ctx = _make_source_ctx("episode")
+        calls.clear()
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("source", source_context=ep_ctx),
+        )
+        assert host_ops.host_subtitles_call(
+            {"op": "search", "target": {"media_type": "source", "id": 101}},
+            10.0,
+        ) == {"found": False}
+        assert calls[0] == ("update_pool", ("series", 5), {"source": ep_ctx})
+        assert calls[1] == ("get_pool", ("series", 5), {"source": ep_ctx})
+        assert calls[2][0] == "get_video"
+        assert calls[2][2]["media_type"] == "series"
+        assert calls[2][2]["source"] is ep_ctx
+        assert calls[3] == ("get_scores", ("series", 70, 90), {})
+
+        # Source movie -> pool_type="movie", source=sctx.
+        mv_ctx = _make_source_ctx("movie")
+        calls.clear()
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("source", source_context=mv_ctx),
+        )
+        assert host_ops.host_subtitles_call(
+            {"op": "search", "target": {"media_type": "source", "id": 101}},
+            10.0,
+        ) == {"found": False}
+        assert calls[0] == ("update_pool", ("movie", 5), {"source": mv_ctx})
+        assert calls[1] == ("get_pool", ("movie", 5), {"source": mv_ctx})
+        assert calls[2][2]["media_type"] == "movie"
+        assert calls[2][2]["source"] is mv_ctx
+        assert calls[3] == ("get_scores", ("movie", 70, 90), {})
+
+        # Source sports_event -> pool_type="movie", source=sctx, sports min_score.
+        sp_src_ctx = _make_source_ctx("sports_event")
+        calls.clear()
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("source", source_context=sp_src_ctx),
+        )
+        assert host_ops.host_subtitles_call(
+            {"op": "search", "target": {"media_type": "source", "id": 101}},
+            10.0,
+        ) == {"found": False}
+        assert calls[0] == ("update_pool", ("movie", 5), {"source": sp_src_ctx})
+        assert calls[1] == ("get_pool", ("movie", 5), {"source": sp_src_ctx})
+        assert calls[2][2]["source"] is sp_src_ctx
+        assert calls[3] == ("get_scores", ("movie", 60, 90), {})
+
+        # Sports target -> pool_type="sports", context=sports_ctx, sports min_score.
+        sp_ctx = SimpleNamespace(event_id=101, arr_instance_id=3)
+        calls.clear()
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda _t: _rt("sports", sports_context=sp_ctx),
+        )
+        assert host_ops.host_subtitles_call(
+            {"op": "search", "target": {"media_type": "sports", "id": 101}},
+            10.0,
+        ) == {"found": False}
+        assert calls[0] == ("update_pool", ("sports", 5), {"context": sp_ctx})
+        assert calls[1] == ("get_pool", ("sports", 5), {"context": sp_ctx})
+        assert calls[2][2]["media_type"] == "sports"
+        assert calls[2][2]["context"] is sp_ctx
+        assert calls[3] == ("get_scores", ("sports", 60, 90), {})
+
+        # Standard episode -> no source/context kwargs passed.
+        calls.clear()
+        monkeypatch.setattr(host_ops, "resolve_media_target", lambda _t: _rt("episode"))
+        assert host_ops.host_subtitles_call(
+            {"op": "search", "target": {"media_type": "episode", "id": 101}},
+            10.0,
+        ) == {"found": False}
+        assert calls[0] == ("update_pool", ("series", 5), {})
+        assert calls[1] == ("get_pool", ("series", 5), {})
+        assert "source" not in calls[2][2]
+        assert "context" not in calls[2][2]
+        assert calls[2][2]["media_type"] == "series"
+
+    def test_write_subtitle_atomically_honors_output_format_for_override_and_indexed_paths(
+        self, tmp_path, monkeypatch
+    ):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+        from subtitles.tools.subsync_engines import regular_subtitle_version
+
+        video = tmp_path / "movie.mkv"
+        video.write_bytes(b"vid")
+        ass = tmp_path / "movie.en.ass"
+        ass.write_text("[Script Info]\nTitle: original\n", encoding="utf-8")
+        ver_ass = host_ops._serialize_version(regular_subtitle_version(str(ass)))
+        assert ver_ass is not None
+
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
+        monkeypatch.setattr("utilities.post_processing.set_chmod", lambda **kw: None)
+        monkeypatch.setattr(
+            "languages.get_languages.languages_dict",
+            [{"code2": "en", "code3": "eng"}, {"code2": "fr", "code3": "fra"}],
+            raising=False,
+        )
+        monkeypatch.setattr("radarr.notify.notify_radarr", lambda *_a, **_kw: None)
+        monkeypatch.setattr("sonarr.notify.notify_sonarr", lambda *_a, **_kw: None)
+
+        def _rt(raw_subtitles):
+            return host_ops.ResolvedTarget(
+                media_type="movie",
+                item_id=1,
+                arr_instance_id=None,
+                video_path=str(video),
+                db_path=str(video),
+                title="Movie",
+                year=2025,
+                profile_id=1,
+                series_id=None,
+                scene_name=None,
+                raw_subtitles=raw_subtitles,
+                missing_subtitles=[],
+                audio_language=[],
+            )
+
+        # 1. destination_override extension mismatch without save_copy_suffix is rejected before touching disk.
+        with pytest.raises(
+            HostCallError, match=r"destination extension '\.ass'"
+        ) as exc1:
+            host_ops._write_subtitle_atomically(
+                _rt([["en", str(ass)]]),
+                content=b"1\n00:00:01,000 --> 00:00:02,000\nsrt\n",
+                language="en",
+                hi=False,
+                forced=False,
+                fmt="srt",
+                expected_file_version=ver_ass,
+                create_backup=False,
+                destination_override=str(ass),
+            )
+        assert exc1.value.code == "invalid"
+        assert "Title: original" in ass.read_text(encoding="utf-8")
+
+        # 2. destination_override mismatch WITH save_copy_suffix writes a new .srt copy and checks ver_ass.
+        dest_copy, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(ass)]]),
+            content=b"srt-copy",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=ver_ass,
+            create_backup=False,
+            destination_override=str(ass),
+            save_copy_suffix="converted",
+        )
+        assert dest_copy.endswith("movie.converted.en.srt")
+        assert (tmp_path / "movie.converted.en.srt").read_bytes() == b"srt-copy"
+        assert "Title: original" in ass.read_text(encoding="utf-8")
+
+        # 3. Indexed .ass with expected_file_version matching .ass and format='srt' (no save_copy_suffix) rejects.
+        with pytest.raises(
+            HostCallError, match=r"existing subtitle extension '\.ass'"
+        ) as exc3:
+            host_ops._write_subtitle_atomically(
+                _rt([["en", None], ["fr", str(ass)], ["en", str(ass)]]),
+                content=b"srt-bytes",
+                language="en",
+                hi=False,
+                forced=False,
+                fmt="srt",
+                expected_file_version=ver_ass,
+                create_backup=False,
+            )
+        assert exc3.value.code == "invalid"
+        assert "Title: original" in ass.read_text(encoding="utf-8")
+
+        # 4. Indexed .ass with expected_file_version and save_copy_suffix writes a new .srt copy.
+        dest_ver_copy, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(ass)]]),
+            content=b"srt-from-ver",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=ver_ass,
+            create_backup=False,
+            save_copy_suffix="fromver",
+        )
+        assert dest_ver_copy.endswith("movie.fromver.en.srt")
+        assert (tmp_path / "movie.fromver.en.srt").read_bytes() == b"srt-from-ver"
+
+        # 5. Indexed .ass without expected_file_version and WITH save_copy_suffix falls back to .ass as orig.
+        dest_fallback_copy, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(ass)]]),
+            content=b"srt-fallback",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=None,
+            create_backup=False,
+            save_copy_suffix="alt",
+        )
+        assert dest_fallback_copy.endswith("movie.alt.en.srt")
+        assert (tmp_path / "movie.alt.en.srt").read_bytes() == b"srt-fallback"
+
+        # 6. Indexed .ass only, format='srt', no expected_file_version and no save_copy_suffix ->
+        # creates new movie.en.srt via output_paths instead of corrupting movie.en.ass.
+        dest_new_srt, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(ass)]]),
+            content=b"new-srt-content",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=None,
+            create_backup=False,
+        )
+        srt_path = tmp_path / "movie.en.srt"
+        assert dest_new_srt == str(srt_path)
+        assert srt_path.read_bytes() == b"new-srt-content"
+        assert "Title: original" in ass.read_text(encoding="utf-8")
+
+        # 7. When both .ass and .srt are indexed, format='srt' reuses .srt (and leaves .ass intact).
+        dest_same_ext, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(ass)], ["en", str(srt_path)]]),
+            content=b"updated-srt",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=None,
+            create_backup=False,
+        )
+        assert dest_same_ext == str(srt_path)
+        assert srt_path.read_bytes() == b"updated-srt"
+        assert "Title: original" in ass.read_text(encoding="utf-8")
+
+        # 8. Two indexed .srt files: expected_file_version selects the exact versioned file.
+        second_srt = tmp_path / "movie.alt2.en.srt"
+        second_srt.write_bytes(b"second-original")
+        ver_second = host_ops._serialize_version(
+            regular_subtitle_version(str(second_srt))
+        )
+        dest_second, _ = host_ops._write_subtitle_atomically(
+            _rt([["en", str(srt_path)], ["en", str(second_srt)]]),
+            content=b"second-updated",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=ver_second,
+            create_backup=False,
+        )
+        assert dest_second == str(second_srt)
+        assert second_srt.read_bytes() == b"second-updated"
+        assert srt_path.read_bytes() == b"updated-srt"
+
+    def test_write_preserves_upgrade_eligibility_extraction_lineage_and_history_semantics(
+        self, tmp_path, monkeypatch
+    ):
+        import contextlib
+        import app.database as database_module
+        from app.database import (
+            Base,
+            TableEpisodes,
+            TableHistory,
+            TableHistoryMovie,
+            TableMovies,
+            TableShows,
+        )
+        from media_sources.subtitle_tools import SOURCE_SUBTITLE_EDITED_ACTION
+        from provider_hub import host_ops
+        from sqlalchemy import create_engine, insert, select
+        from sqlalchemy.orm import scoped_session, sessionmaker
+        from subtitles import upgrade
+        from subtitles.upgrade import (
+            _FILE_WRITING_ACTIONS,
+            _extracted_paths,
+            get_upgradable_episode_subtitles,
+            get_upgradable_movies_subtitles,
+            latest_row_actions,
+        )
+
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        session = scoped_session(sessionmaker(bind=engine))
+        upgrade_settings = SimpleNamespace(
+            general=SimpleNamespace(
+                days_to_upgrade_subs=365,
+                use_embedded_subs=True,
+                upgrade_manual=False,
+                upgrade_translated=False,
+                upgrade_subs=True,
+                use_sportarr=False,
+            )
+        )
+        monkeypatch.setattr(upgrade, "database", session)
+        monkeypatch.setattr(upgrade, "settings", upgrade_settings)
+        monkeypatch.setattr(database_module, "database", session)
+        monkeypatch.setattr(
+            database_module,
+            "settings",
+            SimpleNamespace(
+                radarr=SimpleNamespace(excluded_tags=[], only_monitored=False),
+                sonarr=SimpleNamespace(
+                    excluded_series_types=[],
+                    excluded_tags=[],
+                    exclude_season_zero=False,
+                    only_monitored=False,
+                ),
+            ),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
+        monkeypatch.setattr("utilities.post_processing.set_chmod", lambda **kw: None)
+        monkeypatch.setattr("radarr.notify.notify_radarr", lambda *_a, **_kw: None)
+        monkeypatch.setattr("sonarr.notify.notify_sonarr", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.log_extracted",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("log_extracted must not be called")
+            ),
+        )
+
+        try:
+            mv_vid = tmp_path / "movie.mkv"
+            mv_vid.write_bytes(b"v")
+            mv_dl_srt = tmp_path / "movie.en.srt"
+            mv_dl_srt.write_text("downloaded", encoding="utf-8")
+            mv_ext_srt = tmp_path / "movie.fr.srt"
+            mv_ext_srt.write_text("extracted", encoding="utf-8")
+
+            ep_vid = tmp_path / "show_s01e01.mkv"
+            ep_vid.write_bytes(b"v")
+            ep_dl_srt = tmp_path / "show_s01e01.en.srt"
+            ep_dl_srt.write_text("ep-downloaded", encoding="utf-8")
+            ep_ext_srt = tmp_path / "show_s01e01.fr.srt"
+            ep_ext_srt.write_text("ep-extracted", encoding="utf-8")
+
+            session.execute(
+                insert(TableMovies).values(
+                    id=30,
+                    radarrId=30,
+                    arr_instance_id=2,
+                    tmdbId="100",
+                    title="Movie",
+                    path=str(mv_vid),
+                    monitored="True",
+                    tags="[]",
+                    subtitles=repr([["en", str(mv_dl_srt)], ["fr", str(mv_ext_srt)]]),
+                )
+            )
+            session.execute(
+                insert(TableShows).values(
+                    id=10,
+                    sonarrSeriesId=10,
+                    arr_instance_id=1,
+                    title="Show",
+                    path=str(tmp_path),
+                    seriesType="standard",
+                    tags="[]",
+                )
+            )
+            session.execute(
+                insert(TableEpisodes).values(
+                    id=20,
+                    series_id=10,
+                    sonarrEpisodeId=20,
+                    sonarrSeriesId=10,
+                    arr_instance_id=1,
+                    title="Pilot",
+                    season=1,
+                    episode=1,
+                    path=str(ep_vid),
+                    monitored="True",
+                    subtitles=repr([["en", str(ep_dl_srt)], ["fr", str(ep_ext_srt)]]),
+                )
+            )
+            now = datetime.now()
+            session.execute(
+                insert(TableHistoryMovie).values(
+                    id=201,
+                    arr_instance_id=2,
+                    movie_id=30,
+                    radarrId=30,
+                    action=1,
+                    description="Downloaded",
+                    language="en",
+                    provider="opensubtitlescom",
+                    score=90,
+                    score_out_of=180,
+                    timestamp=now - timedelta(minutes=30),
+                    video_path=str(mv_vid),
+                    subtitles_path=str(mv_dl_srt),
+                )
+            )
+            session.execute(
+                insert(TableHistoryMovie).values(
+                    id=202,
+                    arr_instance_id=2,
+                    movie_id=30,
+                    radarrId=30,
+                    action=8,
+                    description="Extracted",
+                    language="fr",
+                    provider="embedded",
+                    score=180,
+                    score_out_of=180,
+                    timestamp=now - timedelta(minutes=30),
+                    video_path=str(mv_vid),
+                    subtitles_path=str(mv_ext_srt),
+                )
+            )
+            session.execute(
+                insert(TableHistory).values(
+                    id=101,
+                    arr_instance_id=1,
+                    series_id=10,
+                    episode_id=20,
+                    sonarrEpisodeId=20,
+                    sonarrSeriesId=10,
+                    action=1,
+                    description="Downloaded",
+                    language="en",
+                    provider="opensubtitlescom",
+                    score=90,
+                    score_out_of=360,
+                    timestamp=now - timedelta(minutes=30),
+                    video_path=str(ep_vid),
+                    subtitles_path=str(ep_dl_srt),
+                )
+            )
+            session.execute(
+                insert(TableHistory).values(
+                    id=102,
+                    arr_instance_id=1,
+                    series_id=10,
+                    episode_id=20,
+                    sonarrEpisodeId=20,
+                    sonarrSeriesId=10,
+                    action=8,
+                    description="Extracted",
+                    language="fr",
+                    provider="embedded",
+                    score=360,
+                    score_out_of=360,
+                    timestamp=now - timedelta(minutes=30),
+                    video_path=str(ep_vid),
+                    subtitles_path=str(ep_ext_srt),
+                )
+            )
+            session.commit()
+
+            assert get_upgradable_movies_subtitles() == {201: None}
+            assert get_upgradable_episode_subtitles() == {101: None}
+
+            mv_rt = host_ops.ResolvedTarget(
+                media_type="movie",
+                item_id=30,
+                arr_instance_id=2,
+                video_path=str(mv_vid),
+                db_path=str(mv_vid),
+                title="Movie",
+                year=2025,
+                profile_id=1,
+                series_id=None,
+                scene_name=None,
+                raw_subtitles=[["en", str(mv_dl_srt)], ["fr", str(mv_ext_srt)]],
+                missing_subtitles=[],
+                audio_language=[],
+            )
+            ep_rt = host_ops.ResolvedTarget(
+                media_type="episode",
+                item_id=20,
+                arr_instance_id=1,
+                video_path=str(ep_vid),
+                db_path=str(ep_vid),
+                title="Pilot",
+                year=2025,
+                profile_id=1,
+                series_id=10,
+                scene_name=None,
+                raw_subtitles=[["en", str(ep_dl_srt)], ["fr", str(ep_ext_srt)]],
+                missing_subtitles=[],
+                audio_language=[],
+            )
+
+            # Rewrite both downloaded and extracted movie/episode subtitles through a plugin.
+            for rt, lang in (
+                (mv_rt, "en"),
+                (mv_rt, "fr"),
+                (ep_rt, "en"),
+                (ep_rt, "fr"),
+            ):
+                host_ops._write_subtitle_atomically(
+                    rt,
+                    content=b"rewritten-by-plugin",
+                    language=lang,
+                    hi=False,
+                    forced=False,
+                    fmt="srt",
+                    expected_file_version=None,
+                    create_backup=False,
+                    history_note="Cleaned lines",
+                    provider_label="cleaner_plugin",
+                )
+
+            # Downloaded subtitles remain upgrade-eligible; extracted subtitles keep extraction lineage.
+            assert get_upgradable_movies_subtitles() == {201: None}
+            assert get_upgradable_episode_subtitles() == {101: None}
+            assert _extracted_paths(
+                TableHistoryMovie, TableHistoryMovie.radarrId, {(30, 2)}
+            ) == {(30, 2, str(mv_ext_srt))}
+            assert _extracted_paths(
+                TableHistory, TableHistory.sonarrEpisodeId, {(20, 1)}
+            ) == {(20, 1, str(ep_ext_srt))}
+            assert [
+                r.action
+                for r in session.execute(select(TableHistoryMovie)).scalars().all()
+            ] == [1, 8]
+            assert [
+                r.action for r in session.execute(select(TableHistory)).scalars().all()
+            ] == [1, 8]
+
+            # Source write logs SOURCE_SUBTITLE_EDITED_ACTION (10), outside file-writing actions.
+            assert SOURCE_SUBTITLE_EDITED_ACTION == 10
+            assert SOURCE_SUBTITLE_EDITED_ACTION not in _FILE_WRITING_ACTIONS
+            assert SOURCE_SUBTITLE_EDITED_ACTION not in latest_row_actions([1, 2, 3])
+            src_srt = tmp_path / "source.en.hi.srt"
+            src_srt.write_text("orig", encoding="utf-8")
+            src_ctx = SimpleNamespace(item_id=55, path=str(mv_vid))
+            src_edits: list[tuple[object, ...]] = []
+            monkeypatch.setattr(
+                "media_sources.subtitle_tools.log_source_edit",
+                lambda *a, **kw: src_edits.append(a),
+            )
+            monkeypatch.setattr(
+                "subtitles.tools.subsync_engines.subtitle_mutation",
+                lambda *a, **kw: contextlib.nullcontext(),
+            )
+            src_rt = host_ops.ResolvedTarget(
+                media_type="source",
+                item_id=55,
+                arr_instance_id=None,
+                video_path=str(mv_vid),
+                db_path=str(mv_vid),
+                title="Source",
+                year=2025,
+                profile_id=1,
+                series_id=None,
+                scene_name=None,
+                raw_subtitles=[["en:hi", str(src_srt)]],
+                missing_subtitles=[],
+                audio_language=[],
+                source_context=src_ctx,
+            )
+            host_ops._write_subtitle_atomically(
+                src_rt,
+                content=b"edited-src",
+                language="en",
+                hi=True,
+                forced=False,
+                fmt="srt",
+                expected_file_version=None,
+                create_backup=False,
+                history_note="Cleaned source",
+                provider_label="cleaner_plugin",
+            )
+            assert src_edits == [(src_ctx, str(src_srt), "en:hi", "Cleaned source")]
+
+            # Sports write publishes under locks + sports_file_publication without calling sports_history(action=6).
+            sp_srt = tmp_path / "sports.en.srt"
+            sp_srt.write_text("orig-sp", encoding="utf-8")
+            sp_events: list[str] = []
+            sp_sctx = SimpleNamespace(
+                mapped_path=str(mv_vid), original_path=str(mv_vid)
+            )
+
+            @contextlib.contextmanager
+            def _fake_manual_op(item_id, arr_id):
+                sp_events.append(f"manual:{item_id}:{arr_id}")
+                yield (
+                    sp_sctx,
+                    lambda: None,
+                    lambda **_kw: contextlib.nullcontext(),
+                    str(mv_vid),
+                )
+
+            @contextlib.contextmanager
+            def _fake_locks(*paths):
+                sp_events.append(f"locks:{len(paths)}")
+                yield
+
+            @contextlib.contextmanager
+            def _fake_pub(sctx, sig, output_path=None):
+                sp_events.append(f"pub:{sig}:{output_path}")
+                yield (None, lambda: None)
+
+            monkeypatch.setattr(
+                "sportarr.subtitles.sports_manual_operation", _fake_manual_op
+            )
+            monkeypatch.setattr(
+                "sportarr.subtitles.candidate_signature", lambda _c: "sig-1"
+            )
+            monkeypatch.setattr(
+                "subtitles.tools.subsync_engines.subtitle_write_locks", _fake_locks
+            )
+            monkeypatch.setattr("sportarr.subtitles.sports_file_publication", _fake_pub)
+            monkeypatch.setattr(
+                "sportarr.subtitles.sports_history",
+                lambda *_a, **_kw: (_ for _ in ()).throw(
+                    AssertionError("sports_history must not be called")
+                ),
+            )
+            sp_rt = host_ops.ResolvedTarget(
+                media_type="sports",
+                item_id=77,
+                arr_instance_id=4,
+                video_path=str(mv_vid),
+                db_path=str(mv_vid),
+                title="Race",
+                year=2025,
+                profile_id=1,
+                series_id=None,
+                scene_name=None,
+                raw_subtitles=[["en", str(sp_srt)]],
+                missing_subtitles=[],
+                audio_language=[],
+            )
+            sp_dest, _ = host_ops._write_subtitle_atomically(
+                sp_rt,
+                content=b"edited-sports",
+                language="en",
+                hi=False,
+                forced=False,
+                fmt="srt",
+                expected_file_version=None,
+                create_backup=False,
+                history_note="Cleaned sports",
+                provider_label="cleaner_plugin",
+            )
+            assert sp_dest == str(sp_srt)
+            assert sp_srt.read_bytes() == b"edited-sports"
+            assert sp_events == [
+                "manual:77:4",
+                "locks:2",
+                f"pub:sig-1:{sp_srt}",
+            ]
+        finally:
+            session.remove()
+            engine.dispose()

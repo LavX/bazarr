@@ -1487,6 +1487,198 @@ def host_media_call(
 # --------------------------------------------------------------------------- host.subtitles.v1
 
 
+def _validate_destination_override(
+    destination_override: str, ext: str, save_copy_suffix: str | None
+) -> str:
+    if not save_copy_suffix:
+        dest_ext = os.path.splitext(destination_override)[1].lstrip(".").lower()
+        if dest_ext and dest_ext != ext:
+            raise _err(
+                "invalid",
+                f"Output format '{ext}' does not match destination extension '.{dest_ext}'.",
+            )
+    return destination_override
+
+
+def _matching_external_subtitles(
+    rt: ResolvedTarget, lang_code: str, hi: bool, forced: bool
+) -> list[tuple[dict[str, Any], str, str]]:
+    matched: list[tuple[dict[str, Any], str, str]] = []
+    for desc, mapped in _subtitle_entries(rt):
+        if desc["embedded"] or not mapped:
+            continue
+        if (
+            desc["language"] == lang_code
+            and desc["hi"] == hi
+            and desc["forced"] == forced
+        ):
+            entry_ext = os.path.splitext(mapped)[1].lstrip(".").lower()
+            matched.append((desc, mapped, entry_ext))
+    return matched
+
+
+def _match_versioned_destination(
+    same_ext: Sequence[tuple[dict[str, Any], str]],
+    other_ext: Sequence[tuple[dict[str, Any], str, str]],
+    *,
+    ext: str,
+    expected_file_version: str,
+    save_copy_suffix: str | None,
+) -> str | None:
+    for desc, mapped in same_ext:
+        if desc["file_version"] == expected_file_version:
+            return mapped
+    for desc, mapped, entry_ext in other_ext:
+        if desc["file_version"] == expected_file_version:
+            if entry_ext and not save_copy_suffix:
+                raise _err(
+                    "invalid",
+                    f"Output format '{ext}' does not match existing subtitle extension '.{entry_ext}'.",
+                )
+            return mapped
+    return None
+
+
+def _resolve_write_destination(
+    rt: ResolvedTarget,
+    *,
+    lang_code: str,
+    hi: bool,
+    forced: bool,
+    ext: str,
+    expected_file_version: str | None,
+    destination_override: str | None,
+    save_copy_suffix: str | None,
+) -> str:
+    if destination_override is not None:
+        return _validate_destination_override(
+            destination_override, ext, save_copy_suffix
+        )
+
+    entries = _matching_external_subtitles(rt, lang_code, hi, forced)
+    same_ext = [(d, p) for d, p, e in entries if e == ext]
+    other_ext = [(d, p, e) for d, p, e in entries if e != ext]
+    if expected_file_version is not None:
+        versioned = _match_versioned_destination(
+            same_ext,
+            other_ext,
+            ext=ext,
+            expected_file_version=expected_file_version,
+            save_copy_suffix=save_copy_suffix,
+        )
+        if versioned is not None:
+            return versioned
+    if same_ext:
+        return same_ext[0][1]
+    if save_copy_suffix and other_ext:
+        return other_ext[0][1]
+
+    from subtitles.tools.embedded_extract import output_paths
+
+    candidates = output_paths(
+        rt.video_path, lang_code, hi, forced, (f".{ext}",), create=True
+    )
+    return (
+        candidates[0]
+        if candidates
+        else f"{os.path.splitext(rt.video_path)[0]}.{lang_code}.{ext}"
+    )
+
+
+def _apply_save_copy_suffix(
+    destination: str, lang_code: str, ext: str, save_copy_suffix: str
+) -> str:
+    safe_suffix = re.sub(r"[^A-Za-z0-9_-]+", "", str(save_copy_suffix))[:24] or "copy"
+    stem, _cur_ext = os.path.splitext(destination)
+    # Keep trailing language and HI/forced tokens (e.g. .en.hi.forced) at the end
+    # so Bazarr reindexing and media servers preserve language and flag detection.
+    trailing_tokens: list[str] = []
+    flag_tokens = {"hi", "sdh", "cc", "forced"}
+    while "." in stem:
+        base, tail = stem.rsplit(".", 1)
+        if tail.lower() in flag_tokens:
+            trailing_tokens.insert(0, tail)
+            stem = base
+        else:
+            break
+    if lang_code and stem.lower().endswith(f".{lang_code.lower()}"):
+        cut = len(lang_code) + 1
+        trailing_tokens.insert(0, stem[-(cut - 1) :])
+        stem = stem[:-cut]
+    suffix_part = ".".join([safe_suffix, *trailing_tokens])
+    return f"{stem}.{suffix_part}.{ext}"
+
+
+def _record_plugin_write_history(
+    rt: ResolvedTarget,
+    destination: str,
+    language_tag: str,
+    history_note: str | None,
+    provider_label: str,
+) -> None:
+    note = history_note or f"Updated by {provider_label}"
+    source_ctx = getattr(rt, "source_context", None)
+    if rt.media_type == "source" and source_ctx is not None:
+        from media_sources.subtitle_tools import log_source_edit
+
+        with contextlib.suppress(Exception):
+            log_source_edit(source_ctx, destination, language_tag, note)
+        return
+    logger.info(
+        "BAZARR %s updated %s subtitle (%s): %s",
+        provider_label,
+        rt.media_type,
+        language_tag,
+        note,
+    )
+
+
+def _notify_arr_after_write(rt: ResolvedTarget) -> None:
+    with contextlib.suppress(Exception):
+        from app.database import database
+        from arr_instances.resolution import client_for_instance
+
+        arr_client = (
+            client_for_instance(database, rt.arr_instance_id, enabled_only=False)
+            if rt.arr_instance_id is not None
+            else None
+        )
+        if rt.media_type == "episode" and rt.series_id is not None:
+            from sonarr.notify import notify_sonarr
+
+            notify_sonarr(rt.series_id, arr_client=arr_client)
+        elif rt.media_type == "movie":
+            from radarr.notify import notify_radarr
+
+            notify_radarr(rt.item_id, arr_client=arr_client)
+
+
+def _replace_subtitle_file(
+    destination: str,
+    orig_destination: str,
+    content: bytes,
+    *,
+    expected_file_version: str | None,
+    create_backup: bool,
+) -> str | None:
+    from subtitles.new_subtitle import write_bytes_atomically
+    from subtitles.tools.subsync_engines import regular_subtitle_version
+    from utilities.post_processing import set_chmod
+
+    if expected_file_version is not None:
+        actual = _serialize_version(regular_subtitle_version(orig_destination))
+        if actual != expected_file_version:
+            raise _err("conflict", "Subtitle file changed before write.")
+    if create_backup and os.path.isfile(destination):
+        _backup_subtitle(destination)
+    parent = os.path.dirname(destination) or "."
+    os.makedirs(parent, exist_ok=True)
+    write_bytes_atomically(destination, content, replace=True)
+    with contextlib.suppress(Exception):
+        set_chmod(subtitles_path=destination)
+    return _serialize_version(regular_subtitle_version(destination))
+
+
 def _write_subtitle_atomically(
     rt: ResolvedTarget,
     *,
@@ -1503,74 +1695,31 @@ def _write_subtitle_atomically(
     provider_label: str = "plugin",
 ) -> tuple[str, str | None]:
     """Atomic subtitle write across episode, movie, sports, and source."""
-    from subtitles.tools.embedded_extract import log_extracted, output_paths, reindex
+    from subtitles.tools.embedded_extract import reindex
     from subtitles.tools.subsync_engines import (
-        regular_subtitle_version,
         subtitle_mutation,
         subtitle_write_locks,
     )
-    from utilities.post_processing import set_chmod
 
     ext = fmt.lstrip(".").lower()
     if ext not in ALLOWED_FORMATS:
         ext = "srt"
     lang_code, _, _ = _parse_lang_tag(language)
-    destination = destination_override
-    if destination is None:
-        try:
-            _, existing = _find_indexed_subtitle(
-                rt, {"language": lang_code, "hi": hi, "forced": forced}
-            )
-            destination = existing
-        except HostCallError:
-            candidates = output_paths(
-                rt.video_path, lang_code, hi, forced, (f".{ext}",), create=True
-            )
-            destination = (
-                candidates[0]
-                if candidates
-                else f"{os.path.splitext(rt.video_path)[0]}.{lang_code}.{ext}"
-            )
-
+    destination = _resolve_write_destination(
+        rt,
+        lang_code=lang_code,
+        hi=hi,
+        forced=forced,
+        ext=ext,
+        expected_file_version=expected_file_version,
+        destination_override=destination_override,
+        save_copy_suffix=save_copy_suffix,
+    )
     orig_destination = destination
     if save_copy_suffix:
-        safe_suffix = (
-            re.sub(r"[^A-Za-z0-9_-]+", "", str(save_copy_suffix))[:24] or "copy"
+        destination = _apply_save_copy_suffix(
+            destination, lang_code, ext, save_copy_suffix
         )
-        stem, _cur_ext = os.path.splitext(destination)
-        # Keep trailing language and HI/forced tokens (e.g. .en.hi.forced) at the end
-        # so Bazarr reindexing and media servers preserve language and flag detection.
-        trailing_tokens: list[str] = []
-        flag_tokens = {"hi", "sdh", "cc", "forced"}
-        while "." in stem:
-            base, tail = stem.rsplit(".", 1)
-            if tail.lower() in flag_tokens:
-                trailing_tokens.insert(0, tail)
-                stem = base
-            else:
-                break
-        if lang_code and stem.lower().endswith(f".{lang_code.lower()}"):
-            cut = len(lang_code) + 1
-            trailing_tokens.insert(0, stem[-(cut - 1) :])
-            stem = stem[:-cut]
-        suffix_part = ".".join([safe_suffix, *trailing_tokens])
-        destination = f"{stem}.{suffix_part}.{ext}"
-
-    def _do_replace() -> str | None:
-        if expected_file_version is not None:
-            actual = _serialize_version(regular_subtitle_version(orig_destination))
-            if actual != expected_file_version:
-                raise _err("conflict", "Subtitle file changed before write.")
-        if create_backup and os.path.isfile(destination):
-            _backup_subtitle(destination)
-        parent = os.path.dirname(destination) or "."
-        os.makedirs(parent, exist_ok=True)
-        from subtitles.new_subtitle import write_bytes_atomically
-
-        write_bytes_atomically(destination, content, replace=True)
-        with contextlib.suppress(Exception):
-            set_chmod(subtitles_path=destination)
-        return _serialize_version(regular_subtitle_version(destination))
 
     track = SimpleNamespace(
         media_type=rt.media_type,
@@ -1585,18 +1734,15 @@ def _write_subtitle_atomically(
         hi=hi,
         forced=forced,
         label=lang_code,
-        source_context=rt.source_context,
+        source_context=getattr(rt, "source_context", None),
     )
 
     if rt.media_type == "sports":
-        from sportarr.artifacts import capture_artifact, validate_artifact_stat
         from sportarr.subtitles import (
             candidate_signature,
             sports_file_publication,
-            sports_history,
             sports_manual_operation,
         )
-        from utilities.path_mappings import path_mappings
 
         with sports_manual_operation(rt.item_id, rt.arr_instance_id) as (
             sctx,
@@ -1607,28 +1753,18 @@ def _write_subtitle_atomically(
             sig = candidate_signature(sctx)
             with (
                 subtitle_write_locks(sctx.mapped_path, destination),
-                sports_file_publication(sctx, sig, output_path=destination) as (
-                    session,
-                    _check,
-                ),
+                sports_file_publication(sctx, sig, output_path=destination),
             ):
-                new_ver = _do_replace()
-                artifact = capture_artifact(sctx, destination, sig)
-                validate_artifact_stat(artifact, destination)
-                hist = SimpleNamespace(
-                    message=history_note or f"Updated by {provider_label}",
-                    path=sctx.original_path,
-                    language_code=track.language_code,
-                    provider=provider_label,
-                    score=None,
-                    subs_id=None,
-                    subs_path=path_mappings.path_replace_reverse_instance(
-                        destination, rt.arr_instance_id, "sports"
-                    ),
-                    matched=[],
-                    not_matched=[],
+                new_ver = _replace_subtitle_file(
+                    destination,
+                    orig_destination,
+                    content,
+                    expected_file_version=expected_file_version,
+                    create_backup=create_backup,
                 )
-                sports_history(session, sctx, hist, action=6, artifact=artifact)
+            _record_plugin_write_history(
+                rt, destination, track.language_code, history_note, provider_label
+            )
             reindex(track)
             return destination, new_ver
 
@@ -1639,32 +1775,18 @@ def _write_subtitle_atomically(
         mutation_kwargs["ownership_index"] = SourcePublicationOwnerIndex()
 
     with subtitle_mutation(rt.video_path, destination, **mutation_kwargs):
-        new_ver = _do_replace()
-    with contextlib.suppress(Exception):
-        log_extracted(
-            track,
+        new_ver = _replace_subtitle_file(
             destination,
-            provider=provider_label,
-            description=history_note or f"Updated by {provider_label}",
+            orig_destination,
+            content,
+            expected_file_version=expected_file_version,
+            create_backup=create_backup,
         )
+    _record_plugin_write_history(
+        rt, destination, track.language_code, history_note, provider_label
+    )
     reindex(track)
-    with contextlib.suppress(Exception):
-        from arr_instances.resolution import client_for_instance
-        from app.database import database
-
-        arr_client = (
-            client_for_instance(database, rt.arr_instance_id, enabled_only=False)
-            if rt.arr_instance_id is not None
-            else None
-        )
-        if rt.media_type == "episode" and rt.series_id is not None:
-            from sonarr.notify import notify_sonarr
-
-            notify_sonarr(rt.series_id, arr_client=arr_client)
-        elif rt.media_type == "movie":
-            from radarr.notify import notify_radarr
-
-            notify_radarr(rt.item_id, arr_client=arr_client)
+    _notify_arr_after_write(rt)
     return destination, new_ver
 
 
@@ -1893,6 +2015,180 @@ def _reindex_media_target(rt: ResolvedTarget) -> None:
             event_stream(type="movie", payload=rt.item_id)
         return
     raise _err("invalid", f"Unsupported media_type '{rt.media_type}'.")
+
+
+def _extract_ban_list(raw_ban_list: Any) -> dict[str, list[Any]] | None:
+    if raw_ban_list is None:
+        return None
+    if isinstance(raw_ban_list, Mapping):
+        return {
+            "must_contain": list(raw_ban_list.get("must_contain") or ()),
+            "must_not_contain": list(raw_ban_list.get("must_not_contain") or ()),
+        }
+    must_contain = getattr(raw_ban_list, "must_contain", None)
+    must_not_contain = getattr(raw_ban_list, "must_not_contain", None)
+    if must_contain is None and must_not_contain is None:
+        return None
+    return {
+        "must_contain": list(must_contain or ()),
+        "must_not_contain": list(must_not_contain or ()),
+    }
+
+
+def _build_filtered_search_pool(base_pool: Any, allowed_providers: list[str]) -> Any:
+    from subliminal_patch.core import SZProviderPool
+
+    raw_configs = getattr(base_pool, "provider_configs", None)
+    provider_configs = dict(raw_configs) if isinstance(raw_configs, Mapping) else {}
+    lang_equals = getattr(base_pool, "lang_equals", None)
+    if lang_equals is None:
+        lang_equals = getattr(base_pool, "language_equals", None)
+    return SZProviderPool(
+        providers=allowed_providers,
+        provider_configs=provider_configs,
+        blacklist=getattr(base_pool, "blacklist", None),
+        ban_list=_extract_ban_list(getattr(base_pool, "ban_list", None)),
+        throttle_callback=getattr(base_pool, "throttle_callback", None),
+        throttle_announce=getattr(base_pool, "throttle_announce", None),
+        pre_download_hook=getattr(base_pool, "pre_download_hook", None),
+        post_download_hook=getattr(base_pool, "post_download_hook", None),
+        language_hook=getattr(base_pool, "language_hook", None),
+        language_equals=list(lang_equals) if lang_equals is not None else None,
+        adoption_gate=getattr(base_pool, "adoption_gate", None),
+    )
+
+
+def _resolve_search_scope(rt: ResolvedTarget) -> tuple[str, dict[str, Any]]:
+    if rt.media_type == "source":
+        source_ctx = getattr(rt, "source_context", None)
+        if source_ctx is None:
+            raise _err("not_found", "Source context could not be resolved.")
+        return source_ctx.media_type, {"source": source_ctx}
+    if rt.media_type == "sports":
+        sports_ctx = getattr(rt, "sports_context", None)
+        if sports_ctx is None:
+            raise _err("not_found", "Sports context could not be resolved.")
+        return "sports", {"context": sports_ctx}
+    return ("series" if rt.media_type == "episode" else "movie"), {}
+
+
+def _filter_search_providers(base_pool: Any, req_providers: Any) -> list[str]:
+    from subliminal_patch.core import SZProviderPool
+
+    allowed_providers = [
+        p
+        for p in (base_pool.providers or ())
+        if p not in SZProviderPool._FALLBACK_PROVIDER_NAMES
+        and not is_fallback_provider(p)
+        and not is_generated_subtitle_provider(p)
+    ]
+    if req_providers is None:
+        return allowed_providers
+    if not isinstance(req_providers, list):
+        raise _err("invalid", "providers must be a list.")
+    wanted_providers = {
+        str(p).strip() for p in req_providers if isinstance(p, str) and p.strip()
+    }
+    return [p for p in allowed_providers if p in wanted_providers]
+
+
+def _search_score_bounds(
+    rt: ResolvedTarget, pool_type: str, payload: Mapping[str, Any]
+) -> tuple[float, float]:
+    from app.config import settings
+    from subtitles.utils import _get_scores
+
+    source_ctx = getattr(rt, "source_context", None)
+    use_sports_min = rt.media_type == "sports" or (
+        source_ctx is not None and getattr(source_ctx, "kind", None) == "sports_event"
+    )
+    min_movie = (
+        getattr(
+            settings.general,
+            "minimum_score_sports",
+            settings.general.minimum_score_movie,
+        )
+        if use_sports_min
+        else settings.general.minimum_score_movie
+    )
+    min_score, max_score, _ = _get_scores(
+        pool_type,
+        min_movie,
+        settings.general.minimum_score,
+    )
+    raw_min_score = payload.get("min_score")
+    if isinstance(raw_min_score, (int, float)) and not isinstance(raw_min_score, bool):
+        min_score = int(float(raw_min_score) * max_score / 100.0)
+    return min_score, max_score
+
+
+def _handle_subtitle_search(
+    rt: ResolvedTarget, payload: Mapping[str, Any], call_temp_dir: Any
+) -> dict[str, Any]:
+    if not os.path.isfile(rt.video_path):
+        raise _err("not_found", "Target video file does not exist.")
+    from languages.get_languages import alpha3_from_alpha2
+    from subzero.language import Language
+    from subtitles.download import _get_pool
+    from subtitles.pool import _update_pool
+    from subtitles.utils import get_video
+
+    pool_type, scope_kwargs = _resolve_search_scope(rt)
+    # The pool keeps the providers of its last search until it is updated.
+    _update_pool(pool_type, rt.profile_id, **scope_kwargs)
+    base_pool = _get_pool(pool_type, rt.profile_id, **scope_kwargs)
+    allowed_providers = _filter_search_providers(base_pool, payload.get("providers"))
+    if not allowed_providers:
+        return {"found": False}
+    lang_raw = str(payload.get("target_language") or "en").strip()
+    alpha3 = alpha3_from_alpha2(lang_raw) if len(lang_raw) == 2 else lang_raw
+    lang_obj = Language(
+        alpha3 or "eng",
+        hi=bool(payload.get("hi", False)),
+        forced=bool(payload.get("forced", False)),
+    )
+    video = get_video(
+        rt.video_path,
+        rt.title,
+        rt.scene_name or "None",
+        providers=allowed_providers,
+        media_type=pool_type,
+        **scope_kwargs,
+    )
+    min_score, max_score = _search_score_bounds(rt, pool_type, payload)
+    filtered_pool = _build_filtered_search_pool(base_pool, allowed_providers)
+    try:
+        with provider_no_subtitle_write():
+            filtered = list(filtered_pool.list_subtitles(video, {lang_obj}) or ())
+            if not filtered:
+                return {"found": False}
+            best = filtered_pool.download_best_subtitles(
+                filtered,
+                video,
+                {lang_obj},
+                min_score=int(min_score),
+                only_one=True,
+                fallback_allowed=False,
+            )
+    finally:
+        with contextlib.suppress(Exception):
+            filtered_pool.terminate()
+    if not best:
+        return {"found": False}
+    sub = best[0]
+    raw = bytes(sub.content or b"")
+    score_pct = (
+        round(float(getattr(sub, "score", 0)) * 100.0 / max_score, 2)
+        if max_score
+        else 0.0
+    )
+    return {
+        "found": True,
+        **_encode_bytes(raw, call_temp_dir, "search"),
+        "format": str(getattr(sub, "format", None) or "srt"),
+        "provider": str(getattr(sub, "provider_name", "") or ""),
+        "score": score_pct,
+    }
 
 
 def host_subtitles_call(
@@ -2326,95 +2622,7 @@ def host_subtitles_call(
             raise _err("unsupported", f"Unsupported built-in tool '{tool}'.")
 
     if op == "search":
-        if not os.path.isfile(rt.video_path):
-            raise _err("not_found", "Target video file does not exist.")
-        from app.config import settings
-        from languages.get_languages import alpha3_from_alpha2
-        from subliminal_patch.core import SZProviderPool
-        from subzero.language import Language
-        from subtitles.download import _get_pool
-        from subtitles.pool import _update_pool
-        from subtitles.utils import _get_scores, get_video
-
-        pool_type = "series" if rt.media_type == "episode" else "movie"
-        # The pool keeps the providers of its last search until it is updated.
-        _update_pool(pool_type, rt.profile_id)
-        base_pool = _get_pool(pool_type, rt.profile_id)
-        allowed_providers = [
-            p
-            for p in (base_pool.providers or ())
-            if p not in SZProviderPool._FALLBACK_PROVIDER_NAMES
-            and not is_fallback_provider(p)
-            and not is_generated_subtitle_provider(p)
-        ]
-        req_providers = payload.get("providers")
-        if req_providers is not None:
-            if not isinstance(req_providers, list):
-                raise _err("invalid", "providers must be a list.")
-            wanted_providers = {
-                str(p).strip()
-                for p in req_providers
-                if isinstance(p, str) and p.strip()
-            }
-            allowed_providers = [p for p in allowed_providers if p in wanted_providers]
-        if not allowed_providers:
-            return {"found": False}
-        lang_raw = str(payload.get("target_language") or "en").strip()
-        alpha3 = alpha3_from_alpha2(lang_raw) if len(lang_raw) == 2 else lang_raw
-        lang_obj = Language(
-            alpha3 or "eng",
-            hi=bool(payload.get("hi", False)),
-            forced=bool(payload.get("forced", False)),
-        )
-        video = get_video(
-            rt.video_path,
-            rt.title,
-            rt.scene_name or "None",
-            providers=allowed_providers,
-            media_type=pool_type,
-        )
-        min_score, max_score, _ = _get_scores(
-            pool_type,
-            settings.general.minimum_score_movie,
-            settings.general.minimum_score,
-        )
-        if isinstance(payload.get("min_score"), (int, float)) and not isinstance(
-            payload.get("min_score"), bool
-        ):
-            min_score = int(float(payload["min_score"]) * max_score / 100.0)
-        filtered_pool = SZProviderPool(
-            providers=allowed_providers,
-            provider_configs=getattr(base_pool, "provider_configs", None) or {},
-        )
-        try:
-            with provider_no_subtitle_write():
-                filtered = list(filtered_pool.list_subtitles(video, {lang_obj}) or ())
-                if not filtered:
-                    return {"found": False}
-                best = filtered_pool.download_best_subtitles(
-                    filtered,
-                    video,
-                    {lang_obj},
-                    min_score=int(min_score),
-                    only_one=True,
-                    fallback_allowed=False,
-                )
-        finally:
-            with contextlib.suppress(Exception):
-                filtered_pool.terminate()
-        if not best:
-            return {"found": False}
-        sub = best[0]
-        raw = bytes(sub.content or b"")
-        return {
-            "found": True,
-            **_encode_bytes(raw, call_temp_dir, "search"),
-            "format": str(getattr(sub, "format", None) or "srt"),
-            "provider": str(getattr(sub, "provider_name", "") or ""),
-            "score": round(float(getattr(sub, "score", 0)) * 100.0 / max_score, 2)
-            if max_score
-            else 0.0,
-        }
+        return _handle_subtitle_search(rt, payload, call_temp_dir)
 
     if op == "delete":
         if not _caller_has_permission(caller_id, "media_write", caller_permissions):
