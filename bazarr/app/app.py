@@ -2,6 +2,7 @@
 
 import logging
 import os
+import select
 
 from datetime import timedelta
 
@@ -232,10 +233,13 @@ def waitress_server_options():
     and host would never arrive. The app clears the headers of peers it
     does not trust itself, so nothing is left unfiltered.
     """
-    return {
+    options = {
         "max_request_body_size": MAX_REQUEST_BODY_SIZE,
         "clear_untrusted_proxy_headers": False,
     }
+    if hasattr(select, "poll"):
+        options["asyncore_use_poll"] = True
+    return options
 
 
 def cors_is_enabled(config=settings):

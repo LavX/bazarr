@@ -101,10 +101,10 @@ def provider_search_failure(provider, error):
         status = "cooldown"
     elif (isinstance(error, (requests.exceptions.Timeout, TimeoutError))
           or getattr(error, "code", None) == "timeout"
-          or remote_type in ("Timeout", "ConnectTimeout", "ReadTimeout")):
+          or remote_type in ("Timeout", "ConnectTimeout", "ReadTimeout", "TimeoutError")):
         status = "timeout"
     elif (isinstance(error, (requests.exceptions.ConnectionError, ServiceUnavailable, ConnectionError))
-          or remote_type == "ConnectionError"):
+          or remote_type in ("ConnectionError", "URLError")):
         status = "unreachable"
     else:
         status = "error"

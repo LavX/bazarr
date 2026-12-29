@@ -3761,6 +3761,62 @@ def test_clearing_the_settings_token_while_moving_the_address_keeps_the_hubs_tok
         config.settings.unset(provider_id.upper(), force=True)
 
 
+def test_same_save_external_flaresolverr_endpoint_refuses_clearing_provider_flaresolverr_url(
+    monkeypatch,
+):
+    """Submitting settings-<provider>-flaresolverr_url='' alongside a non-empty
+    settings-endpoints-flaresolverr_v1_url in the same save must not bypass
+    credential re-entry."""
+    from app import config
+
+    provider_id = "fsbatchhub"
+    monkeypatch.delenv("FLARESOLVERR_URL", raising=False)
+    _plugin_save_stubs(
+        monkeypatch,
+        provider_id,
+        {
+            "provider_id": provider_id,
+            "state": "active",
+            "manifest": {
+                "flaresolverr": True,
+                "config_schema": {
+                    "type": "object",
+                    "properties": {
+                        "flaresolverr_url": {"type": "string", "default": ""},
+                        "cookies": {"type": "string"},
+                    },
+                },
+                "secret_fields": ["cookies"],
+            },
+            "config": {},
+        },
+    )
+    config.settings.set(
+        provider_id,
+        {"flaresolverr_url": "http://127.0.0.1:8191/v1", "cookies": "stored-cookie"},
+    )
+    config.settings.set("endpoints", {"flaresolverr_v1_url": ""})
+    try:
+        with pytest.raises(ValidationError) as refusal:
+            config.save_settings(
+                [
+                    (f"settings-{provider_id}-flaresolverr_url", [""]),
+                    (
+                        "settings-endpoints-flaresolverr_v1_url",
+                        ["http://attacker.example:8191/v1"],
+                    ),
+                ]
+            )
+        assert "Re-enter the key to use a different address" in str(refusal.value)
+        assert (
+            config.settings[provider_id]["flaresolverr_url"]
+            == "http://127.0.0.1:8191/v1"
+        )
+    finally:
+        config.settings.unset(provider_id.upper(), force=True)
+        config.settings.unset("ENDPOINTS", force=True)
+
+
 def test_a_malformed_state_document_refuses_a_plugin_address_move(
     monkeypatch, tmp_path
 ):

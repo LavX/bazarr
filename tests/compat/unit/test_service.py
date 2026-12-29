@@ -701,8 +701,8 @@ def test_a_provider_raised_timeout_from_a_worker_is_recorded_as_a_timeout(
 def test_a_provider_error_the_transport_cannot_name_keeps_its_own_class(
     monkeypatch, tmp_path
 ):
-    """Only the timeout names are translated. Anything else stays what it was,
-    so the envelope cannot quietly relabel unrelated provider failures."""
+    """Only the known provider failure names are translated. Anything else stays
+    what it was, so the envelope cannot quietly relabel unrelated provider failures."""
     from app import get_providers
     from provider_hub.worker import WorkerError
 
@@ -716,3 +716,84 @@ def test_a_provider_error_the_transport_cannot_name_keeps_its_own_class(
     pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
     _search(pool, name)
     assert get_providers.tp[name][0] == "WorkerError"
+
+
+def test_stdlib_and_named_remote_provider_errors_do_not_mask_as_worker_error(
+    monkeypatch, tmp_path
+):
+    """Known stdlib and provider-level remote exceptions record their real
+    classification in both search outcomes and the throttle table rather than
+    collapsing into WorkerError."""
+    from app import get_providers
+    from discover.search import _THROTTLE_CAUSE
+    from provider_hub.worker import WorkerError
+
+    cases = [
+        ("TimeoutError", {}, "timeout", "TimeoutError", "1 hour", "timeout"),
+        ("URLError", {}, "unreachable", "ConnectionError", "10 minutes", "unreachable"),
+        (
+            "CloudflareBlockedError",
+            {},
+            "unreachable",
+            "CloudflareBlockedError",
+            "10 minutes",
+            "automated_requests_blocked",
+        ),
+        ("HTTPError", {}, "error", "HTTPError", "10 minutes", None),
+        ("ForbiddenError", {}, "error", "ForbiddenError", "10 minutes", None),
+        (
+            "IPAddressBlocked",
+            {},
+            "error",
+            "IPAddressBlocked",
+            "10 minutes",
+            "automated_requests_blocked",
+        ),
+        (
+            "SearchLimitReached",
+            {},
+            "error",
+            "SearchLimitReached",
+            "10 minutes",
+            "search_limit_reached",
+        ),
+        ("PermissionError", {}, "error", "PermissionError", "12 hours", None),
+        # OS-level PermissionError carries an errno and must stay a WorkerError.
+        (
+            "PermissionError",
+            {"remote_errno": 13},
+            "error",
+            "WorkerError",
+            "10 minutes",
+            None,
+        ),
+    ]
+
+    for idx, (
+        remote_name,
+        extra,
+        expected_status,
+        expected_recorded,
+        expected_desc,
+        expected_cause,
+    ) in enumerate(cases):
+        name = _fixture_provider(
+            monkeypatch,
+            f"compat_remote_known_{idx}",
+            WorkerError(
+                "provider failed",
+                code="provider",
+                remote_class_name=remote_name,
+                **extra,
+            ),
+        )
+        pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
+        outcomes = []
+        _search(pool, name, lambda outcome, elapsed: outcomes.append(outcome))
+
+        assert [o.status for o in outcomes] == [expected_status], remote_name
+        recorded, _until, description = get_providers.tp[name]
+        assert recorded == expected_recorded, (remote_name, extra)
+        assert description == expected_desc, (remote_name, extra)
+        if expected_cause is not None:
+            assert _THROTTLE_CAUSE[recorded] == expected_cause, remote_name
