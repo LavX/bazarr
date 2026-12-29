@@ -6,7 +6,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/ai-translation.html</loc>
@@ -42,7 +42,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/provider-hub.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/seerr.html</loc>
@@ -50,11 +50,15 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/subtitle-processing.html</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
+  </url>
+  <url>
+    <loc>https://lavx.github.io/bazarr/plugins/ad-removal.html</loc>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-harness.html</loc>
@@ -62,11 +66,11 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-repair.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-translator.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/benchmarks.html</loc>
@@ -82,7 +86,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/flaresolverr.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/google-translate.html</loc>
@@ -90,7 +94,11 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/mkv-remux.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
+  </url>
+  <url>
+    <loc>https://lavx.github.io/bazarr/plugins/subtitle-check.html</loc>
+    <lastmod>2026-12-29</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper-gpu-cuda.html</loc>
@@ -106,6 +114,6 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/workflow.html</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2026-12-29</lastmod>
   </url>
 </urlset>
