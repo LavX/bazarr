@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Check - Bazarr+ Plugins</title>
+  <meta name="description" content="Subtitle Check plugin for Bazarr+. Finds subtitles in the wrong language, with broken characters, cut short, or out of time, and offers to resync or replace each one.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/subtitle-check.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Subtitle Check - Bazarr+ Plugins">
+  <meta property="og:description" content="Finds subtitles in the wrong language, with broken characters, cut short, or out of time, and offers to resync or replace each one.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/subtitle-check.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Subtitle Check plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Subtitle Check - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Finds subtitles in the wrong language, with broken characters, cut short, or out of time, and offers to resync or replace each one.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Subtitle Check",
+        "item": "https://lavx.github.io/bazarr/plugins/subtitle-check.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Subtitle Check Plugin",
+    "description": "Finds subtitles in the wrong language, with broken characters, cut short, or out of time, and offers to resync or replace each one.",
+    "url": "https://lavx.github.io/bazarr/plugins/subtitle-check.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Subtitle Check</span>
+    </nav>
+    <h1>Subtitle Check <span class="badge-new" aria-label="Version 0.1.0">v0.1.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Checks your subtitles and lists the ones that are in the wrong language, have broken characters, end early, or are out of time. For each one you can resync, replace, or ignore it.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Extension (<code>bazarr.extension.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.0</dd></div>
+        <div><dt>Permissions</dt><dd><code>data_dir</code> (no network, no access to video files)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/subtitle_check" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">The Subtitle Check page, with test episodes whose subtitles were damaged on purpose</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/subtitle-check-results.webp">
+          <img src="../screenshots/plugins/subtitle-check-results.png" alt="Subtitle Check page listing episodes with problems such as 3.9 s late, Drifts and runs 4.3% too fast, The text is Spanish and Broken characters, each with Resync, Replace and Ignore buttons" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="what-it-checks">What it checks</h2>
+      <p>It works on episodes, movies, sports, and items from folders and media servers. Embedded tracks are not checked.</p>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Check</th><th>Reported when</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Language</strong></td><td>The text is clearly in another language. Close relatives, such as Serbian and Croatian, are never reported against each other. Short, forced, and combined subtitles are skipped.</td></tr>
+            <tr><td><strong>Characters</strong></td><td>Letters are broken by a wrong encoding, or the file has no readable lines.</td></tr>
+            <tr><td><strong>Structure</strong></td><td>Lines end before they start, or are badly out of order.</td></tr>
+            <tr><td><strong>Length</strong></td><td>The subtitle stops long before the video does, or runs past its end.</td></tr>
+            <tr><td><strong>Timing</strong></td><td>The <a href="../guides/subtitle-processing.html#sync-engines">sync engines</a> agree that the subtitle is late or early, or find that it runs at another speed.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>If the engines cannot agree, the page says <strong>Could not confirm the timing</strong>. That is a doubt, and the subtitle may well be fine.</p>
+
+      <h2 id="when-it-runs">When it runs</h2>
+      <ul>
+        <li><strong>New subtitles</strong> are checked when they arrive.</li>
+        <li><strong>Check library</strong> on the page reads every new or changed subtitle, then checks the timing of some of them. The next run continues with the rest.</li>
+        <li><strong>Every night</strong> at 3:30, if you turn it on.</li>
+        <li><strong>One subtitle</strong> at a time, from its <strong>Tools</strong> menu.</li>
+      </ul>
+
+      <h2 id="fixing">Fixing a subtitle</h2>
+      <ul>
+        <li><strong>Resync</strong> syncs a copy and measures it again. The file is changed only if the copy is in time.</li>
+        <li><strong>Replace</strong> searches your other providers. The new subtitle has to pass the same text checks before it is saved. If <a href="ad-removal.html">Ad Removal</a> is installed, adverts are taken out first.</li>
+        <li><strong>Ignore</strong> hides the subtitle until the file changes.</li>
+      </ul>
+      <p>The old file is kept as a backup. If nothing better is found, the file stays as it was and the page says why.</p>
+
+      <h2 id="configuration">Configuration</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Check new subtitles</strong></td><td>On</td><td>Checks every new or upgraded subtitle, after other plugins have changed it.</td></tr>
+            <tr><td><strong>Check the timing</strong></td><td>On</td><td>Compares the subtitle with the sound of the video. Takes about as long as a normal sync.</td></tr>
+            <tr><td><strong>Report when off by more than</strong></td><td>1 second</td><td>From 0.3 to 10 seconds.</td></tr>
+            <tr><td><strong>Check the library every night</strong></td><td>Off</td><td>Runs the library check at 3:30.</td></tr>
+            <tr><td><strong>Timing checks per run</strong></td><td>50</td><td>How many subtitles one library check compares with the sound, up to 1000.</td></tr>
+            <tr><td><strong>Fix automatically</strong></td><td>Off</td><td>Resyncs a subtitle when two engines agree on how late it is, and replaces one with the wrong language, broken characters, or an early end. Each file gets one attempt.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="ad-removal.html">
+          <strong>Ad Removal</strong>
+          <span>Take adverts for subtitle and betting sites out of your subtitles.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/subtitle-processing.html#multi-engine-sync">
+          <strong>Guide: Synchronization</strong>
+          <span>The sync engines behind the timing check, and why one may decline.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="ai-repair.html">&larr; AI Subtitle Repair</a>
+        <a href="ad-removal.html">Ad Removal &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

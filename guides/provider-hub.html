@@ -95,6 +95,7 @@
         <li class="nav-deep"><a href="../#faq">FAQ</a></li>
         <li class="nav-deep"><a href="../#next">Roadmap</a></li>
         <li class="nav-sep"><a href="./" aria-current="page">Guides</a></li>
+        <li><a href="../plugins/">Plugins</a></li>
         <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
         <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
       </ul>
@@ -133,8 +134,8 @@
       <figure class="screenshot-frame">
         <figcaption class="shot-label">Plugin Hub - Marketplace</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.8.0/plugin-hub.webp">
-          <img src="../screenshots/v2.8.0/plugin-hub.png" alt="Plugin Hub Marketplace tab showing the catalog bar with Stable and Beta channel controls, type filters, Install local package button, and cards for AI Harness, AI Subtitle Translator, FlareSolverr, and Google Translate" loading="lazy" decoding="async" width="1024" height="640">
+          <source type="image/webp" srcset="../screenshots/v2.8.3/plugin-hub.webp">
+          <img src="../screenshots/v2.8.3/plugin-hub.png" alt="Plugin Hub Marketplace tab showing the catalog bar with Stable and Beta channel controls, type filters, Install local package button, and cards for AI Harness, AI Subtitle Repair, AI Subtitle Translator, Per-Title Context Memory, External Context Sources, and FlareSolverr" loading="lazy" decoding="async" width="1440" height="900">
         </picture>
       </figure>
 
@@ -186,14 +187,14 @@
       <p>Open <strong>Subtitle Hub</strong> (<code>/subtitle-hub</code>) for subtitle providers, or <strong>Plugin Hub</strong> (<code>/plugin-hub</code>) for translators, transcribers, and services. Each hub is split into four tabs: <strong>My Providers</strong> (Subtitle Hub) or <strong>Installed</strong> (Plugin Hub), plus <strong>Marketplace</strong>, <strong>Updates</strong>, and <strong>Activity</strong>.</p>
 
       <h3 id="my-providers">My Providers &amp; Installed</h3>
-      <p>In Subtitle Hub, <strong>My Providers</strong> holds your enabled search providers grid. Add active catalog plugins from the <strong>Add search provider</strong> control. Toggle <strong>Provider Priority</strong> to query providers in order and stop at the minimum score, set an <strong>AI-translated subtitle penalty (%)</strong> so human subtitles outrank machine translations, and manage the <strong>Sandbox subtitle provider plugins</strong> toggle, FlareSolverr, Anti-captcha, and Metadata integrations. Fallback providers (<strong>Auto Translate</strong>, then <strong>WhisperAI</strong>) default to the tail of the search order so normal subtitle providers run first; see <a href="ai-translation.html#provider-first-fallback">Provider-first translation fallback</a> for the full setup.</p>
+      <p>In Subtitle Hub, <strong>My Providers</strong> leads with your <strong>Enabled search providers</strong> grid. Add active catalog plugins from the <strong>Add search provider</strong> control. Below the grid, <strong>Search behavior</strong> controls <strong>Provider Priority</strong> (query providers in order and stop at the minimum score) and <strong>AI-translated subtitle penalty (%)</strong> (so human subtitles outrank machine translations), <strong>Challenge solvers</strong> groups <strong>FlareSolverr</strong> and <strong>Anti-captcha</strong>, and <strong>Metadata integrations</strong> holds <strong>TMDB</strong> and <strong>OMDb</strong>. Fallback providers (<strong>Auto Translate</strong>, then <strong>WhisperAI</strong>) default to the tail of the search order so normal subtitle providers run first; see <a href="ai-translation.html#provider-first-fallback">Provider-first translation fallback</a> for the full setup.</p>
       <p>In Plugin Hub, the <strong>Installed</strong> tab lists all installed translator, transcriber, and service plugins with quick controls in each card menu: <strong>Turn off</strong> / <strong>Turn on</strong>, <strong>Roll back</strong> (to the previous release), <strong>Repair</strong> (rebuild the virtual environment), <strong>View log</strong>, and <strong>Remove</strong> (with an option to keep plugin settings and data).</p>
 
       <figure class="screenshot-frame">
         <figcaption class="shot-label">Subtitle Hub - My Providers</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.8.0/subtitle-hub-my-providers.webp">
-          <img src="../screenshots/v2.8.0/subtitle-hub-my-providers.png" alt="Subtitle Hub My Providers tab showing Provider Priority, AI-translated subtitle penalty, Sandbox subtitle provider plugins toggle with Landlock status notice, enabled PLUGIN cards, and Add search provider button" loading="lazy" decoding="async" width="1024" height="640">
+          <source type="image/webp" srcset="../screenshots/v2.8.3/subtitle-hub-my-providers.webp">
+          <img src="../screenshots/v2.8.3/subtitle-hub-my-providers.png" alt="Subtitle Hub My Providers tab starting with Enabled search providers (OpenSubtitles.org and SubDL), followed by Search behavior with Provider Priority and AI-translated subtitle penalty, Challenge solvers with FlareSolverr, and Metadata integrations below" loading="lazy" decoding="async" width="1440" height="900">
         </picture>
       </figure>
 
@@ -260,7 +261,7 @@
         <li><strong>Python workers vs OCI containers and archive daemons:</strong> the Landlock worker sandbox applies to Python plugin workers. Managed OCI container services (<strong>FlareSolverr</strong>, <strong>AI Harness</strong>, and <strong>Whisper GPU</strong> containers) are isolated by Docker containers instead, and bare-metal native <code>archive</code> daemons run under process supervision outside the Python Landlock worker sandbox.</li>
       </ul>
       <p>On Plugin Hub cards and install consent dialogs, permissions labeled <strong>enforced</strong> are actively restricted by this host's Landlock sandbox, while permissions labeled <strong>declared</strong> are requested by the plugin manifest without Python worker Landlock confinement (for example on non-Landlock hosts, inside managed Docker OCI containers, or for native archive daemons). Exact host status, active Landlock ABI, and enforcement limits appear under <strong>System &gt; Status</strong> in the <strong>Plugin Worker Sandbox</strong> (with a direct link back to this section) and <strong>Subtitle Provider Sandbox</strong> rows.</p>
-      <p>Subtitle provider sandboxing can be toggled via <strong>Sandbox subtitle provider plugins</strong> under <strong>Subtitle Hub &gt; My Providers</strong>. Plugin dependencies are installed outside the main Bazarr+ Python environment into deduplicated shared virtual environments keyed by dependency fingerprint. If an environment becomes missing or corrupted (for example after an architecture change or partial cleanup), Bazarr+ flags the plugin <strong>Needs repair</strong>; click <strong>Repair</strong> in the card's menu (or CTA button) to queue a rebuild job in <strong>Jobs</strong> and restore the virtual environment cleanly.</p>
+      <p>Subtitle provider sandboxing can be toggled via <strong>Sandbox subtitle provider plugins</strong> under <strong>Settings &gt; General &gt; Security</strong>. Plugin dependencies are installed outside the main Bazarr+ Python environment into deduplicated shared virtual environments keyed by dependency fingerprint. If an environment becomes missing or corrupted (for example after an architecture change or partial cleanup), Bazarr+ flags the plugin <strong>Needs repair</strong>; click <strong>Repair</strong> in the card's menu (or CTA button) to queue a rebuild job in <strong>Jobs</strong> and restore the virtual environment cleanly.</p>
 
       <h2 id="catalog-and-sdk">Catalogs and author SDK</h2>
       <p>Official catalog packages and author SDKs live in two repositories: <a href="https://github.com/LavX/bazarr-provider-catalog" target="_blank" rel="noopener">LavX/bazarr-provider-catalog</a> (subtitle providers) and <a href="https://github.com/LavX/bazarr-plugin-catalog" target="_blank" rel="noopener">LavX/bazarr-plugin-catalog</a> (translators, transcribers, and services). The SDK is authoring tooling only; installed plugins never import it at runtime.</p>
@@ -296,6 +297,7 @@ python3 -B -m sdk smoke-test</code></pre>
 
       <h2 id="next-steps">Next steps</h2>
       <ul>
+        <li><a href="../plugins/">Official Plugins hub</a> for full documentation, permissions, and verified benchmarks across all 14 official plugins</li>
         <li><a href="managed-services.html">Managed Services</a> to configure FlareSolverr, AI Harness, and Whisper GPU containers</li>
         <li><a href="ai-translation.html">AI Translation</a> to configure translation back ends and Auto Translate</li>
         <li><a href="getting-started.html">Getting Started</a> if you have not installed Bazarr+ yet</li>
@@ -322,6 +324,7 @@ python3 -B -m sdk smoke-test</code></pre>
       <li><a href="bulk-operations.html">Bulk Operations</a></li>
       <li><a href="external-integration.html">External Integration</a></li>
       <li><a href="./">All guides</a></li>
+      <li><a href="../plugins/">Plugins</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
