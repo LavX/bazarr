@@ -8,6 +8,7 @@ import contextlib
 import json
 import shutil
 import subprocess
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,7 @@ from app.database import (
     TableHistoryMovie,
     TableSubsyncEngineFailure,
 )
-from app.jobs_queue import jobs_queue
+from app.jobs_queue import JobCancelled, jobs_queue
 from provider_hub import host_ops
 from provider_hub.runtime.errors import HostCallError
 from subtitles.tools import sync_check
@@ -246,6 +247,35 @@ class TestCheckSync:
         self._check(tmp_path, engines=["ffsubsync"], job_id=7)
         assert held == [{"job_id": 7, "cancel": None}]
 
+    def test_an_abandoned_request_starts_no_other_engine(
+        self, tmp_path, engines, monkeypatch
+    ):
+        cancel = Event()
+        first = SubSyncer._run_ffsubsync_engine
+
+        def run(self, output_path, **kwargs):
+            cancel.set()
+            return first(self, output_path, **kwargs)
+
+        monkeypatch.setattr(SubSyncer, "_run_ffsubsync_engine", run)
+        with pytest.raises(JobCancelled):
+            self._check(tmp_path, engines=["ffsubsync", "autosubsync"], cancel=cancel)
+        assert engines.ran == ["ffsubsync"]
+
+    def test_the_running_engine_can_see_the_request_was_abandoned(
+        self, tmp_path, engines, monkeypatch
+    ):
+        cancel, seen = Event(), []
+        first = SubSyncer._run_ffsubsync_engine
+
+        def run(self, output_path, **kwargs):
+            seen.append(self.cancel)
+            return first(self, output_path, **kwargs)
+
+        monkeypatch.setattr(SubSyncer, "_run_ffsubsync_engine", run)
+        self._check(tmp_path, engines=["ffsubsync"], cancel=cancel)
+        assert seen == [cancel]
+
 
 class TestHostTool:
     def test_the_reply_holds_measurements_and_no_subtitle(self, engines, media):
@@ -267,6 +297,15 @@ class TestHostTool:
             _run_tool("sync_check", forced=True)
         assert error.value.code == "unsupported"
         assert engines.ran == []
+
+    def test_a_cancelled_check_says_so(self, engines, media, monkeypatch):
+        def stop(*_args, **_kwargs):
+            raise JobCancelled
+
+        monkeypatch.setattr(sync_check, "check_sync", stop)
+        with pytest.raises(HostCallError) as error:
+            _run_tool("sync_check")
+        assert error.value.code == "cancelled"
 
     def test_a_missing_video_is_an_error(self, engines, media):
         media.video_path += ".gone"

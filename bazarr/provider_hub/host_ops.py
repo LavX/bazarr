@@ -2156,6 +2156,7 @@ def host_subtitles_call(
                 staged = os.path.join(stage, f"staged.{safe_lang}.{fmt}")
                 Path(staged).write_bytes(raw)
                 if tool == "sync_check":
+                    from app.jobs_queue import JobCancelled
                     from subtitles.tools.sync_check import (
                         UnknownEngineError,
                         check_sync,
@@ -2181,6 +2182,8 @@ def host_subtitles_call(
                         )
                     except UnknownEngineError as exc:
                         raise _err("invalid", str(exc)) from exc
+                    except JobCancelled as exc:
+                        raise _err("cancelled", "The check was cancelled.") from exc
                     return {"engines": measured}
                 extra: dict[str, Any] = {}
                 if tool == "sync":

@@ -170,6 +170,8 @@ class SubSyncer:
         self.progress_callback = None
         self.sync_result = None
         self.job_id = None
+        # Set when the sync belongs to a request that can be given up without stopping a job.
+        self.cancel = None
 
     def _report_progress(self, message, value, total):
         if self.progress_callback:
@@ -710,7 +712,8 @@ class SubSyncer:
         and timeout with process-group termination and guaranteed reaping.
         """
         job = jobs_queue.get_job(self.job_id) if self.job_id is not None else None
-        cancel_event = getattr(job, "cancel_event", None) or Event()
+        # The watcher also reads the job's own flag, so a stopped job is seen either way.
+        cancel_event = self.cancel or getattr(job, "cancel_event", None) or Event()
         if cancel_event.is_set() or (
             job is not None and getattr(job, "cancelled", False)
         ):
@@ -1234,7 +1237,9 @@ class SubSyncer:
         before_overwrite=None,
         on_overwrite_version=None,
         measure_only=False,
+        cancel=None,
     ):
+        self.cancel = cancel
         self.reference = video_path
         self.srtin = srt_path
         self.progress_callback = progress_callback

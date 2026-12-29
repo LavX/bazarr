@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.config import settings
-from app.jobs_queue import jobs_queue
+from app.jobs_queue import JobCancelled, jobs_queue
 from subtitles.sync import _resolve_subsync_overrides
 from subtitles.tools.subsync_engines import (
     DEFAULT_ENABLED_ENGINES,
@@ -98,6 +98,8 @@ def check_sync(
     ):
         copy = os.path.join(folder, f"copy{os.path.splitext(subtitle_path)[1]}")
         for engine in normalize_enabled_engines(engines):
+            if cancel is not None and cancel.is_set():
+                raise JobCancelled("The check was cancelled", job_id=job_id)
             shutil.copyfile(subtitle_path, copy)
             result = SubSyncer().sync(
                 video_path=video_path,
@@ -116,6 +118,7 @@ def check_sync(
                 write_history=False,
                 arr_instance_id=arr_instance_id,
                 measure_only=True,
+                cancel=cancel,
             )
             found.extend(_measurement(engine, item) for item in result.results)
     return found
