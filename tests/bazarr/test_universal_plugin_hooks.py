@@ -5506,3 +5506,176 @@ class TestHostOpsSearchWriteFixes:
         finally:
             session.remove()
             engine.dispose()
+
+    def test_search_enforces_hearing_impaired_flag_and_rejects_non_hi_in_real_pool(
+        self, tmp_path, monkeypatch
+    ):
+        from provider_hub import host_ops
+        from subliminal.video import Movie
+        from subliminal_patch.core import SZProviderPool
+        from subliminal_patch.subtitle import Subtitle
+        from subzero.language import Language
+
+        vid = tmp_path / "movie.mkv"
+        vid.write_bytes(b"video")
+        rt = host_ops.ResolvedTarget(
+            media_type="movie",
+            item_id=12,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="Inception",
+            year=2010,
+            profile_id=1,
+            series_id=None,
+            scene_name="Inception.2010.1080p.BluRay",
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        )
+        monkeypatch.setattr(host_ops, "resolve_media_target", lambda _t: rt)
+        monkeypatch.setattr("subtitles.pool._update_pool", lambda *_a, **_kw: False)
+        monkeypatch.setattr(
+            "subtitles.download._get_pool",
+            lambda *_a, **_kw: SimpleNamespace(
+                providers=["opensubtitlescom"], provider_configs={}
+            ),
+        )
+        monkeypatch.setattr(host_ops, "is_fallback_provider", lambda _p: False)
+        monkeypatch.setattr(
+            host_ops, "is_generated_subtitle_provider", lambda _p: False
+        )
+        monkeypatch.setattr(
+            "languages.get_languages.languages_dict",
+            [{"code2": "en", "code3": "eng"}],
+            raising=False,
+        )
+        monkeypatch.setattr("subtitles.utils._get_scores", lambda *_a: (0, 120, {}))
+        movie_video = Movie(
+            name=str(vid), title="Inception", year=2010, source="Blu-ray"
+        )
+        monkeypatch.setattr("subtitles.utils.get_video", lambda *_a, **_kw: movie_video)
+
+        # Part 1: Verify exact hearing_impaired argument passed to download_best_subtitles.
+        seen_hi_args: list[object] = []
+
+        class _CapturingPool:
+            _FALLBACK_PROVIDER_NAMES = frozenset()
+
+            def __init__(self, **_kw):
+                pass
+
+            def list_subtitles(self, *_a):
+                return [SimpleNamespace(id="cand-1")]
+
+            def download_best_subtitles(self, *_a, **kw):
+                seen_hi_args.append(kw.get("hearing_impaired"))
+                return []
+
+            def terminate(self):
+                pass
+
+        monkeypatch.setattr("subliminal_patch.core.SZProviderPool", _CapturingPool)
+        for payload_hi, expected_arg in (
+            (True, "force HI"),
+            (False, "don't prefer"),
+            (None, "don't prefer"),
+        ):
+            req: dict[str, object] = {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 12},
+                "target_language": "en",
+            }
+            if payload_hi is not None:
+                req["hi"] = payload_hi
+            assert host_ops.host_subtitles_call(req, 10.0) == {"found": False}
+            assert seen_hi_args[-1] == expected_arg
+
+        # Part 2: Verify with a real SZProviderPool that a verifiable non-HI candidate is
+        # rejected when hi=True, an HI candidate is selected when present, and non-HI works when hi=False.
+        class _TestSubtitle(Subtitle):
+            provider_name = "opensubtitlescom"
+            hearing_impaired_verifiable = True
+
+            def __init__(
+                self, sub_id: str, *, hi_flag: bool, matches: set[str], payload: bytes
+            ):
+                super().__init__(Language("eng", hi=hi_flag), hearing_impaired=hi_flag)
+                self._sub_id = sub_id
+                self._test_matches = set(matches)
+                self._payload = payload
+                self.release_info = "Inception.2010.1080p.BluRay"
+
+            @property
+            def id(self):
+                return self._sub_id
+
+            def get_matches(self, _video):
+                return set(self._test_matches)
+
+        listed_candidates: list[Subtitle] = []
+
+        class _RealScoringPool(SZProviderPool):
+            def list_subtitles(self, _video, _languages):
+                return list(listed_candidates)
+
+            def download_subtitle(self, subtitle):
+                subtitle.content = subtitle._payload
+                return True
+
+        monkeypatch.setattr("subliminal_patch.core.SZProviderPool", _RealScoringPool)
+
+        non_hi_sub = _TestSubtitle(
+            "non-hi",
+            hi_flag=False,
+            matches={"title", "year", "source", "release_group"},
+            payload=b"1\n00:00:01,000 --> 00:00:02,000\nRegular\n",
+        )
+        hi_sub = _TestSubtitle(
+            "hi-sub",
+            hi_flag=True,
+            matches={"title", "year"},
+            payload=b"1\n00:00:01,000 --> 00:00:02,000\n[Music]\n",
+        )
+
+        # Only non-HI available + hi=True -> rejected!
+        listed_candidates[:] = [non_hi_sub]
+        assert host_ops.host_subtitles_call(
+            {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 12},
+                "target_language": "en",
+                "hi": True,
+            },
+            10.0,
+        ) == {"found": False}
+
+        # Both non-HI (higher match score) and HI available + hi=True -> chooses HI!
+        listed_candidates[:] = [non_hi_sub, hi_sub]
+        res_hi = host_ops.host_subtitles_call(
+            {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 12},
+                "target_language": "en",
+                "hi": True,
+            },
+            10.0,
+        )
+        assert res_hi["found"] is True
+        import base64
+
+        assert b"[Music]" in base64.b64decode(res_hi["content_b64"])
+
+        # Only non-HI available + hi=False -> accepted!
+        listed_candidates[:] = [non_hi_sub]
+        res_plain = host_ops.host_subtitles_call(
+            {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 12},
+                "target_language": "en",
+                "hi": False,
+            },
+            10.0,
+        )
+        assert res_plain["found"] is True
+        assert b"Regular" in base64.b64decode(res_plain["content_b64"])

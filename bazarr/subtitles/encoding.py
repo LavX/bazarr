@@ -277,7 +277,145 @@ def _language_encodings(
         return ["windows-1257", "iso-8859-13", "iso-8859-4"]
     if alpha3 == "vie":
         return ["windows-1258"]
-    return ["windows-1252", "iso-8859-15", "iso-8859-9", "iso-8859-4", "iso-8859-1"]
+    return ["windows-1252", "iso-8859-15", "iso-8859-1"]
+
+
+_ALPHA3_TO_CN_LANGUAGES: dict[str, frozenset[str]] = {
+    "ara": frozenset({"Arabic"}),
+    "bel": frozenset({"Russian", "Ukrainian"}),
+    "bos": frozenset({"Croatian", "Serbian"}),
+    "bul": frozenset({"Bulgarian"}),
+    "ces": frozenset({"Czech"}),
+    "cze": frozenset({"Czech"}),
+    "dan": frozenset({"Danish"}),
+    "deu": frozenset({"German"}),
+    "dut": frozenset({"Dutch"}),
+    "ell": frozenset({"Greek"}),
+    "eng": frozenset({"English"}),
+    "est": frozenset({"Estonian"}),
+    "fas": frozenset({"Farsi"}),
+    "fin": frozenset({"Finnish"}),
+    "fra": frozenset({"French"}),
+    "fre": frozenset({"French"}),
+    "ger": frozenset({"German"}),
+    "grc": frozenset({"Greek"}),
+    "gre": frozenset({"Greek"}),
+    "hbs": frozenset({"Croatian", "Serbian"}),
+    "heb": frozenset({"Hebrew"}),
+    "hin": frozenset({"Hindi"}),
+    "hrv": frozenset({"Croatian"}),
+    "hun": frozenset({"Hungarian"}),
+    "ind": frozenset({"Indonesian"}),
+    "ita": frozenset({"Italian"}),
+    "jpn": frozenset({"Japanese"}),
+    "kaz": frozenset({"Kazakh"}),
+    "kor": frozenset({"Korean"}),
+    "lit": frozenset({"Lithuanian"}),
+    "mac": frozenset({"Bulgarian", "Serbian"}),
+    "mkd": frozenset({"Bulgarian", "Serbian"}),
+    "nld": frozenset({"Dutch"}),
+    "nno": frozenset({"Norwegian"}),
+    "nob": frozenset({"Norwegian"}),
+    "nor": frozenset({"Norwegian"}),
+    "per": frozenset({"Farsi"}),
+    "pol": frozenset({"Polish"}),
+    "por": frozenset({"Portuguese"}),
+    "ron": frozenset({"Romanian"}),
+    "rsb": frozenset({"Serbian", "Croatian"}),
+    "rum": frozenset({"Romanian"}),
+    "rus": frozenset({"Russian"}),
+    "slk": frozenset({"Slovak"}),
+    "slo": frozenset({"Slovak"}),
+    "slv": frozenset({"Slovene"}),
+    "spa": frozenset({"Spanish"}),
+    "srp": frozenset({"Serbian", "Croatian"}),
+    "swe": frozenset({"Swedish"}),
+    "tam": frozenset({"Tamil"}),
+    "tha": frozenset({"Thai"}),
+    "tur": frozenset({"Turkish"}),
+    "ukr": frozenset({"Ukrainian"}),
+    "vie": frozenset({"Vietnamese"}),
+    "zho": frozenset({"Chinese"}),
+}
+
+
+def _candidate_isolation_table(
+    candidates: list[str], iana_name: Any, iana_supported: Any
+) -> tuple[dict[str, tuple[int, str]], list[str]]:
+    rank_by_norm: dict[str, tuple[int, str]] = {}
+    iso_cands: list[str] = []
+    for idx, enc in enumerate(candidates):
+        key = _normalize_encoding_name(enc)
+        if key and key not in rank_by_norm:
+            rank_by_norm[key] = (idx, enc)
+        iana = iana_name(enc, False)
+        if iana and iana in iana_supported and iana not in iso_cands:
+            iso_cands.append(iana)
+    return rank_by_norm, iso_cands
+
+
+def _match_candidate_rank(
+    match: Any, rank_by_norm: dict[str, tuple[int, str]]
+) -> tuple[int, str] | None:
+    best_rank: tuple[int, str] | None = None
+    for name in (match.encoding, *(match.could_be_from_charset or ())):
+        hit = rank_by_norm.get(_normalize_encoding_name(name))
+        if hit is not None and (best_rank is None or hit[0] < best_rank[0]):
+            best_rank = hit
+    return best_rank
+
+
+def _language_mismatch(match: Any, expected_langs: frozenset[str] | None) -> int:
+    if not expected_langs:
+        return 0
+    langs = getattr(match, "languages", None) or ()
+    return 0 if any(lang in expected_langs for lang in langs) else 1
+
+
+def _detect_candidate_encoding(
+    raw: bytes, candidates: list[str], alpha3: str | None = None
+) -> tuple[str, str] | None:
+    """Disambiguate multi-candidate encodings using charset_normalizer isolation."""
+    if len(candidates) <= 1:
+        return None
+    try:
+        import charset_normalizer
+        from charset_normalizer.constant import IANA_SUPPORTED
+        from charset_normalizer.utils import iana_name
+
+        rank_by_norm, iso_cands = _candidate_isolation_table(
+            candidates, iana_name, IANA_SUPPORTED
+        )
+        if len(iso_cands) <= 1:
+            return None
+        matches = charset_normalizer.from_bytes(
+            raw, cp_isolation=iso_cands, threshold=1.0
+        )
+    except Exception:
+        return None
+
+    expected_langs = _ALPHA3_TO_CN_LANGUAGES.get(alpha3 or "")
+    scored: list[tuple[float, int, float, int, str]] = []
+    for match in matches:
+        ranked = _match_candidate_rank(match, rank_by_norm)
+        if ranked is None:
+            continue
+        scored.append(
+            (
+                round(match.chaos, 4),
+                _language_mismatch(match, expected_langs),
+                -round(match.coherence, 4),
+                ranked[0],
+                ranked[1],
+            )
+        )
+    scored.sort()
+    for _chaos, _lang_miss, _neg_coh, _rank, enc in scored:
+        try:
+            return raw.decode(enc), enc
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return None
 
 
 def _decode_for_language(raw: bytes, language: Any) -> tuple[str, str] | None:
@@ -289,24 +427,9 @@ def _decode_for_language(raw: bytes, language: Any) -> tuple[str, str] | None:
         return _decode_japanese(raw)
 
     candidates = _language_encodings(alpha3, script, country)
-
-    # For script-ambiguous Serbian (Latin vs Cyrillic), honor charset_normalizer
-    # if it picks one of the valid Serbian encodings.
-    if alpha3 == "srp" and script is None:
-        try:
-            import charset_normalizer
-
-            best = charset_normalizer.from_bytes(raw).best()
-            if best is not None:
-                norm_candidates = {
-                    _normalize_encoding_name(enc): enc for enc in candidates
-                }
-                detected_norm = _normalize_encoding_name(best.encoding)
-                if detected_norm in norm_candidates:
-                    enc = norm_candidates[detected_norm]
-                    return raw.decode(enc), enc
-        except Exception:
-            pass
+    detected = _detect_candidate_encoding(raw, candidates, alpha3=alpha3)
+    if detected is not None:
+        return detected
 
     for enc in candidates:
         try:
