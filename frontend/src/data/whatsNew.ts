@@ -118,8 +118,8 @@ export const whatsNew: Record<string, WhatsNewSlide[]> = {
       },
     },
     {
-      title: "Five new plugins and a redesigned Plugin Hub",
-      body: "Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Workflows, and MKV Subtitle Remux are in Plugin Hub. Plugins can now add sidebar pages, Discover widgets, and media panels, and missing subtitles share one menu for search, translation, and transcription.",
+      title: "Seven new plugins and a redesigned Plugin Hub",
+      body: "Per-Title Context Memory, External Context Sources, AI Subtitle Repair, Subtitle Check, Ad Removal, Subtitle Workflows, and MKV Subtitle Remux join Plugin Hub. Plugins can add sidebar pages, Discover widgets, and media panels, while missing subtitles share one acquisition menu.",
       icon: faPlug,
       cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
     },
@@ -142,8 +142,8 @@ export const whatsNew: Record<string, WhatsNewSlide[]> = {
       cta: { label: "Open Subtitles settings", to: "/settings/subtitles" },
     },
     {
-      title: "Trawl support and subtitle catalog updates",
-      body: "Use Trawl as a drop-in FlareSolverr address in Subtitle Hub with detection and health checks. Catalog updates add Workflow Provider, Bayflix, GreekSubs.pro, and Subsland, update GreekSubs.net and YIFYSubtitles, and fix OpenSubtitles anime fallback, Titlovi, and Prijevodi-Online.",
+      title: "Cleaner My Providers, Trawl support, and catalog updates",
+      body: "My Providers now leads with enabled providers, while provider sandboxing moves to General > Security. Trawl works as a FlareSolverr address, and the 80-provider catalog adds Workflow Provider, Bayflix, GreekSubs.pro, and Subsland alongside OpenSubtitles anime, Titlovi, and Prijevodi-Online fixes.",
       icon: faStore,
       cta: { label: "Open Providers", to: "/settings/providers" },
     },
