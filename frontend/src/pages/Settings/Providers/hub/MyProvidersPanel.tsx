@@ -1,11 +1,12 @@
 import { FunctionComponent, ReactNode } from "react";
-import { Stack } from "@mantine/core";
+import { Divider, Stack } from "@mantine/core";
 import styles from "@/components/hub/hub.module.scss";
 
 interface MyProvidersPanelProps {
   enabledProviders: ReactNode;
-  antiCaptcha: ReactNode;
-  integrations: ReactNode;
+  searchBehavior: ReactNode;
+  challengeSolvers: ReactNode;
+  metadataIntegrations: ReactNode;
 }
 
 interface SectionHeaderProps {
@@ -27,33 +28,48 @@ const SectionHeader: FunctionComponent<SectionHeaderProps> = ({
 
 export const MyProvidersPanel: FunctionComponent<MyProvidersPanelProps> = ({
   enabledProviders,
-  antiCaptcha,
-  integrations,
+  searchBehavior,
+  challengeSolvers,
+  metadataIntegrations,
 }) => {
   return (
     <Stack gap="xl">
       <Stack gap="md">
         <SectionHeader
           title="Enabled search providers"
-          description="Add shipped providers or active Provider Hub plugins from the same plus button. Installed plugins do not search until you add them here and save settings."
+          description="Add active subtitle providers from the plus button. Installed plugins do not search until you add them here and save settings."
         />
         {enabledProviders}
       </Stack>
 
-      <Stack gap="md">
+      <Divider color="var(--bz-border-card)" />
+
+      <Stack gap="md" maw={720}>
         <SectionHeader
-          title="Anti-captcha"
-          description="Required for web-scraper providers (OpenSubtitles.org, Addic7ed, etc.) that gate downloads behind a captcha challenge."
+          title="Search behavior"
+          description="Control how enabled providers are queried and how AI-translated subtitles are scored."
         />
-        {antiCaptcha}
+        {searchBehavior}
       </Stack>
 
-      <Stack gap="md">
+      <Divider color="var(--bz-border-card)" />
+
+      <Stack gap="md" maw={720}>
         <SectionHeader
-          title="Embedded subtitles and metadata"
-          description="Special-purpose providers that extract subtitles from media files or supplement metadata. Configure like any other provider."
+          title="Challenge solvers"
+          description="Optional helpers for subtitle sites protected by Cloudflare or captcha challenges."
         />
-        {integrations}
+        {challengeSolvers}
+      </Stack>
+
+      <Divider color="var(--bz-border-card)" />
+
+      <Stack id="metadata" gap="md" style={{ scrollMarginTop: 100 }}>
+        <SectionHeader
+          title="Metadata integrations"
+          description="Optional metadata providers for Discover browsing and out-of-library title matching."
+        />
+        {metadataIntegrations}
       </Stack>
     </Stack>
   );
