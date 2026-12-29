@@ -1035,7 +1035,7 @@ class ProviderWorkerClient:
             raise WorkerError(
                 f"the sandbox could not be confirmed, so the provider was not started: {probe.reason}. "
                 "It is checked again on the next start; restarting Bazarr+ or switching the sandbox off "
-                "in the Subtitle Hub settings ends the refusal."
+                "in Settings > General > Security ends the refusal."
             )
 
         def start():

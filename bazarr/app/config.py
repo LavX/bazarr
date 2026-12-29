@@ -659,7 +659,7 @@ validators = [
         default=True,
         is_type_of=bool,
     ),
-    # "Sandbox subtitle provider plugins" in the Subtitle Hub.
+    # "Sandbox subtitle provider plugins" in Settings > General > Security.
     Validator(
         "general.provider_hub_sandbox", must_exist=True, default=True, is_type_of=bool
     ),

@@ -22,6 +22,17 @@ beforeEach(() => {
       HttpResponse.json({ data: { sources: [], entries: [] } }),
     ),
     http.get("/api/provider-hub/jobs", () => HttpResponse.json({ data: [] })),
+    http.get("/api/providers/flaresolverr", () =>
+      HttpResponse.json({
+        data: {
+          url: "",
+          source: "none",
+          detected: null,
+          detecting: false,
+          sibling_found: false,
+        },
+      }),
+    ),
   );
 });
 
@@ -93,177 +104,6 @@ it("saves the AI subtitle penalty as a bounded integer setting", async () => {
     "10",
   );
 });
-
-// The sandbox switch for subtitle provider plugins sits in the Subtitle Hub settings. It saves like any
-// other setting, and a provider that runs without the sandbox is named right beside it.
-it("saves the subtitle provider sandbox switch and shows the notice when providers run without it", async () => {
-  const submitted: FormData[] = [];
-  server.use(
-    http.get("/api/system/settings", () =>
-      HttpResponse.json({
-        general: {
-          theme: "auto",
-          enabled_providers: [],
-          provider_hub_sandbox: true,
-        },
-      }),
-    ),
-    http.get("/api/system/status", () =>
-      HttpResponse.json({
-        data: {
-          sandbox: {
-            providers: {
-              enabled: true,
-              state: "unsandboxed",
-              notice:
-                "Subtitle provider plugins run without the sandbox on this host: no Landlock.",
-              unsandboxed: [],
-            },
-          },
-        },
-      }),
-    ),
-    http.post("/api/system/settings", async ({ request }) => {
-      submitted.push(await request.formData());
-      return new HttpResponse(null, { status: 204 });
-    }),
-  );
-  const router = createMemoryRouter(
-    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
-    { initialEntries: ["/subtitle-hub"] },
-  );
-  rawRender(
-    <AllProviders>
-      <RouterProvider router={router} />
-    </AllProviders>,
-  );
-  const user = userEvent.setup();
-  const toggle = await screen.findByRole("switch", {
-    name: "Sandbox subtitle provider plugins",
-  });
-  await waitFor(() => expect(toggle).toBeChecked());
-  expect(
-    await screen.findByText(
-      /run without the sandbox on this host: no Landlock/,
-    ),
-  ).toBeInTheDocument();
-  await user.click(toggle);
-  await user.click(
-    await screen.findByRole("button", { name: /Save 1 pending change/ }),
-  );
-  await waitFor(() => expect(submitted).toHaveLength(1));
-  expect(submitted[0].get("settings-general-provider_hub_sandbox")).toBe(
-    "false",
-  );
-});
-
-// A provider whose ruleset could not be applied is not started, and the Hub says that, not "running without".
-it("titles a refused provider start as not started", async () => {
-  server.use(
-    http.get("/api/system/settings", () =>
-      HttpResponse.json({
-        general: {
-          theme: "auto",
-          enabled_providers: [],
-          provider_hub_sandbox: true,
-        },
-      }),
-    ),
-    http.get("/api/system/status", () =>
-      HttpResponse.json({
-        data: {
-          sandbox: {
-            providers: {
-              enabled: true,
-              state: "blocked",
-              notice:
-                "The sandbox could not be applied to embeddedsubtitles, so it was not started.",
-              unsandboxed: [],
-              blocked: ["embeddedsubtitles"],
-            },
-          },
-        },
-      }),
-    ),
-  );
-  const router = createMemoryRouter(
-    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
-    { initialEntries: ["/subtitle-hub"] },
-  );
-  rawRender(
-    <AllProviders>
-      <RouterProvider router={router} />
-    </AllProviders>,
-  );
-  expect(await screen.findByText("Provider not started")).toBeInTheDocument();
-  expect(screen.queryByText("Running without the sandbox")).toBeNull();
-});
-
-// The host's sandbox check runs once, in the background, after boot. A Subtitle Hub opened before it has
-// answered shows the notice as soon as it has, without a reload.
-it("shows the provider sandbox notice once the pending host check has answered", async () => {
-  let answered = false;
-  server.use(
-    http.get("/api/system/settings", () =>
-      HttpResponse.json({
-        general: {
-          theme: "auto",
-          enabled_providers: [],
-          provider_hub_sandbox: true,
-        },
-      }),
-    ),
-    http.get("/api/system/status", () =>
-      HttpResponse.json({
-        data: {
-          sandbox: answered
-            ? {
-                pending: false,
-                providers: {
-                  enabled: true,
-                  state: "unsandboxed",
-                  notice:
-                    "Subtitle provider plugins run without the sandbox on this host: no Landlock.",
-                  unsandboxed: [],
-                },
-              }
-            : {
-                pending: true,
-                providers: {
-                  enabled: true,
-                  state: "pending",
-                  notice: null,
-                  unsandboxed: [],
-                },
-              },
-        },
-      }),
-    ),
-  );
-  const router = createMemoryRouter(
-    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
-    { initialEntries: ["/subtitle-hub"] },
-  );
-  rawRender(
-    <AllProviders>
-      <RouterProvider router={router} />
-    </AllProviders>,
-  );
-  await screen.findByRole("switch", {
-    name: "Sandbox subtitle provider plugins",
-  });
-  expect(screen.queryByText(/run without the sandbox on this host/)).toBeNull();
-  answered = true;
-  expect(
-    await screen.findByText(
-      /run without the sandbox on this host: no Landlock/,
-      undefined,
-      {
-        timeout: 10000,
-      },
-    ),
-  ).toBeInTheDocument();
-}, 20000);
 
 // The write-only states of a plugin secret on the provider card. The value
 // never comes back from the API, so the card has to say what is stored
@@ -591,7 +431,7 @@ it("a leftover plugin descriptor never changes a built-in password in a shared s
   expect(submitted[0].get("settings-legendasdivx-password")).toBe("");
 });
 
-it("does not show the empty search provider hint under Embedded subtitles and metadata", async () => {
+it("does not show the empty search provider hint under Metadata integrations", async () => {
   server.use(
     http.get("/api/system/settings", () =>
       HttpResponse.json({
@@ -613,11 +453,168 @@ it("does not show the empty search provider hint under Embedded subtitles and me
     </AllProviders>,
   );
 
-  await screen.findByText("Embedded subtitles and metadata");
+  await screen.findByText("Metadata integrations");
   await screen.findByText(/opensubtitles/i);
   expect(
     screen.queryByText(
       "Add your first search provider to start downloading subtitles.",
     ),
   ).not.toBeInTheDocument();
+});
+
+it("organizes My Providers into Enabled search providers, Search behavior, Challenge solvers, and Metadata integrations without the sandbox switch", async () => {
+  server.use(
+    http.get("/api/system/settings", () =>
+      HttpResponse.json({
+        general: {
+          theme: "auto",
+          enabled_providers: ["opensubtitlescom"],
+          anti_captcha_provider: "2captcha",
+        },
+        endpoints: {
+          flaresolverr_v1_url: "http://flaresolverr:8191/v1",
+        },
+      }),
+    ),
+    http.get("/api/providers/flaresolverr", () =>
+      HttpResponse.json({
+        data: {
+          url: "http://flaresolverr:8191/v1",
+          source: "setting",
+          detected: null,
+          detecting: false,
+          sibling_found: false,
+        },
+      }),
+    ),
+  );
+
+  const router = createMemoryRouter(
+    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
+    { initialEntries: ["/subtitle-hub"] },
+  );
+  rawRender(
+    <AllProviders>
+      <RouterProvider router={router} />
+    </AllProviders>,
+  );
+
+  const enabledHeading = await screen.findByRole("heading", {
+    name: "Enabled search providers",
+  });
+  const addProviderButton = await screen.findByRole("button", {
+    name: /Add search provider/i,
+  });
+  const searchBehaviorHeading = screen.getByRole("heading", {
+    name: "Search behavior",
+  });
+  const challengeSolversHeading = screen.getByRole("heading", {
+    name: "Challenge solvers",
+  });
+  const metadataHeading = screen.getByRole("heading", {
+    name: "Metadata integrations",
+  });
+
+  // Sandbox subtitle provider plugins moved to Settings > General > Security.
+  expect(
+    screen.queryByRole("switch", {
+      name: "Sandbox subtitle provider plugins",
+    }),
+  ).not.toBeInTheDocument();
+
+  // Enabled search providers and its grid precede Search behavior, which precedes Challenge solvers and Metadata integrations.
+  expect(
+    enabledHeading.compareDocumentPosition(addProviderButton) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    addProviderButton.compareDocumentPosition(searchBehaviorHeading) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    searchBehaviorHeading.compareDocumentPosition(challengeSolversHeading) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    challengeSolversHeading.compareDocumentPosition(metadataHeading) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  // Challenge solvers holds both FlareSolverr and Anti-captcha with quiet status text when configured.
+  const flareControl = await screen.findByRole("button", {
+    name: /FlareSolverr/i,
+  });
+  const antiCaptchaControl = screen.getByRole("button", {
+    name: /Anti-captcha/i,
+  });
+  expect(
+    challengeSolversHeading.compareDocumentPosition(flareControl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    flareControl.compareDocumentPosition(metadataHeading) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    challengeSolversHeading.compareDocumentPosition(antiCaptchaControl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    antiCaptchaControl.compareDocumentPosition(metadataHeading) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(within(flareControl).getByText("Configured")).toBeInTheDocument();
+  expect(within(antiCaptchaControl).getByText("2Captcha")).toBeInTheDocument();
+
+  // Metadata integrations keeps id="metadata" with TMDB and OMDb (and without FlareSolverr).
+  // eslint-disable-next-line testing-library/no-node-access -- verifies the #metadata anchor target used by Discover links
+  const metadataSection = document.getElementById("metadata");
+  expect(metadataSection).not.toBeNull();
+  expect(
+    within(metadataSection!).getByRole("heading", {
+      name: "Metadata integrations",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    within(metadataSection!).getByRole("button", { name: "TMDB" }),
+  ).toBeInTheDocument();
+  expect(
+    within(metadataSection!).getByRole("button", { name: "OMDb" }),
+  ).toBeInTheDocument();
+  expect(
+    within(metadataSection!).queryByRole("button", { name: /FlareSolverr/i }),
+  ).not.toBeInTheDocument();
+});
+
+it("labels FlareSolverr as From environment when supplied via FLARESOLVERR_URL", async () => {
+  server.use(
+    http.get("/api/providers/flaresolverr", () =>
+      HttpResponse.json({
+        data: {
+          url: "http://env-flaresolverr:8191/v1",
+          source: "env",
+          detected: null,
+          detecting: false,
+          sibling_found: false,
+        },
+      }),
+    ),
+  );
+
+  const router = createMemoryRouter(
+    [{ path: "/subtitle-hub", element: <SettingsProvidersView /> }],
+    { initialEntries: ["/subtitle-hub"] },
+  );
+  rawRender(
+    <AllProviders>
+      <RouterProvider router={router} />
+    </AllProviders>,
+  );
+
+  const flareControl = await screen.findByRole("button", {
+    name: /FlareSolverr/i,
+  });
+  expect(
+    await within(flareControl).findByText("From environment"),
+  ).toBeInTheDocument();
 });

@@ -283,7 +283,7 @@ def sandbox_limitations(probe: SandboxProbe) -> list[str]:
 #
 # Provider workers run without the ruleset only where the kernel has no Landlock at all. Where the host
 # can enforce but a check or a start fails, the start is refused. Either way the cause is recorded here
-# so System > Status and the Subtitle Hub can say so. New plugin kinds
+# so System > Status and Settings > General > Security can say so. New plugin kinds
 # never come through here; they fail closed.
 
 _provider_notice_lock = threading.Lock()
@@ -415,7 +415,7 @@ def provider_profile_status(
     enabled: bool | None = None,
     authentication_off: bool | None = None,
 ) -> dict[str, Any]:
-    """What confines subtitle provider workers, for the status page and the Subtitle Hub.
+    """What confines subtitle provider workers, for the status page and Settings > General > Security.
 
     ``state`` is ``enforced`` (the filesystem ruleset applies in full), ``partial`` (it applies, with
     gaps ``notice`` names: an older Landlock ABI, no capability bindings, or a plugin that may still call
