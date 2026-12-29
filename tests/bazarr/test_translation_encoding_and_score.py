@@ -397,3 +397,225 @@ def test_runtime_translator_service_records_configured_default_score(
     assert len(logged) == 1
     assert logged[0]["action"] == 6
     assert logged[0]["result"].score == 126
+
+
+RUSSIAN_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Мы только что вернулись домой, но всё ещё не можем найти ключи.\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "Пожалуйста, проверь ещё раз в кармане пальто, мы скоро опоздаем.\n"
+)
+
+POLISH_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Właśnie wróciliśmy do domu, ale wciąż nie wiemy, gdzie jest klucz.\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "Świetnie, znalazłem go w końcu! Możemy wyjść na zewnątrz.\n"
+)
+
+POLISH_ISO2_HIGH_CP1250_CHAOS_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Nie wiem, dokąd poszedł po spotkaniu w biurze.\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "Może wciąż na nas czeka przy wejściu do budynku.\n"
+)
+
+LITHUANIAN_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Labas rytas! Mes ką tik grįžome namo, bet dar nerandame raktų.\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "Prašau patikrink dar kartą kišenėje, nes greitai pavėluosime.\n"
+)
+
+ITALIAN_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Perché è così difficile parlare di questa città?\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "Più tardi andremo al caffè, però non posso promettere nulla.\n"
+)
+
+FRENCH_ISO15_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Nous venons tout juste de rentrer, mais où sont passées les clés ?\n"
+    "\n"
+    "2\n"
+    "00:00:04,000 --> 00:00:06,000\n"
+    "C'est une œuvre remarquable, ça coûte 50 €.\n"
+)
+
+GREEK_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Καλημέρα κόσμε! Αυτό είναι ένα δοκιμαστικό υπότιτλος.\n"
+)
+
+ARABIC_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "لقد عدنا للتو إلى المنزل، لكننا ما زلنا لا نجد المفاتيح.\n"
+)
+
+SERBIAN_LATIN_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Dobro jutro, srećno putovanje! Čovek želi nešto.\n"
+)
+
+SERBIAN_CYRILLIC_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Добро јутро, срећно путовање! Човек жели нешто.\n"
+)
+
+TURKISH_SRT = (
+    "1\n"
+    "00:00:01,000 --> 00:00:03,000\n"
+    "Günaydın dünya! Bu bir Türkçe altyazı testidir, şğüöçı.\n"
+)
+
+CHINESE_SIMPLIFIED_SHORT_SRT = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
+CHINESE_TRADITIONAL_SRT = (
+    "1\n00:00:01,000 --> 00:00:03,000\n你好世界，這是一個繁體中文字幕測試。\n"
+)
+VIETNAMESE_SRT = "1\n00:00:01,000 --> 00:00:03,000\nXin chào! Đêm nay cô đơn.\n"
+
+
+@pytest.mark.parametrize(
+    "text, encoding, language",
+    [
+        (RUSSIAN_SRT, "koi8-r", "ru"),
+        (RUSSIAN_SRT, "koi8-r", "rus"),
+        (RUSSIAN_SRT, "windows-1251", "ru"),
+        (RUSSIAN_SRT, "iso-8859-5", "ru"),
+        ("1\n00:00:01,000 --> 00:00:02,000\nПривет!\n", "koi8-r", "ru"),
+        ("1\n00:00:01,000 --> 00:00:02,000\nПривет!\n", "windows-1251", "ru"),
+        (POLISH_SRT, "windows-1250", "pl"),
+        (POLISH_SRT, "iso-8859-2", "pl"),
+        (POLISH_ISO2_HIGH_CP1250_CHAOS_SRT, "iso-8859-2", "pl"),
+        (POLISH_ISO2_HIGH_CP1250_CHAOS_SRT, "windows-1250", "pl"),
+        (LITHUANIAN_SRT, "windows-1257", "lt"),
+        (LITHUANIAN_SRT, "iso-8859-4", "lt"),
+        (ITALIAN_SRT, "windows-1252", "it"),
+        (FRENCH_ISO15_SRT, "iso-8859-15", "fr"),
+        (FRENCH_ISO15_SRT, "windows-1252", "fr"),
+        (GREEK_SRT, "windows-1253", "el"),
+        (GREEK_SRT, "iso-8859-7", "el"),
+        (GREEK_SRT, "mac_greek", "el"),
+        (ARABIC_SRT, "windows-1256", "ar"),
+        (ARABIC_SRT, "iso-8859-6", "ar"),
+        (SERBIAN_LATIN_SRT, "windows-1250", "sr"),
+        (SERBIAN_CYRILLIC_SRT, "windows-1251", "sr"),
+        (SERBIAN_CYRILLIC_SRT, "iso-8859-5", "sr"),
+        (TURKISH_SRT, "windows-1254", "tr"),
+        (TURKISH_SRT, "iso-8859-9", "tr"),
+        (TURKISH_SRT, "iso-8859-3", "tr"),
+        (CHINESE_SIMPLIFIED_SHORT_SRT, "gbk", "zh"),
+        (CHINESE_TRADITIONAL_SRT, "big5", "zh-TW"),
+        (CHINESE_TRADITIONAL_SRT, "big5", "zh"),
+        (VIETNAMESE_SRT, "windows-1258", "vi"),
+    ],
+)
+def test_decode_subtitle_bytes_disambiguates_single_byte_and_cjk_encodings(
+    text, encoding, language
+):
+    from subtitles.encoding import decode_subtitle_bytes
+
+    decoded, detected = decode_subtitle_bytes(text.encode(encoding), language=language)
+    assert decoded == text
+    assert detected
+
+
+def test_load_translation_input_decodes_koi8_r_russian(tmp_path):
+    from subtitles.tools.translate.core.translator_utils import load_translation_input
+
+    sub_path = tmp_path / "movie.ru.srt"
+    sub_path.write_bytes(RUSSIAN_SRT.encode("koi8-r"))
+    translator = SimpleNamespace(
+        source_srt_file=str(sub_path),
+        video_path=str(tmp_path / "movie.mkv"),
+        from_lang="ru",
+    )
+
+    subs = load_translation_input(translator, pysubs2.load)
+    assert len(subs) == 2
+    assert (
+        subs[0].plaintext
+        == "Мы только что вернулись домой, но всё ещё не можем найти ключи."
+    )
+
+
+def test_detect_candidate_encoding_handles_edge_and_fallback_cases(monkeypatch):
+    import charset_normalizer
+    from subtitles import encoding as enc_mod
+
+    # Single-candidate or single-IANA-supported candidate skips isolation cleanly,
+    # and unknown codecs are ignored rather than aborting isolation of valid siblings.
+    assert enc_mod._detect_candidate_encoding(b"\xe9", ["windows-1258"]) is None
+    assert (
+        enc_mod._detect_candidate_encoding(
+            b"\xe9", ["windows-1252", "nonexistent-codec-xyz"]
+        )
+        is None
+    )
+    decoded_with_unknown = enc_mod._detect_candidate_encoding(
+        RUSSIAN_SRT.encode("koi8-r"),
+        ["nonexistent-codec-xyz", "windows-1251", "koi8-r"],
+        alpha3="rus",
+    )
+    assert decoded_with_unknown == (RUSSIAN_SRT, "koi8-r")
+    assert enc_mod._language_mismatch(SimpleNamespace(languages=["Russian"]), None) == 0
+
+    # charset_normalizer exception falls back cleanly to ordered candidate decoding.
+    monkeypatch.setattr(
+        charset_normalizer,
+        "from_bytes",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    decoded, detected = enc_mod.decode_subtitle_bytes(
+        FRENCH_SHORT_SRT.encode("cp1252"), language="fr"
+    )
+    assert decoded == FRENCH_SHORT_SRT
+    assert detected == "windows-1252"
+
+    # Match outside candidate set or failing strict decode skips cleanly to fallback.
+    bad_raw = b"\x81\xe9"  # 0x81 is undefined in windows-1252, valid in iso-8859-15
+    fake_matches = [
+        SimpleNamespace(
+            encoding="koi8_r",
+            could_be_from_charset=["koi8_r"],
+            chaos=0.0,
+            coherence=1.0,
+        ),
+        SimpleNamespace(
+            encoding="cp1252",
+            could_be_from_charset=["cp1252"],
+            chaos=0.0,
+            coherence=0.9,
+        ),
+    ]
+    monkeypatch.setattr(
+        charset_normalizer, "from_bytes", lambda *_a, **_kw: fake_matches
+    )
+    assert (
+        enc_mod._detect_candidate_encoding(bad_raw, ["windows-1252", "iso-8859-15"])
+        is None
+    )
+    decoded_fb, detected_fb = enc_mod.decode_subtitle_bytes(bad_raw, language="fr")
+    assert decoded_fb == bad_raw.decode("iso-8859-15")
+    assert detected_fb == "iso-8859-15"

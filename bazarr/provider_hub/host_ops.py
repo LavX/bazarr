@@ -2167,6 +2167,7 @@ def _handle_subtitle_search(
                 video,
                 {lang_obj},
                 min_score=int(min_score),
+                hearing_impaired="force HI" if lang_obj.hi else "don't prefer",
                 only_one=True,
                 fallback_allowed=False,
             )
