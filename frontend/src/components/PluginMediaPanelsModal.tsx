@@ -5,6 +5,7 @@ import type { MediaPanelType } from "@/apis/raw/plugins";
 import Action from "@/components/inputs/Action";
 import PluginMediaPanels from "@/components/PluginMediaPanels";
 import { useModals, withModal } from "@/modules/modals";
+import styles from "./PluginMediaPanelsModal.module.scss";
 
 interface PluginMediaPanelsModalProps {
   mediaType: MediaPanelType;
@@ -24,13 +25,39 @@ const PluginMediaPanelsModalBody: FunctionComponent<
   />
 );
 
-/** Shared modal host for per-row episode and sports event plugin media panels. */
+/** Shared full-width workspace modal host for per-row episode and sports event plugin media panels. */
 export const PluginMediaPanelsModal = withModal(
   PluginMediaPanelsModalBody,
   "plugin-media-panels",
   {
     title: "Plugin Panels",
-    size: "xl",
+    size: "calc(100vw - 4rem)",
+    xOffset: "2rem",
+    yOffset: "2rem",
+    padding: 0,
+    classNames: {
+      inner: styles.modalInner,
+      content: styles.modalContent,
+      header: styles.modalHeader,
+      title: styles.modalTitle,
+      body: styles.modalBody,
+    },
+    styles: {
+      content: {
+        background: "var(--bz-surface-base)",
+      },
+      header: {
+        background: "var(--bz-surface-overlay)",
+        zIndex: 1000,
+      },
+      body: {
+        background: "var(--bz-surface-base)",
+        padding: 0,
+      },
+      overlay: {
+        background: "rgba(0, 0, 0, 0.6)",
+      },
+    },
   },
 );
 
