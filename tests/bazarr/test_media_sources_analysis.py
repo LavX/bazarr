@@ -753,7 +753,7 @@ def test_library_and_group_profile_changes_scope_the_same_refresh(
         ]
 
     headers = {"X-API-KEY": "synthetic-media-analysis-key"}
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=headers["X-API-KEY"])
     app = Flask(__name__)

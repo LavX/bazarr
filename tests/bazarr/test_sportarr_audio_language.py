@@ -306,6 +306,6 @@ def test_sports_rows_that_parse_to_nothing_are_skipped(audio_catalogue, schema_s
 
 @pytest.fixture(autouse=True)
 def _seed_sportarr_bootstrap_admin(monkeypatch):
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)

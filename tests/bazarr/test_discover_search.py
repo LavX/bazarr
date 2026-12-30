@@ -162,7 +162,7 @@ def authenticated_client(monkeypatch):
     from api import api_bp
     from app.config import settings
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="discover-test-key")
     for key, value in {

@@ -212,7 +212,7 @@ def test_api_routes_propagate_plugin_host_error_status_codes(monkeypatch):
     from provider_hub import contributions, host_ops, plugin_host
     from provider_hub.runtime.errors import HostCallError
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="err-status-key")
     app = Flask(__name__)
@@ -855,7 +855,7 @@ def test_settings_endpoint_supports_panel_only_and_distinct_no_settings_code(
     rows = {"panel_only": panel_row, "no_ui": plain_row}
     monkeypatch.setattr(plugin_host, "load_installations", lambda: dict(rows))
     monkeypatch.setattr(plugin_host, "is_live", lambda r: r in rows.values())
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 
@@ -1053,7 +1053,7 @@ def test_profile_plugin_options_validation_and_generic_actions(monkeypatch, tmp_
         "feed_jobs_pending_queue",
         lambda **kw: queued.append(kw) or 99,
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 
@@ -1293,7 +1293,7 @@ def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp
             "update_profile_id_list",
             SimpleNamespace(invalidate=lambda: None),
         )
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 

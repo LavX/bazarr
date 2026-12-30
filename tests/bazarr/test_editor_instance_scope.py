@@ -183,7 +183,7 @@ def test_editor_hls_passes_arr_instance_id(monkeypatch):
 def hls_client(request, schema_session, monkeypatch, tmp_path):
     from api.editor import editor, stream_token
     from app.database import TableEpisodes, TableMovies, TableShows
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     media_type = request.param
     api_key = "editor +/&=?%#"
@@ -676,7 +676,7 @@ def test_editor_sync_passes_arr_instance_id(monkeypatch):
 def editor_client(schema_session, monkeypatch, tmp_path):
     from api.editor import editor
     from app.database import TableMovies
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     api_key = "editor +/&=?%#"
     seed_bootstrap_admin(schema_session, monkeypatch, api_key=api_key)
@@ -822,7 +822,7 @@ def test_query_key_outside_the_editor_still_accepted_with_a_warning(
     # Only the editor routes are header only; the rest of the API keeps the
     # legacy fallback for third-party clients.
     from api import utils
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     caplog.set_level(logging.WARNING)
     seed_bootstrap_admin(None, monkeypatch, api_key="other-key")

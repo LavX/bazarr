@@ -213,7 +213,7 @@ def test_post_import_login_and_validate_auth_fall_back_to_bootstrap_user(
     schema_session, monkeypatch
 ):
     from app import config as config_mod
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
     from utilities import helper
 
     pw_hash = helper.hash_password("secret-pass")

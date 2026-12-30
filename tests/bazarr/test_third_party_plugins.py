@@ -373,7 +373,7 @@ def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(
     from provider_hub.kinds import translator as translator_kind
 
     monkeypatch.setitem(settings.auth, "type", None)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-api-key")
     monkeypatch.setitem(settings.general, "flask_secret_key", "test-secret")
@@ -837,7 +837,7 @@ def test_plugins_local_route_parses_replace_flag(tmp_path, monkeypatch):
     from provider_hub.kinds import translator as translator_kind
 
     monkeypatch.setitem(settings.auth, "type", None)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-api-key")
     monkeypatch.setitem(settings.general, "flask_secret_key", "test-secret")

@@ -70,7 +70,7 @@ def test_public_item_search_excludes_confirmed_missing_items(
 
     provider = Mock(side_effect=fetch)
     monkeypatch.setattr(download, "download_best_subtitles", provider)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-source-search-key")
     app = Flask(__name__)

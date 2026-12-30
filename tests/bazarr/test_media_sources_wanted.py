@@ -839,7 +839,7 @@ def test_wanted_respects_profile_saved_before_missing_index_refresh(
     monkeypatch.setattr(
         settings_api, "queue_missing_subtitles_recalculation", queued_refresh
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     app = Flask(__name__)
@@ -1141,7 +1141,7 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
         update_profile_id_list.invalidate()
         indexer.index_item(context.item_id)
     other = resolve_item(other_id)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr("subtitles.tools.delete.call_external_webhook", Mock())
@@ -1771,7 +1771,7 @@ def test_wanted_serializes_effective_profile_changes_at_mutation(
     episode = boundary == "episode publication"
     item = pipeline._episode(world) if episode else pipeline._movie(world)
     profile_id = add_profile(world.db, [("hu", "False", "False")], profile_id=2)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     queued_refresh = Mock()
@@ -1902,7 +1902,7 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(
         from media_sources import service
 
         other_profile = add_profile(world.db, [("hu", "False", "False")], profile_id=2)
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
         app = Flask(__name__)

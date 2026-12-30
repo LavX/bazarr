@@ -234,7 +234,7 @@ def test_cached_bytes_never_bypass_authority_or_handle(
     elif invalidated == "wrong-search":
         row = {**row, "search_id": "wrong"}
     else:
-        from conftest import rotate_bootstrap_admin_key
+        from auth_test_helpers import rotate_bootstrap_admin_key
 
         rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
     response = preview(authenticated_client, row)
@@ -258,7 +258,7 @@ def test_change_during_fetch_rejects_delivery(
     def download(subtitle):
         subtitle.content = LITERAL
         if during == "rotation":
-            from conftest import rotate_bootstrap_admin_key
+            from auth_test_helpers import rotate_bootstrap_admin_key
 
             rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
         else:
@@ -610,7 +610,7 @@ def test_coalesced_waiters_recheck_authority_and_exact_expiry(
             )
             assert waiting.wait(2)
             if during == "rotation":
-                from conftest import rotate_bootstrap_admin_key
+                from auth_test_helpers import rotate_bootstrap_admin_key
 
                 rotate_bootstrap_admin_key(monkeypatch, "rotation-wait-fixture")
             else:
@@ -713,7 +713,7 @@ def test_rotation_during_cache_admission_starts_no_obsolete_provider_work(
                 preview, authenticated_client.application.test_client(), row
             )
             assert captured.wait(2)
-            from conftest import rotate_bootstrap_admin_key
+            from auth_test_helpers import rotate_bootstrap_admin_key
 
             rotate_bootstrap_admin_key(monkeypatch, "admission-rotation-fixture")
         finally:
@@ -734,7 +734,7 @@ def test_rotation_while_capturing_validated_transport_never_adopts_new_key(
     def rotate(provided, expected):
         result = compare(provided, expected)
         if result:
-            from conftest import rotate_bootstrap_admin_key
+            from auth_test_helpers import rotate_bootstrap_admin_key
 
             rotate_bootstrap_admin_key(monkeypatch, "capture-rotation-fixture")
         return result

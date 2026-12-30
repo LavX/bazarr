@@ -54,7 +54,7 @@ def metadata(monkeypatch, languages_loaded, source_db):
 def client(monkeypatch, metadata):
     from api import api_bp
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     app = Flask(__name__)

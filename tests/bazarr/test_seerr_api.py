@@ -29,7 +29,7 @@ def seerr_api(monkeypatch, http_fixture):
         # and cooldown caches have to start empty for each of them.
         operations.reset_caches()
         base, records = http_fixture(replies)
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
         monkeypatch.setitem(settings.general, "use_seerr", True)

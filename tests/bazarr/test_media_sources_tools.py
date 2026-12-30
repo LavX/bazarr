@@ -37,7 +37,7 @@ def toolbox(world, isolated_jobs, monkeypatch):
     from subtitles.tools import embedded_extract, embedded_ocr, mods, subsyncer
     from subtitles.tools.translate.runtime import service as runtime_service
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     monkeypatch.setattr(settings.general, "subfolder", "current")

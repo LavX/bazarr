@@ -304,7 +304,7 @@ def test_whisper_api_routes_settings_test_and_models(monkeypatch):
     api = Api(app)
     api.add_namespace(api_ns_whisper, "/api")
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     monkeypatch.setattr(
@@ -873,7 +873,7 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_whisper, "/api")
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     client = app.test_client()
@@ -1461,7 +1461,7 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
         "whisper_availability",
         lambda: (_ for _ in ()).throw(RuntimeError("boom")),
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     monkeypatch.setattr(status_api, "read_build_stamp", lambda: {})

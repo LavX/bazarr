@@ -1777,7 +1777,7 @@ def test_an_authenticated_request_marks_its_jobs_but_a_webhook_does_not(monkeypa
         seen.append(activity.current_job_origin())
         return "done"
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
@@ -1810,7 +1810,7 @@ def test_run_now_records_the_press_the_user_made(monkeypatch):
         "scheduler",
         SimpleNamespace(execute_job_now=lambda taskid: pressed.append(taskid)),
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
@@ -1864,7 +1864,7 @@ def test_a_failed_run_now_press_leaves_no_mark_behind(monkeypatch):
         raise JobLookupError(taskid)
 
     monkeypatch.setattr(scheduler, "aps_scheduler", SimpleNamespace(modify_job=refuse))
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
@@ -1965,7 +1965,7 @@ def test_force_starting_a_pending_job_makes_its_outcome_the_users(
     # The api package was imported by earlier tests before this queue existed,
     # so its reference is pointed at this test's own queue by hand.
     monkeypatch.setattr(system_jobs, "jobs_queue", queue)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
@@ -2290,7 +2290,7 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_plugins, "/api/")
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     resp = app.test_client().post(

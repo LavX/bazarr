@@ -702,7 +702,7 @@ def api(monkeypatch, tmp_path):
     from api.system import logs as logs_api
     from app.config import settings
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=TEST_API_KEY)
     for name, value in (

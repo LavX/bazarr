@@ -660,7 +660,7 @@ def _drive_editor_preview(flow, monkeypatch, **payload):
     from api.editor import editor
     from app.config import settings
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="editor-preview-test-key")
     monkeypatch.setattr(

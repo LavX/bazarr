@@ -156,7 +156,6 @@ def search_pool(monkeypatch):
 
 @pytest.fixture
 def movie_episode_api(source_db, search_pool, languages_loaded, monkeypatch):
-    from api import utils
     from api.episodes import blacklist as episodes_api, history as episodes_history
     from api.movies import blacklist as movies_api, history as movies_history
     from radarr import blacklist as movies
@@ -181,7 +180,9 @@ def movie_episode_api(source_db, search_pool, languages_loaded, monkeypatch):
     )
     for module in (movies_history, episodes_history):
         monkeypatch.setattr(module, "_language_still_desired", lambda *args: True)
-    monkeypatch.setattr(utils, "_safe_apikey_compare", lambda *args: True)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    _, api_key = seed_bootstrap_admin(source_db, monkeypatch)
 
     app = Flask(__name__)
     app.config["TESTING"] = True
@@ -193,7 +194,9 @@ def movie_episode_api(source_db, search_pool, languages_loaded, monkeypatch):
         episodes_history.api_ns_episodes_history,
     ):
         api.add_namespace(namespace, path="/")
-    return app.test_client()
+    client = app.test_client()
+    client.environ_base["HTTP_X_API_KEY"] = api_key
+    return client
 
 
 def test_upgrade_uses_existing_rows_after_restart_and_removal(

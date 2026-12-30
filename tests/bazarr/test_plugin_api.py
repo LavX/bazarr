@@ -39,7 +39,7 @@ def client(monkeypatch, tmp_path, service_kind):
     )
     from api import api_bp
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setenv(
@@ -2873,7 +2873,7 @@ def test_rollback_restores_the_exact_release_settings_and_keeps_unowned_values(
         "fixture-setting-encryption",
         raising=False,
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     from provider_hub.kinds import ATTACH_ON_RESTART
@@ -2963,7 +2963,7 @@ def test_provider_rollback_restores_its_settings_section_after_credential_check(
         "fixture-setting-encryption",
         raising=False,
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)

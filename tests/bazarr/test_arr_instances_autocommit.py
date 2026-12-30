@@ -128,7 +128,7 @@ def arr_api(arr_engine, monkeypatch):
     database = scoped_session(
         sessionmaker(bind=arr_engine, autoflush=False, expire_on_commit=False)
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(resource, "database", database)

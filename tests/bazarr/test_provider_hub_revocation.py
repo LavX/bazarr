@@ -702,7 +702,7 @@ def test_the_api_refuses_an_enabled_value_that_is_not_a_boolean_with_a_400(
         installations=_row(installed, enabled=False),
         revocations=_list({"id": PLUGIN, "version": "1.0.0"}),
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(
         None, monkeypatch, api_key="revocation-test-key"

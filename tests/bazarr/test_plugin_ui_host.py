@@ -218,7 +218,7 @@ _TEST_API_KEY = "plugin-ui-host-test-key"  # pragma: allowlist secret
 
 def _make_ui_client(monkeypatch):
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=_TEST_API_KEY)
     app = Flask(__name__)
@@ -817,7 +817,7 @@ def test_spa_shell_sets_frame_src_self_csp(monkeypatch):
     )
 
     monkeypatch.setattr(settings.auth, "type", "None")
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=_TEST_API_KEY)
     monkeypatch.setattr("app.ui.render_template", lambda *_a, **_kw: "<html></html>")

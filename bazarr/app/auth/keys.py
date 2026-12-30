@@ -47,9 +47,11 @@ def hash_key(key: str, *, master_key: str | None = None) -> str:
 
 def encrypt_key(key: str, *, master_key: str | None = None) -> str:
     """Encrypt ``key`` for storage in ``users.api_key_enc``."""
-    return encrypt_secret(key, master_key=master_key)
+    mk = get_master_key() if master_key is None else master_key
+    return encrypt_secret(key, master_key=mk)
 
 
 def decrypt_key(ciphertext: str, *, master_key: str | None = None) -> str:
     """Decrypt ``ciphertext`` from ``users.api_key_enc``."""
-    return decrypt_secret(ciphertext, master_key=master_key)
+    mk = get_master_key() if master_key is None else master_key
+    return decrypt_secret(ciphertext, master_key=mk)

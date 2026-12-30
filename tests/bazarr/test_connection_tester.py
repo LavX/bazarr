@@ -190,7 +190,7 @@ TEST_API_KEY = "test-api-key"
 @pytest.fixture(autouse=True)
 def _configure_api_key(monkeypatch):
     """Give the server a known API key for every test in this module."""
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=TEST_API_KEY)
 

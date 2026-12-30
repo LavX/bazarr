@@ -419,7 +419,7 @@ def test_sports_hide_reports_actual_indexed_coverage(
     module = sports(monkeypatch, session)
     monkeypatch.setattr(embedded_hidden, "database", session)
     monkeypatch.setattr(embedded_hidden, "event_stream", lambda **kw: None)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     alpha3 = {"fr": "fra", "en": "eng"}[language]

@@ -1940,7 +1940,7 @@ def plex_account_api(schema_session, monkeypatch):
 
     # api.utils bound the real settings when it was imported, so the API-key
     # check reads that one whatever this fixture swaps in for the handlers.
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     config = plex_settings()

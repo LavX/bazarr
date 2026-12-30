@@ -22,7 +22,7 @@ def forced_api(hidden_db, monkeypatch):  # noqa: F811
     from api.episodes import episodes as api_mod
 
     session = hidden_db
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", session)

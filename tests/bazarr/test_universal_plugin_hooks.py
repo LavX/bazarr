@@ -853,7 +853,7 @@ class TestPluginWebhookEndpoint:
         from api.webhooks.plugins import _BUCKETS, api_ns_webhooks_plugins
 
         _BUCKETS.clear()
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key=api_key)
         app = Flask(__name__)
@@ -1011,7 +1011,7 @@ class TestPluginActionsApi:
         from api.subtitles.plugin_actions import api_ns_plugin_actions
         from provider_hub import contributions, plugin_host
 
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key="k")
         app = Flask(__name__)
@@ -1261,7 +1261,7 @@ class TestWireTransformMode:
         from provider_hub import contributions, plugin_host
 
         _BUCKETS.clear()
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch, api_key="k")
         app = Flask(__name__)

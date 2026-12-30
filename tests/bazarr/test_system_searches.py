@@ -246,7 +246,7 @@ def test_system_searches_route_requires_api_key(schema_session, monkeypatch):
     from api.system import searches
     from api.system.searches import api_ns_system_searches
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     settings = _search_settings(use_radarr=True, apikey="secret")
     monkeypatch.setattr(searches, "database", schema_session)
@@ -268,7 +268,7 @@ def test_system_searches_route_returns_json_with_api_key(schema_session, monkeyp
     from api.system.searches import api_ns_system_searches
     from app.database import TableMovies
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     settings = _search_settings(use_radarr=True, apikey="secret")
     monkeypatch.setattr(searches, "database", schema_session)

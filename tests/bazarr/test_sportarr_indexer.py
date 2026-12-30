@@ -1975,6 +1975,6 @@ def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(
 
 @pytest.fixture(autouse=True)
 def _seed_sportarr_bootstrap_admin(monkeypatch):
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)

@@ -194,7 +194,7 @@ def _build_real_app(monkeypatch):
 @pytest.fixture
 def real_factory(monkeypatch):
     """The application as the server builds it, for one test."""
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)
     flask_app, _reset_login_attempts, _close_database = _build_real_app(monkeypatch)

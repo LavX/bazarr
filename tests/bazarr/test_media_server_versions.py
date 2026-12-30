@@ -316,7 +316,7 @@ def status_api(schema_session, monkeypatch):
     from app.config import settings as app_settings
     from flask import Flask
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr("app.database.database", schema_session)

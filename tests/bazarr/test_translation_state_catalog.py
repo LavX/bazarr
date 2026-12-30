@@ -602,7 +602,7 @@ def world(monkeypatch, schema_session):
 
     import api.translation.translation as module
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setattr(runtime, "runtime_v2_enabled", lambda: True)

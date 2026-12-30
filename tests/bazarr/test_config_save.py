@@ -1853,7 +1853,7 @@ def test_system_secrets_cannot_be_overwritten_via_settings_api(monkeypatch):
     monkeypatch.setattr(settings_api, "validate_metadata_settings", lambda items: None)
     monkeypatch.setattr(settings_api, "_write_settings_rows", lambda *args: None)
     monkeypatch.setattr(settings_api, "_after_settings_rows", lambda *args: True)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="test-api-key")
     monkeypatch.setitem(config.settings.auth, "type", None)

@@ -25,7 +25,7 @@ def score_api(schema_session, monkeypatch):
     import subtitles.score_override as score_override
     from api import api_bp
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", schema_session)

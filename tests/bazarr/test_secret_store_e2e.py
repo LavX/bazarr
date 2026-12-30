@@ -1573,7 +1573,7 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
 
     # The post-boot state of a failed decrypt: the stored key is withheld
     # as an empty string and no user key matches.
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="")
     client = flask_app.test_client()
@@ -1772,7 +1772,10 @@ def test_plex_sign_out_clears_a_failed_tokens_ciphertext_from_disk(
     assert "plex.token" in migration.decrypt_failure_paths()
 
     try:
+        from auth_test_helpers import seed_bootstrap_admin
         from flask import Flask
+
+        seed_bootstrap_admin(None, monkeypatch, api_key=settings.auth.apikey)
 
         # The endpoint's own gate runs when post() is called directly, so
         # the request carries the live key the same browser session would.
@@ -2236,7 +2239,10 @@ def test_plex_sign_in_clears_a_failed_credentials_records_like_sign_out(
     assert "plex.token" in migration.decrypt_failure_paths()
 
     try:
+        from auth_test_helpers import seed_bootstrap_admin
         from flask import Flask
+
+        seed_bootstrap_admin(None, monkeypatch, api_key=settings.auth.apikey)
 
         # The endpoint's own gate runs when get() is called directly, so the
         # request carries the live key the same browser session would.

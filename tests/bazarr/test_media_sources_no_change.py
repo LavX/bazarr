@@ -89,7 +89,7 @@ def arr_library(everything_uses_the_test_database, monkeypatch, languages_loaded
     profile = add_profile(session, [("en", "False", "False")])
     for key in ("use_sonarr", "use_radarr", "use_sportarr"):
         monkeypatch.setattr(settings.general, key, True)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     now = datetime(2026, 1, 2, 3, 4, 5)

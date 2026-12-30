@@ -87,7 +87,7 @@ def authenticated_client(upstream, monkeypatch):
         "discover",
         {"tmdb_access_token": "5ecafe00cafe00cafe00cafe00cafe00", "locale": "en-US"},
     )
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="metadata-test-key")
     monkeypatch.setattr(settings.compat_endpoint, "enabled", False)

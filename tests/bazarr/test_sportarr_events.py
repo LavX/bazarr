@@ -1911,6 +1911,6 @@ def test_the_index_a_sync_runs_for_its_own_events_does_not_step_aside(
 
 @pytest.fixture(autouse=True)
 def _seed_sportarr_bootstrap_admin(monkeypatch):
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)

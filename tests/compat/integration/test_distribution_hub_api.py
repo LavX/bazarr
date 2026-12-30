@@ -8,17 +8,34 @@ APIKEY = "admin-test-key"
 
 
 @pytest.fixture
-def client(compat_db):
+def client(compat_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.auth import store as auth_store
+    from app.auth.backfill import backfill_users
     from app.config import settings
+    from secret_store.crypto import get_master_key
 
     settings["auth"]["apikey"] = APIKEY
+    monkeypatch.setattr(auth_store, "database", compat_db)
+    auth_store.invalidate_cache()
+    stub = SimpleNamespace(
+        auth=SimpleNamespace(type=None, username="admin", password="", apikey=APIKEY),
+        general=SimpleNamespace(secrets_encryption_key=get_master_key(settings)),
+    )
+    backfill_users(compat_db, stub)
+    compat_db.flush()
+
     from api.distribution_hub import api_ns_list_distribution_hub
 
     app = Flask(__name__)
     api = Api(app)
     for ns in api_ns_list_distribution_hub:
         api.add_namespace(ns, "/")
-    return app.test_client()
+    try:
+        yield app.test_client()
+    finally:
+        auth_store.invalidate_cache()
 
 
 def _h():

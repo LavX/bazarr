@@ -636,6 +636,6 @@ def test_a_queued_library_sync_takes_the_jobs_cancellation(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _seed_sportarr_bootstrap_admin(monkeypatch):
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)

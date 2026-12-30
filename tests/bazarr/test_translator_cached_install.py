@@ -72,7 +72,7 @@ def world(tmp_path, monkeypatch, migration_store):
     monkeypatch.setattr(config.settings.general, "enabled_providers", [])
     monkeypatch.setattr(config.settings.general, "provider_priorities", {"fixture": 1})
     monkeypatch.setattr(config.settings.auth, "type", None)
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="cached-translation-fixture")
     for name in (

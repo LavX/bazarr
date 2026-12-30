@@ -194,7 +194,7 @@ def test_the_api_records_the_codec_the_indexer_stored(hidden_db, monkeypatch):  
     import subtitles.indexer.movies as mv
 
     _stub_indexer(mv, hidden_db, monkeypatch, [])
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", hidden_db)

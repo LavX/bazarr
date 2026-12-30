@@ -854,7 +854,7 @@ def test_a_ticket_is_bound_to_the_key_that_asked_and_expires(
         ).status_code
         == 404
     )
-    from conftest import rotate_bootstrap_admin_key
+    from auth_test_helpers import rotate_bootstrap_admin_key
 
     rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
     assert (

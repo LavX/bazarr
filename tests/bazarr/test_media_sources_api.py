@@ -16,7 +16,7 @@ def api(source_db, monkeypatch, tmp_path, languages_loaded):
     from api import api_bp
     from media_sources import indexer, scanner, service
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(indexer, "get_language_set", lambda: set())

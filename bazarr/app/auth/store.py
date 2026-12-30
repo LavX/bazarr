@@ -8,6 +8,7 @@ import logging
 import time
 from datetime import datetime
 from threading import Lock
+from typing import Any
 
 from sqlalchemy import select, update as sa_update
 
@@ -85,7 +86,7 @@ def _reset_last_used_throttle() -> None:
         _last_used_written.clear()
 
 
-def _query_user_with_role_by_key_hash(key_digest: str):
+def _query_user_with_role_by_key_hash(key_digest: str) -> Any:
     return database.execute(
         select(TableUsers, TableRoles)
         .join(TableRoles, TableUsers.role_id == TableRoles.id)
@@ -93,7 +94,7 @@ def _query_user_with_role_by_key_hash(key_digest: str):
     ).first()
 
 
-def _query_user_with_role_by_id(user_id: int):
+def _query_user_with_role_by_id(user_id: int) -> Any:
     return database.execute(
         select(TableUsers, TableRoles)
         .join(TableRoles, TableUsers.role_id == TableRoles.id)
@@ -101,7 +102,7 @@ def _query_user_with_role_by_id(user_id: int):
     ).first()
 
 
-def _query_bootstrap_user_with_role():
+def _query_bootstrap_user_with_role() -> Any:
     return database.execute(
         select(TableUsers, TableRoles)
         .join(TableRoles, TableUsers.role_id == TableRoles.id)

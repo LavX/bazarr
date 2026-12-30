@@ -2393,6 +2393,25 @@ class TestEditorHeaderOnlyAuth:
         settings = SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
         monkeypatch.setattr(utils_mod, "settings", settings)
         monkeypatch.setattr(token_mod, "settings", settings)
+        fake_principal = SimpleNamespace(
+            user_id=1,
+            username="admin",
+            role_slug="administrator",
+            permissions=frozenset({"admin"}),
+            auth_epoch=1,
+            is_bootstrap=True,
+            via="apikey",
+        )
+        monkeypatch.setattr(
+            utils_mod,
+            "_resolve_principal_from_key",
+            lambda token: fake_principal if token == settings.auth.apikey else None,
+        )
+        monkeypatch.setattr(
+            utils_mod,
+            "_bind_principal",
+            lambda principal: setattr(g, "principal", principal),
+        )
 
         # The decorators import the token module lazily through the api
         # package, so the standalone module is handed to them under the

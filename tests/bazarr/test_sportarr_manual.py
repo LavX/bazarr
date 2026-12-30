@@ -1580,6 +1580,6 @@ def test_second_publication_refreshes_cached_destination_ownership(manual_librar
 
 @pytest.fixture(autouse=True)
 def _seed_sportarr_bootstrap_admin(monkeypatch):
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch)

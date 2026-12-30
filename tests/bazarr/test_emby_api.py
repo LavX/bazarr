@@ -8,7 +8,7 @@ from test_media_server_http import http_fixture as http_fixture
 def api_client(monkeypatch):
     from api import api_bp
 
-    from conftest import seed_bootstrap_admin
+    from auth_test_helpers import seed_bootstrap_admin
 
     seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     app = Flask(__name__)

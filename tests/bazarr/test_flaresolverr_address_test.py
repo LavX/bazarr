@@ -528,7 +528,7 @@ class TestDeadline:
 
         from api.providers import flaresolverr as api_module
         from app.config import settings
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch)
 
@@ -688,7 +688,7 @@ class TestApiRoute:
 
     @pytest.fixture(autouse=True)
     def _seed_auth(self, monkeypatch):
-        from conftest import seed_bootstrap_admin
+        from auth_test_helpers import seed_bootstrap_admin
 
         seed_bootstrap_admin(None, monkeypatch)
 
