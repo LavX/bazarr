@@ -158,6 +158,19 @@ export interface TranslationJobActionResult {
   connection_id?: number | null;
 }
 
+export interface TranslationBulkCancelResult {
+  action: "cancelled";
+  cancelled: number;
+  skipped: number;
+}
+
+export interface TranslationBulkRetryResult {
+  action: "queued";
+  queued: number;
+  skipped: number;
+  remaining: number;
+}
+
 export interface TranslationQueuePage {
   data: TranslationQueuedJob[];
   total: number;

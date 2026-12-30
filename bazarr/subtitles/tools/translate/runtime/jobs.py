@@ -53,6 +53,7 @@ SUPERSEDED = "superseded"
 ACTIVE_STATES = (QUEUED, RUNNING, AWAITING_RETRY)
 
 CHECKPOINT_RETENTION = timedelta(days=7)
+MAX_RETRY_AGE = CHECKPOINT_RETENTION
 OVERALL_DEADLINE_SECONDS = 12 * 60 * 60
 INACTIVITY_DEADLINE_SECONDS = 10 * 60
 CANCEL_GRACE_SECONDS = 60
@@ -61,6 +62,8 @@ CANCEL_GRACE_SECONDS = 60
 DEADLINE_EXCEEDED = "deadline_exceeded"
 INACTIVITY_TIMEOUT = "inactivity_timeout"
 INTERRUPTED = "interrupted"
+RETRY_EXPIRED = "retry_expired"
+SOURCE_MISSING = "source_missing"
 
 RUNNING_REFUSAL = "This subtitle is already being translated. Wait for it to finish, or stop it first."
 RACE_REFUSAL = "The translation queue changed while this request was made. Try again."
@@ -447,6 +450,29 @@ class TranslationJobs:
             .all()
         )
         return [row.id for row in rows]
+
+    def list_by_states(
+        self,
+        states: Sequence[str],
+        *,
+        job_ids: Sequence[int] | None = None,
+        limit: int | None = None,
+    ) -> list[Any]:
+        """Jobs currently in any of ``states``, oldest first."""
+        if not states:
+            return []
+        stmt = select(TableTranslatorJob).where(TableTranslatorJob.state.in_(states))
+        if job_ids is not None:
+            ids = [int(item) for item in job_ids]
+            if not ids:
+                return []
+            stmt = stmt.where(TableTranslatorJob.id.in_(ids))
+        stmt = stmt.order_by(TableTranslatorJob.id).execution_options(
+            populate_existing=True
+        )
+        if limit is not None:
+            stmt = stmt.limit(max(0, int(limit)))
+        return list(self._session.execute(stmt).scalars().all())
 
     # --------------------------------------------------------------- requests
     def request(

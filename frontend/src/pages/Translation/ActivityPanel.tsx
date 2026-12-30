@@ -22,6 +22,8 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   readRefusal,
+  useBulkCancelTranslationJobs,
+  useBulkRetryTranslationJobs,
   useCancelTranslationJob,
   useRetryTranslationJob,
   useTranslationHistory,
@@ -1140,6 +1142,9 @@ const ActivityPanel: FunctionComponent<{
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [length, setLength] = useState(PAGE);
+  const [bulkActionError, setBulkActionError] = useState<string | null>(null);
+  const bulkCancelMutation = useBulkCancelTranslationJobs();
+  const bulkRetryMutation = useBulkRetryTranslationJobs();
   const running = useTranslationHistory("running", PAGE, active ? 2000 : false);
   const history = useTranslationHistory(
     filter === "all" ? null : filter,
@@ -1205,6 +1210,33 @@ const ActivityPanel: FunctionComponent<{
     matchesHistoryQuery(job, state, search),
   );
   const total = history.data?.total ?? 0;
+  const waitingTotal = queue.data?.total ?? waiting.length;
+  const hasAwaitingRetry = waiting.some(
+    (item) => item.status === "awaiting_retry",
+  );
+  const bulkBusy = bulkCancelMutation.isPending || bulkRetryMutation.isPending;
+
+  const handleBulkRetry = async () => {
+    setBulkActionError(null);
+    try {
+      await bulkRetryMutation.mutateAsync({ scope: "awaiting_retry" });
+    } catch (error) {
+      setBulkActionError(
+        actionErrorMessage(error, "Could not retry waiting translations."),
+      );
+    }
+  };
+
+  const handleBulkCancel = async () => {
+    setBulkActionError(null);
+    try {
+      await bulkCancelMutation.mutateAsync({ scope: "waiting" });
+    } catch (error) {
+      setBulkActionError(
+        actionErrorMessage(error, "Could not cancel waiting translations."),
+      );
+    }
+  };
 
   return (
     <div>
@@ -1250,11 +1282,43 @@ const ActivityPanel: FunctionComponent<{
           <div className={styles.sectionHead}>
             <h2 className={styles.sectionTitle}>Waiting</h2>
             {waiting.length > 0 && (
-              <span className={styles.sectionCount}>
-                {`${waiting.length} queued`}
-              </span>
+              <div className={styles.historyControls}>
+                <span className={styles.sectionCount}>
+                  {`${waitingTotal.toLocaleString("en-US")} queued`}
+                </span>
+                {hasAwaitingRetry && (
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    loading={bulkRetryMutation.isPending}
+                    disabled={bulkBusy}
+                    leftSection={
+                      <FontAwesomeIcon icon={faRotateRight} size="xs" />
+                    }
+                    onClick={() => void handleBulkRetry()}
+                  >
+                    Retry waiting
+                  </Button>
+                )}
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="red"
+                  loading={bulkCancelMutation.isPending}
+                  disabled={bulkBusy}
+                  leftSection={<FontAwesomeIcon icon={faXmark} size="xs" />}
+                  onClick={() => void handleBulkCancel()}
+                >
+                  Cancel all waiting
+                </Button>
+              </div>
             )}
           </div>
+          {bulkActionError && (
+            <p className={styles.actionError} role="alert">
+              {bulkActionError}
+            </p>
+          )}
           {queue.isError && (
             <LoadProblem
               what="The waiting jobs"

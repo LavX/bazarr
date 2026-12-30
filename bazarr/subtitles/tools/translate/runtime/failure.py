@@ -211,6 +211,55 @@ _WORKER_BOUND_POOL_CODES = frozenset(
 )
 
 
+# Transient phrases that indicate a retryable upstream issue even if "400" appears nearby.
+_TRANSIENT_ERROR_MARKERS = (
+    "rate limit",
+    "too many requests",
+    "temporarily unavailable",
+    "try again later",
+    "overloaded",
+    "timed out",
+    "timeout",
+    "connection reset",
+    "bad gateway",
+    "service unavailable",
+)
+
+# Permanent model or request-shape rejection phrases from LLM/translator APIs (e.g. OpenRouter HTTP 400).
+_PERMANENT_CONFIG_MARKERS = (
+    "reasoning is mandatory",
+    "reasoning cannot be disabled",
+    "not a valid model",
+    "invalid model",
+    "unknown model",
+    "model not found",
+    "model does not exist",
+    "no endpoints found for",
+    "unsupported parameter",
+    "unsupported value",
+    "unknown parameter",
+    "invalid parameter",
+    "invalid_request_error",
+    "does not support",
+    "400 bad request",
+    "http 400",
+    "status 400",
+    "error code: 400",
+)
+
+
+def _is_permanent_config_error(message: str, reason: str | None = None) -> bool:
+    """Whether an unclassified worker error is a permanent 400 / model-configuration rejection."""
+    combined = f"{message or ''} {reason or ''}".strip().lower()
+    if not combined:
+        return False
+    if any(marker in combined for marker in _TRANSIENT_ERROR_MARKERS):
+        return False
+    if "reasoning" in combined and "cannot be disabled" in combined:
+        return True
+    return any(marker in combined for marker in _PERMANENT_CONFIG_MARKERS)
+
+
 def classify(
     error: BaseException, *, budget_refusal: str | None = None
 ) -> AttemptFailure:
@@ -254,6 +303,8 @@ def classify(
         if code in (frames.Codes.INVALID_REQUEST, frames.Codes.UNKNOWN_OP):
             # The worker refused the request's shape: a fault of the plugin or of the contract, not of the job.
             return AttemptFailure(INTERNAL, message, retry_after, code)
+        if _is_permanent_config_error(message, reason):
+            return AttemptFailure(INVALID_CONFIG, message, None, reason or code)
         return AttemptFailure(INTERNAL, message, retry_after, reason or code)
     if isinstance(error, session_errors.RequestCancelled):
         if budget_refusal:

@@ -4,21 +4,39 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import os
+from datetime import datetime, timedelta
+from typing import Any, Callable, Sequence
 
 from .dispatch import JOB_ROUTING, JobRoutingOverrides
 from .history import HistoryStore
 from .jobs import (
     ACTIVE_STATES,
     AWAITING_RETRY,
+    BUDGET_REFUSALS,
+    MAX_RETRY_AGE,
     QUEUED,
+    RETRY_EXPIRED,
     RUNNING,
+    SOURCE_MISSING,
     JobsQueuePort,
     TranslationJobs,
 )
+from .limits import TranslationLimits
 from .store import TranslatorStore
+from .usage import UsageLedger
 
 logger = logging.getLogger(__name__)
+
+_BULK_CANCEL_SCOPES = {
+    "waiting": (QUEUED, AWAITING_RETRY),
+    "awaiting_retry": (AWAITING_RETRY,),
+    "queued": (QUEUED,),
+}
+_BULK_RETRY_DEFAULT_LIMIT = 50
+_BULK_RETRY_MAX_LIMIT = 200
+_DUE_RETRY_DEFAULT_BATCH = 5
+_STALE_EXPIRY_SCAN_LIMIT = 500
 
 _NON_RETRYABLE_PREFIXES = (
     "autotranslate:",
@@ -388,3 +406,401 @@ def cancel_translation_job(job_id: int, *, session=None) -> dict[str, Any]:
         "job_id": str(job.id),
         "queue_job_id": None,
     }
+
+
+def _parse_job_ids(job_ids: Sequence[Any] | None) -> list[int] | None:
+    if job_ids is None:
+        return None
+    if isinstance(job_ids, (str, bytes)) or not isinstance(job_ids, Sequence):
+        raise JobActionError("job_ids must be a list of whole numbers.", 400)
+    parsed: list[int] = []
+    for item in job_ids:
+        if isinstance(item, bool):
+            raise JobActionError("job_ids must contain whole numbers.", 400)
+        if isinstance(item, int) and item > 0:
+            parsed.append(item)
+        elif isinstance(item, str) and item.isdigit() and int(item) > 0:
+            parsed.append(int(item))
+        else:
+            raise JobActionError("job_ids must contain whole numbers.", 400)
+    return parsed
+
+
+def bulk_cancel_translation_jobs(
+    *,
+    scope: str = "waiting",
+    job_ids: Sequence[Any] | None = None,
+    session=None,
+    queue_port=None,
+    remove_pending_fn: Callable[[int], bool] | None = None,
+) -> dict[str, Any]:
+    """Cancel waiting (queued and/or awaiting_retry) translation jobs in bulk without disturbing running jobs."""
+    if scope not in _BULK_CANCEL_SCOPES:
+        raise JobActionError(
+            "scope must be 'waiting', 'awaiting_retry', or 'queued'.", 400
+        )
+    parsed_ids = _parse_job_ids(job_ids)
+    if session is None:
+        from app.database import database
+
+        session = database
+    port = queue_port if queue_port is not None else JobsQueuePort()
+    if remove_pending_fn is None:
+        from app.jobs_queue import jobs_queue
+
+        def _remove_pending(qid: int) -> bool:
+            return bool(jobs_queue.remove_job_from_pending_queue(job_id=qid))
+
+        remove_pending_fn = _remove_pending
+
+    jobs = TranslationJobs(session)
+    history = HistoryStore(session)
+    rows = jobs.list_by_states(_BULK_CANCEL_SCOPES[scope], job_ids=parsed_ids)
+    cancelled = 0
+    skipped = 0
+    for row in rows:
+        if row.state == RUNNING:
+            skipped += 1
+            continue
+        if row.queue_job_id:
+            status = port.status(row.queue_job_id)
+            if status == "running":
+                skipped += 1
+                continue
+            removed = remove_pending_fn(row.queue_job_id)
+            if not removed and port.status(row.queue_job_id) == "running":
+                skipped += 1
+                continue
+        if jobs.cancel(
+            row.id, error_class="cancelled", message="Cancelled in bulk from Activity."
+        ):
+            if history.get_by_job(str(row.id)) is not None:
+                history.finish_job(str(row.id), "cancelled")
+            cancelled += 1
+        else:
+            skipped += 1
+    return {
+        "action": "cancelled",
+        "cancelled": cancelled,
+        "skipped": skipped,
+    }
+
+
+def bulk_retry_translation_jobs(
+    *,
+    scope: str = "awaiting_retry",
+    job_ids: Sequence[Any] | None = None,
+    mode: str = "same",
+    connection_id: int | None = None,
+    limit: int = _BULK_RETRY_DEFAULT_LIMIT,
+    session=None,
+    routing: JobRoutingOverrides | None = None,
+    enqueue_fn=None,
+) -> dict[str, Any]:
+    """Re-enqueue awaiting_retry translation jobs in bulk (bounded by ``limit``) while keeping checkpoints."""
+    if scope != "awaiting_retry":
+        raise JobActionError("scope must be 'awaiting_retry'.", 400)
+    if mode not in ("same", "next"):
+        raise JobActionError("mode must be 'same' or 'next'.", 400)
+    if connection_id is not None and (
+        isinstance(connection_id, bool) or not isinstance(connection_id, int)
+    ):
+        raise JobActionError("connection_id must be a whole number.", 400)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise JobActionError("limit must be a positive whole number.", 400)
+    bounded_limit = min(limit, _BULK_RETRY_MAX_LIMIT)
+    parsed_ids = _parse_job_ids(job_ids)
+    if session is None:
+        from app.database import database
+
+        session = database
+
+    jobs = TranslationJobs(session)
+    rows = jobs.list_by_states((AWAITING_RETRY,), job_ids=parsed_ids)
+    batch = rows[:bounded_limit]
+    remaining = max(0, len(rows) - len(batch))
+    queued = 0
+    skipped = 0
+    for row in batch:
+        try:
+            result = retry_or_handoff_job(
+                row.id,
+                mode=mode,
+                connection_id=connection_id,
+                session=session,
+                routing=routing,
+                enqueue_fn=enqueue_fn,
+            )
+            if result.get("action") in ("queued", "rerouted", "handoff"):
+                queued += 1
+            else:
+                skipped += 1
+        except JobActionError:
+            skipped += 1
+    return {
+        "action": "queued",
+        "queued": queued,
+        "skipped": skipped,
+        "remaining": remaining,
+    }
+
+
+def _target_already_exists(
+    session,
+    row,
+    history_row: dict[str, Any] | None,
+) -> tuple[bool, bool]:
+    """Return ``(media_missing, target_satisfied)`` for an awaiting_retry job."""
+    if not history_row:
+        return False, False
+    media_type = history_row.get("media_type")
+    media_id = history_row.get("media_id")
+    arr_instance_id = history_row.get("arr_instance_id")
+    if media_type not in ("movie", "movies", "episode") or media_id is None:
+        return False, False
+    try:
+        norm_type, metadata, _series_id, _episode_id, _radarr_id = _resolve_media(
+            session, media_type, media_id, arr_instance_id
+        )
+    except JobActionError as error:
+        if error.status == 404:
+            return True, False
+        return False, False
+
+    emb_video_path, _source_srt_file, _embedded_source = parse_source_path(
+        row.source_path
+    )
+    if emb_video_path:
+        video_path = emb_video_path
+    else:
+        from utilities.path_mappings import path_mappings
+
+        video_path = path_mappings.path_replace_instance(
+            metadata.path, metadata.arr_instance_id, norm_type
+        )
+    to_lang, forced, hi = parse_target_key(row.target)
+    if not video_path or not to_lang:
+        return False, False
+    try:
+        from subtitles.tools.translate.core.translator_utils import (
+            translated_destination_path,
+        )
+
+        dest_path = translated_destination_path(video_path, to_lang, forced, hi)
+    except Exception:
+        return False, False
+    if dest_path and os.path.isfile(dest_path):
+        try:
+            if os.path.getsize(dest_path) > 0:
+                return False, True
+        except OSError:
+            return False, False
+    return False, False
+
+
+def _source_file_missing(source_path: str | None) -> bool:
+    """Whether a durable filesystem source path (or embedded video) is no longer on disk."""
+    if not source_path or not isinstance(source_path, str):
+        return False
+    if source_path.startswith(_NON_RETRYABLE_PREFIXES):
+        return False
+    emb_video_path, source_srt_file, _embedded_source = parse_source_path(source_path)
+    candidate = emb_video_path or source_srt_file
+    if not candidate:
+        return False
+    return not os.path.exists(candidate)
+
+
+def expire_stale_retries(
+    *,
+    session=None,
+    clock: Callable[[], datetime] = datetime.now,
+    max_age: timedelta = MAX_RETRY_AGE,
+    limit: int = _STALE_EXPIRY_SCAN_LIMIT,
+) -> dict[str, int]:
+    """Retire awaiting_retry jobs that are past max age, missing their source, or already satisfied."""
+    if session is None:
+        from app.database import database
+
+        session = database
+    now = clock()
+    jobs = TranslationJobs(session, clock=clock)
+    history = HistoryStore(session, clock=clock)
+    rows = jobs.list_by_states((AWAITING_RETRY,), limit=limit)
+    expired = 0
+    missing_source = 0
+    already_satisfied = 0
+
+    for row in rows:
+        anchor = row.created_at or row.updated_at
+        if anchor is not None and now - anchor >= max_age:
+            days = max(1, int(max_age.total_seconds() // 86400))
+            detail = f"Translation retry expired after {days} days."
+            if jobs.fail(row.id, error_class=RETRY_EXPIRED, message=detail):
+                if history.get_by_job(str(row.id)) is not None:
+                    history.finish_job(
+                        str(row.id),
+                        "failed",
+                        error_class=RETRY_EXPIRED,
+                        error_detail=detail,
+                    )
+                expired += 1
+            continue
+
+        if _source_file_missing(row.source_path):
+            detail = "Source subtitle or media file no longer exists."
+            if jobs.cancel(row.id, error_class=SOURCE_MISSING, message=detail):
+                if history.get_by_job(str(row.id)) is not None:
+                    history.finish_job(
+                        str(row.id),
+                        "cancelled",
+                        error_class=SOURCE_MISSING,
+                        error_detail=detail,
+                    )
+                missing_source += 1
+            continue
+
+        history_row = history.get_by_job(str(row.id))
+        media_missing, target_satisfied = _target_already_exists(
+            session, row, history_row
+        )
+        if media_missing:
+            detail = "Media item no longer exists."
+            if jobs.cancel(row.id, error_class=SOURCE_MISSING, message=detail):
+                if history_row is not None:
+                    history.finish_job(
+                        str(row.id),
+                        "cancelled",
+                        error_class=SOURCE_MISSING,
+                        error_detail=detail,
+                    )
+                missing_source += 1
+            continue
+
+        if target_satisfied:
+            detail = "A subtitle for this language already exists."
+            if jobs.cancel(row.id, error_class="destination_changed", message=detail):
+                if history_row is not None:
+                    history.finish_job(
+                        str(row.id),
+                        "cancelled",
+                        error_class="destination_changed",
+                        error_detail=detail,
+                    )
+                already_satisfied += 1
+
+    return {
+        "expired": expired,
+        "missing_source": missing_source,
+        "already_satisfied": already_satisfied,
+    }
+
+
+def _monthly_cap_spent(session, clock: Callable[[], datetime]) -> bool:
+    try:
+        stored = TranslationLimits().read()
+        if stored.month_cap_micros is None:
+            return False
+        _month, committed = UsageLedger(session, clock=clock).month_usage()
+        return committed >= stored.month_cap_micros
+    except Exception:
+        return False
+
+
+def _has_configured_engine(session) -> bool:
+    store = TranslatorStore(session)
+    primary_id, fallback_id = store.pointers()
+    for engine_id in (primary_id, fallback_id):
+        if engine_id is None:
+            continue
+        instance = store.get_instance(engine_id)
+        if instance is not None and instance.enabled:
+            return True
+    return False
+
+
+def process_due_translation_retries(
+    *,
+    session=None,
+    clock: Callable[[], datetime] = datetime.now,
+    max_batch: int = _DUE_RETRY_DEFAULT_BATCH,
+    max_age: timedelta = MAX_RETRY_AGE,
+    routing: JobRoutingOverrides | None = None,
+    enqueue_fn=None,
+    queue_counts_fn: Callable[[], dict[str, int]] | None = None,
+    limits_spent_fn: Callable[[], bool] | None = None,
+) -> dict[str, int]:
+    """Sweep stale awaiting_retry jobs and re-enqueue a bounded batch of due retries."""
+    from . import runtime_v2_enabled
+
+    if not runtime_v2_enabled():
+        return {
+            "expired": 0,
+            "missing_source": 0,
+            "already_satisfied": 0,
+            "requeued": 0,
+            "skipped": 0,
+        }
+    if session is None:
+        from app.database import database
+
+        session = database
+
+    jobs = TranslationJobs(session, clock=clock)
+    jobs.sweep()
+    pruned = expire_stale_retries(session=session, clock=clock, max_age=max_age)
+
+    if queue_counts_fn is None:
+        from app.jobs_queue import jobs_queue
+
+        queue_counts_fn = jobs_queue.translation_lane_counts
+
+    counts = queue_counts_fn() or {}
+    pending = int(counts.get("pending") or 0)
+    slots = max(0, int(max_batch) - pending)
+    if slots <= 0:
+        return {**pruned, "requeued": 0, "skipped": 0}
+
+    month_spent = (
+        limits_spent_fn()
+        if limits_spent_fn is not None
+        else _monthly_cap_spent(session, clock)
+    )
+    if month_spent or not _has_configured_engine(session):
+        return {**pruned, "requeued": 0, "skipped": 0}
+
+    due_ids = jobs.due_retries()
+    history = HistoryStore(session, clock=clock)
+    requeued = 0
+    skipped = 0
+    for job_id in due_ids:
+        if requeued >= slots:
+            break
+        job = jobs.get(job_id)
+        if job is None or job.state != AWAITING_RETRY:
+            continue
+        if job.error_class in BUDGET_REFUSALS and month_spent:
+            skipped += 1
+            continue
+        history_row = history.get_by_job(str(job.id))
+        media_type = history_row.get("media_type") if history_row else None
+        media_id = history_row.get("media_id") if history_row else None
+        if not can_retry_job(str(job.id), media_type, media_id, job.source_path):
+            skipped += 1
+            continue
+        try:
+            result = retry_or_handoff_job(
+                job.id,
+                mode="same",
+                session=session,
+                routing=routing,
+                enqueue_fn=enqueue_fn,
+            )
+            if result.get("action") == "queued":
+                requeued += 1
+            else:
+                skipped += 1
+        except JobActionError as error:
+            logger.debug("Skipping due translation retry for job %s: %s", job.id, error)
+            skipped += 1
+    return {**pruned, "requeued": requeued, "skipped": skipped}

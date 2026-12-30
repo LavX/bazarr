@@ -113,6 +113,18 @@ def _reap_idle_provider_hub_workers():
     reap_idle_workers(PROVIDER_HUB_WORKER_IDLE_SECONDS)
 
 
+def _process_due_translation_retries():
+    """Expire stale awaiting_retry translation jobs and re-enqueue a bounded batch of due retries."""
+    try:
+        from subtitles.tools.translate.runtime.job_actions import (
+            process_due_translation_retries,
+        )
+
+        process_due_translation_retries()
+    except Exception:
+        logging.exception("BAZARR failed to process due translation retries")
+
+
 class Scheduler:
     def __init__(self):
         self.__running_tasks = []
@@ -158,6 +170,7 @@ class Scheduler:
         # configure all tasks
         self.__cache_cleanup_task()
         self.__provider_hub_worker_reaper_task()
+        self.__translation_retry_pump_task()
         self.__compat_usage_prune_task()
         self.__check_health_task()
         self.update_configurable_tasks()
@@ -423,6 +436,18 @@ class Scheduler:
             misfire_grace_time=60,
             id="provider_hub_worker_reaper",
             name="Provider Hub Idle Worker Cleanup",
+        )
+
+    def __translation_retry_pump_task(self):
+        self.aps_scheduler.add_job(
+            _process_due_translation_retries,
+            "interval",
+            minutes=5,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+            id="translation_due_retries",
+            name="Translation Due Retries and Cleanup",
         )
 
     def __cache_cleanup_task(self):
