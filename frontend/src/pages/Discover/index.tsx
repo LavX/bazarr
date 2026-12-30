@@ -851,92 +851,142 @@ export default function Discover() {
           )}
 
           {!browsingPage && (
-            <form
-              ref={retrievalForm}
-              onSubmit={submit}
-              className={styles.searchForm}
-              data-page={detailsPage ? "title" : "release"}
-            >
-              {releaseMode && (
-                <Text size="sm" mb="lg" maw="70ch">
-                  Title and episode identity and timing compatibility are
-                  unverified. This query is not linked to a library copy.
-                  Episode filenames need one explicit season and episode, for
-                  example Show.S02E03.
-                </Text>
-              )}
-              {detailsPage && (
-                <section className={styles.retrievalPanel}>
-                  <Title order={2} className={styles.retrievalTitle}>
-                    Find the subtitles you need
-                  </Title>
-                  <TitleEpisodePicker showOptions={optionsOpen} />
-                  <div className={styles.primaryRow}>
-                    {languageField}
-                    {submitButton}
-                  </div>
-                  {readinessNotice}
-                </section>
-              )}
-              <div
-                className={
-                  releaseMode ? styles.releaseFields : styles.targetFields
-                }
-                data-secondary={detailsPage ? "true" : undefined}
-                style={
-                  !releaseMode &&
-                  !optionsOpen &&
-                  !state.browsing.manualSearch &&
-                  !(state.browsing.identityLoaded && !draft.imdbId) &&
-                  !(draft.mediaType === "episode" && draft.manualEntry)
-                    ? { display: "none" }
-                    : undefined
-                }
+            <search>
+              <form
+                ref={retrievalForm}
+                onSubmit={submit}
+                className={styles.searchForm}
+                data-page={detailsPage ? "title" : "release"}
               >
-                {releaseMode ? (
-                  <TextInput
-                    id="discover-release-query"
-                    label="Release name"
-                    placeholder="Example.Movie.2024.1080p.WEB-DL"
-                    description="Send this release name to subtitle providers only when you choose Find subtitles."
-                    value={draft.query ?? ""}
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={500}
-                    onChange={(event) =>
-                      updateDraft({ query: event.currentTarget.value })
-                    }
-                  />
-                ) : (
-                  <>
-                    <div className={styles.field}>
-                      <Text
-                        component="span"
-                        className={styles.fieldLabel}
-                        id="discover-media-type-label"
-                      >
-                        Media type
-                      </Text>
-                      <SegmentedControl
-                        id="discover-media-type"
-                        aria-labelledby="discover-media-type-label"
-                        classNames={{
-                          root: styles.segmented,
-                          label: styles.segmentedLabel,
-                          indicator: styles.segmentedIndicator,
-                        }}
-                        value={draft.mediaType}
-                        data={[
-                          { value: "movie", label: "Movie" },
-                          { value: "episode", label: "Episode" },
+                {releaseMode && (
+                  <Text size="sm" mb="lg" maw="70ch">
+                    Title and episode identity and timing compatibility are
+                    unverified. This query is not linked to a library copy.
+                    Episode filenames need one explicit season and episode, for
+                    example Show.S02E03.
+                  </Text>
+                )}
+                {detailsPage && (
+                  <section className={styles.retrievalPanel}>
+                    <Title order={2} className={styles.retrievalTitle}>
+                      Find the subtitles you need
+                    </Title>
+                    <TitleEpisodePicker showOptions={optionsOpen} />
+                    <div className={styles.primaryRow}>
+                      {languageField}
+                      {submitButton}
+                    </div>
+                    {readinessNotice}
+                  </section>
+                )}
+                <div
+                  className={
+                    releaseMode ? styles.releaseFields : styles.targetFields
+                  }
+                  data-secondary={detailsPage ? "true" : undefined}
+                  style={
+                    !releaseMode &&
+                    !optionsOpen &&
+                    !state.browsing.manualSearch &&
+                    !(state.browsing.identityLoaded && !draft.imdbId) &&
+                    !(draft.mediaType === "episode" && draft.manualEntry)
+                      ? { display: "none" }
+                      : undefined
+                  }
+                >
+                  {releaseMode ? (
+                    <TextInput
+                      id="discover-release-query"
+                      label="Release name"
+                      placeholder="Example.Movie.2024.1080p.WEB-DL"
+                      description="Send this release name to subtitle providers only when you choose Find subtitles."
+                      value={draft.query ?? ""}
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={500}
+                      onChange={(event) =>
+                        updateDraft({ query: event.currentTarget.value })
+                      }
+                    />
+                  ) : (
+                    <>
+                      <div className={styles.field}>
+                        <Text
+                          component="span"
+                          className={styles.fieldLabel}
+                          id="discover-media-type-label"
+                        >
+                          Media type
+                        </Text>
+                        <SegmentedControl
+                          id="discover-media-type"
+                          aria-labelledby="discover-media-type-label"
+                          classNames={{
+                            root: styles.segmented,
+                            label: styles.segmentedLabel,
+                            indicator: styles.segmentedIndicator,
+                          }}
+                          value={draft.mediaType}
+                          data={[
+                            { value: "movie", label: "Movie" },
+                            { value: "episode", label: "Episode" },
+                          ]}
+                          onChange={(value) => {
+                            updateDraft({
+                              mediaType:
+                                value === "episode" ? "episode" : "movie",
+                              title: undefined,
+                              year: undefined,
+                              copyTmdbId: undefined,
+                              showId: undefined,
+                              episodeIdentity: undefined,
+                              manualConfirmed: false,
+                              manualEntry: "numbers",
+                              season: "",
+                              episode: "",
+                            });
+                            updateBrowsing({
+                              selectedId: null,
+                              manualSearch: true,
+                              releaseContext: null,
+                              recentContext: null,
+                              identityLoaded: false,
+                              adoptedMovieId: null,
+                              adoptedSourceId: null,
+                              suggestionsClosed: true,
+                            });
+                          }}
+                        />
+                      </div>
+                      <TextInput
+                        id="discover-imdb-id"
+                        label="IMDb ID"
+                        placeholder="tt0133093"
+                        value={draft.imdbId}
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={30}
+                        description={
+                          draft.mediaType === "episode"
+                            ? "Use the series IMDb ID."
+                            : "Use the film IMDb ID."
+                        }
+                        // Same helper placement as the language field above.
+                        // Mantine's default puts the description between the
+                        // label and the input, which drops this input a line
+                        // below the season and episode fields beside it.
+                        inputWrapperOrder={[
+                          "label",
+                          "input",
+                          "description",
+                          "error",
                         ]}
-                        onChange={(value) => {
+                        onChange={(event) => {
                           updateDraft({
-                            mediaType:
-                              value === "episode" ? "episode" : "movie",
+                            imdbId: event.currentTarget.value,
+                            copyTmdbId: undefined,
                             title: undefined,
                             year: undefined,
-                            copyTmdbId: undefined,
                             showId: undefined,
                             episodeIdentity: undefined,
                             manualConfirmed: false,
@@ -956,152 +1006,105 @@ export default function Discover() {
                           });
                         }}
                       />
-                    </div>
-                    <TextInput
-                      id="discover-imdb-id"
-                      label="IMDb ID"
-                      placeholder="tt0133093"
-                      value={draft.imdbId}
-                      autoComplete="off"
-                      spellCheck={false}
-                      maxLength={30}
-                      description={
-                        draft.mediaType === "episode"
-                          ? "Use the series IMDb ID."
-                          : "Use the film IMDb ID."
+                      {draft.mediaType === "episode" && (
+                        <div className={styles.episodeFields}>
+                          <TextInput
+                            label="Season"
+                            inputMode="numeric"
+                            value={draft.season}
+                            readOnly={
+                              Boolean(draft.episodeIdentity) &&
+                              !draft.manualEntry
+                            }
+                            maxLength={4}
+                            onChange={(event) =>
+                              updateDraft({
+                                season: event.currentTarget.value,
+                                manualConfirmed: false,
+                              })
+                            }
+                          />
+                          <TextInput
+                            label="Episode"
+                            inputMode="numeric"
+                            value={draft.episode}
+                            readOnly={
+                              Boolean(draft.episodeIdentity) &&
+                              !draft.manualEntry
+                            }
+                            maxLength={4}
+                            onChange={(event) =>
+                              updateDraft({
+                                episode: event.currentTarget.value,
+                                manualConfirmed: false,
+                              })
+                            }
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {!detailsPage && languageField}
+                </div>
+                {!releaseMode &&
+                  draft.mediaType === "episode" &&
+                  (draft.manualEntry || state.browsing.manualSearch) && (
+                    <Checkbox
+                      mt="md"
+                      className={styles.manualConfirmation}
+                      label={
+                        !draft.imdbId && draft.copyTmdbId
+                          ? "I confirm the manual season and episode numbers"
+                          : "I confirm this series IMDb ID and the manual season and episode numbers"
                       }
-                      // Same helper placement as the language field above.
-                      // Mantine's default puts the description between the
-                      // label and the input, which drops this input a line
-                      // below the season and episode fields beside it.
-                      inputWrapperOrder={[
-                        "label",
-                        "input",
-                        "description",
-                        "error",
-                      ]}
-                      onChange={(event) => {
+                      description="Manual recovery. Source numbering and episode identity remain unverified."
+                      checked={Boolean(draft.manualConfirmed)}
+                      disabled={
+                        (!/^tt\d{7,10}$/.test(draft.imdbId) &&
+                          !(draft.copyTmdbId && !draft.imdbId)) ||
+                        !/^\d{1,4}$/.test(draft.season) ||
+                        !/^[1-9]\d{0,3}$/.test(draft.episode)
+                      }
+                      onChange={(event) =>
                         updateDraft({
-                          imdbId: event.currentTarget.value,
-                          copyTmdbId: undefined,
-                          title: undefined,
-                          year: undefined,
-                          showId: undefined,
-                          episodeIdentity: undefined,
-                          manualConfirmed: false,
-                          manualEntry: "numbers",
-                          season: "",
-                          episode: "",
-                        });
-                        updateBrowsing({
-                          selectedId: null,
-                          manualSearch: true,
-                          releaseContext: null,
-                          recentContext: null,
-                          identityLoaded: false,
-                          adoptedMovieId: null,
-                          adoptedSourceId: null,
-                          suggestionsClosed: true,
-                        });
-                      }}
+                          manualConfirmed: event.currentTarget.checked,
+                        })
+                      }
                     />
-                    {draft.mediaType === "episode" && (
-                      <div className={styles.episodeFields}>
-                        <TextInput
-                          label="Season"
-                          inputMode="numeric"
-                          value={draft.season}
-                          readOnly={
-                            Boolean(draft.episodeIdentity) && !draft.manualEntry
-                          }
-                          maxLength={4}
-                          onChange={(event) =>
-                            updateDraft({
-                              season: event.currentTarget.value,
-                              manualConfirmed: false,
-                            })
-                          }
-                        />
-                        <TextInput
-                          label="Episode"
-                          inputMode="numeric"
-                          value={draft.episode}
-                          readOnly={
-                            Boolean(draft.episodeIdentity) && !draft.manualEntry
-                          }
-                          maxLength={4}
-                          onChange={(event) =>
-                            updateDraft({
-                              episode: event.currentTarget.value,
-                              manualConfirmed: false,
-                            })
-                          }
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-                {!detailsPage && languageField}
-              </div>
-              {!releaseMode &&
-                draft.mediaType === "episode" &&
-                (draft.manualEntry || state.browsing.manualSearch) && (
-                  <Checkbox
-                    mt="md"
-                    className={styles.manualConfirmation}
-                    label={
-                      !draft.imdbId && draft.copyTmdbId
-                        ? "I confirm the manual season and episode numbers"
-                        : "I confirm this series IMDb ID and the manual season and episode numbers"
-                    }
-                    description="Manual recovery. Source numbering and episode identity remain unverified."
-                    checked={Boolean(draft.manualConfirmed)}
-                    disabled={
-                      (!/^tt\d{7,10}$/.test(draft.imdbId) &&
-                        !(draft.copyTmdbId && !draft.imdbId)) ||
-                      !/^\d{1,4}$/.test(draft.season) ||
-                      !/^[1-9]\d{0,3}$/.test(draft.episode)
-                    }
-                    onChange={(event) =>
-                      updateDraft({
-                        manualConfirmed: event.currentTarget.checked,
-                      })
-                    }
-                  />
-                )}
-              {languages.isError && (
-                <Text c="red" size="sm" mt="sm">
-                  The language list could not be loaded.{" "}
-                  <Anchor
-                    c="var(--discover-link)"
-                    component="button"
-                    type="button"
-                    onClick={() => void languages.refetch()}
-                  >
-                    Retry languages
-                  </Anchor>
-                </Text>
-              )}
-              {!state.storageAvailable && (
-                <Text size="sm" mt="sm">
-                  Your language is remembered for this visit. Browser storage is
-                  unavailable.
-                </Text>
-              )}
-              {detailsPage ? null : (
-                <Group
-                  className={styles.submitRow}
-                  justify="space-between"
-                  align="center"
-                >
-                  <Text size="sm">
-                    Search mode: release name. Results have unverified identity
-                    and compatibility.
+                  )}
+                {languages.isError && (
+                  <Text c="red" size="sm" mt="sm">
+                    The language list could not be loaded.{" "}
+                    <Anchor
+                      c="var(--discover-link)"
+                      component="button"
+                      type="button"
+                      onClick={() => void languages.refetch()}
+                    >
+                      Retry languages
+                    </Anchor>
                   </Text>
-                  {submitButton}
-                </Group>
-              )}
-              {/*
+                )}
+                {!state.storageAvailable && (
+                  <Text size="sm" mt="sm">
+                    Your language is remembered for this visit. Browser storage
+                    is unavailable.
+                  </Text>
+                )}
+                {detailsPage ? null : (
+                  <Group
+                    className={styles.submitRow}
+                    justify="space-between"
+                    align="center"
+                  >
+                    <Text size="sm">
+                      Search mode: release name. Results have unverified
+                      identity and compatibility.
+                    </Text>
+                    {submitButton}
+                  </Group>
+                )}
+                {/*
               A target reached by browsing gets copy matching in the detail
               view. The picker derives its own target and renders nothing until
               that target is exact. There is one instance of it, here, rendered
@@ -1109,8 +1112,9 @@ export default function Discover() {
               detail. Release-name search has no identified target, so it has
               nothing to match against.
             */}
-              {!releaseMode && <LocalCopyPicker />}
-            </form>
+                {!releaseMode && <LocalCopyPicker />}
+              </form>
+            </search>
           )}
           {detailsPage && <TitleNotes />}
           {detailsPage && optionsOpen && (

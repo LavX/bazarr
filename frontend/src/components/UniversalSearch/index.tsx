@@ -382,7 +382,7 @@ export default function UniversalSearch() {
             ? "Explore shows"
             : "Explore movies"}
       </Title>
-      <div className={styles.searchArea}>
+      <search className={styles.searchArea}>
         <form
           className={styles.searchBar}
           onSubmit={(event) => {
@@ -393,6 +393,11 @@ export default function UniversalSearch() {
         >
           <TextInput
             id={TITLE_QUERY_INPUT_ID}
+            type="search"
+            enterKeyHint="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
             className={styles.searchField}
             classNames={{ label: styles.visuallyHidden }}
             label="Search"
@@ -444,7 +449,13 @@ export default function UniversalSearch() {
           </button>
         </form>
         {showMatches && (
-          <div id="bh-matches" ref={matchesRef} className={styles.candidates}>
+          <div
+            id="bh-matches"
+            role="listbox"
+            aria-label="Search suggestions"
+            ref={matchesRef}
+            className={styles.candidates}
+          >
             {contextualMatches.map(
               (source) =>
                 source.matches.length > 0 && (
@@ -840,7 +851,7 @@ export default function UniversalSearch() {
             </Stack>
           </div>
         )}
-      </div>
+      </search>
     </section>
   );
 }

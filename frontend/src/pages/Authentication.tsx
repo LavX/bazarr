@@ -124,15 +124,22 @@ const Authentication: FunctionComponent = () => {
           >
             <Stack>
               <TextInput
-                name="Username"
+                name="username"
                 label="Username"
                 placeholder="Username"
+                autoComplete="username"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                enterKeyHint="next"
                 required
                 {...form.getInputProps("username")}
               ></TextInput>
               <PasswordInput
-                name="Password"
+                name="password"
                 label="Password"
+                autoComplete="current-password"
+                enterKeyHint="done"
                 required
                 placeholder="Password"
                 {...form.getInputProps("password")}

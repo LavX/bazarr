@@ -1737,7 +1737,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
               onChange={(e) => seekTo(parseInt(e.target.value, 10))}
               style={{
                 width: "100%",
-                height: 4,
+                height: 20,
                 cursor: "pointer",
                 accentColor: "var(--mantine-color-brand-5)",
               }}
@@ -1812,6 +1812,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
           <select
             value={playbackRate}
             onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
+            aria-label="Playback speed"
             style={{
               background: "var(--bz-surface-raised)",
               border: "1px solid var(--bz-border-interactive)",

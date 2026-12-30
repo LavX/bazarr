@@ -145,7 +145,6 @@ const styles = {
     color: "var(--bz-text-primary)",
     borderRadius: 4,
     padding: "6px 8px",
-    outline: "none",
     width: "100%",
   } satisfies CSSProperties,
 
@@ -158,7 +157,6 @@ const styles = {
     color: "var(--bz-text-primary)",
     borderRadius: 4,
     padding: "6px 8px",
-    outline: "none",
     appearance: "auto",
   } satisfies CSSProperties,
 
@@ -303,14 +301,22 @@ function BulkShiftTab({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={styles.row}>
-        <span style={styles.label}>Offset</span>
+        <label htmlFor="timing-shift-offset" style={styles.label}>
+          Offset
+        </label>
         <input
+          id="timing-shift-offset"
           ref={inputRef}
           type="text"
+          enterKeyHint="done"
           value={offsetStr}
           onChange={(e) => setOffsetStr(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && canApply) handleApply();
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter" && canApply) {
+              e.preventDefault();
+              handleApply();
+            }
           }}
           placeholder="ms or HH:MM:SS.mmm"
           style={styles.input}

@@ -95,6 +95,8 @@ export const AuthPasswordInput: FunctionComponent = () => {
     <PasswordInput
       label="Password"
       placeholder="Leave empty to keep current password"
+      autoComplete="new-password"
+      enterKeyHint="done"
       value={draft}
       onChange={(e) => {
         const next = e.currentTarget.value;
@@ -262,7 +264,14 @@ const SettingsGeneralView: FunctionComponent = () => {
           settingKey="settings-auth-type"
         ></Selector>
         <CollapseBox settingKey="settings-auth-type">
-          <Text label="Username" settingKey="settings-auth-username"></Text>
+          <Text
+            label="Username"
+            autoComplete="username"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            settingKey="settings-auth-username"
+          ></Text>
           <AuthPasswordInput />
           <Number
             label="Session Lifetime (days)"

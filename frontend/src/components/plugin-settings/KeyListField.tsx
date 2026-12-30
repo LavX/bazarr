@@ -130,6 +130,7 @@ const KeyListField: FunctionComponent<KeyListFieldProps> = ({
           aria-invalid={error ? true : undefined}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") {
               event.preventDefault();
               add();

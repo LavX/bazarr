@@ -65,7 +65,6 @@ const styles = {
     color: "var(--bz-text-primary)",
     borderRadius: 4,
     padding: "6px 8px",
-    outline: "none",
   } satisfies CSSProperties,
 
   btn: {
@@ -219,6 +218,7 @@ function SearchReplace({
 
   const handleSearchKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         onClose();
       } else if (e.key === "Enter" && e.shiftKey) {
@@ -256,7 +256,9 @@ function SearchReplace({
       <div style={styles.row}>
         <input
           ref={searchRef}
-          type="text"
+          type="search"
+          enterKeyHint="search"
+          aria-label="Search subtitles"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           onKeyDown={handleSearchKeyDown}
@@ -264,11 +266,14 @@ function SearchReplace({
           style={styles.input}
           spellCheck={false}
         />
-        <span style={styles.counter}>{counterText}</span>
+        <span style={styles.counter} aria-live="polite">
+          {counterText}
+        </span>
         <button
           type="button"
           style={styles.btn}
           onClick={goPrev}
+          aria-label="Previous match"
           title="Previous match (Shift+Enter)"
         >
           &lt;
@@ -277,6 +282,7 @@ function SearchReplace({
           type="button"
           style={styles.btn}
           onClick={goNext}
+          aria-label="Next match"
           title="Next match (Enter)"
         >
           &gt;
@@ -288,6 +294,8 @@ function SearchReplace({
             ...(isRegex ? styles.btnActive : {}),
           }}
           onClick={() => setIsRegex((v) => !v)}
+          aria-label="Toggle regular expression"
+          aria-pressed={isRegex}
           title="Toggle regex"
         >
           .*
@@ -299,6 +307,8 @@ function SearchReplace({
             ...(isCaseSensitive ? styles.btnActive : {}),
           }}
           onClick={() => setIsCaseSensitive((v) => !v)}
+          aria-label="Toggle case sensitivity"
+          aria-pressed={isCaseSensitive}
           title="Toggle case sensitivity"
         >
           Aa
@@ -307,6 +317,7 @@ function SearchReplace({
           type="button"
           style={styles.btn}
           onClick={onClose}
+          aria-label="Close search and replace"
           title="Close (Escape)"
         >
           &times;
@@ -317,6 +328,7 @@ function SearchReplace({
       <div style={styles.row}>
         <input
           type="text"
+          aria-label="Replace text"
           value={replaceText}
           onChange={(e) => setReplaceText(e.target.value)}
           onKeyDown={handleReplaceKeyDown}
