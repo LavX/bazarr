@@ -332,7 +332,7 @@ def test_creating_enabling_or_disabling_an_arr_instance_queues_a_refresh_for_its
     assert item.ffprobe_cache
     tracks = analysis.read_metadata(item.ffprobe_cache)["ffprobe"]["subtitle"]
     assert len(tracks) == 2 and not tracks[0].get("language")
-    assert ast.literal_eval(item.subtitles) == [["en", None, None, "subrip"]]
+    assert ast.literal_eval(item.subtitles) == [["en", None, None, "subrip", None, 1]]
     # refresh_runtime follows a committed create or update; the rest of it needs the scheduler and the feeds.
     monkeypatch.setattr(
         service, "mirror_scalar_config_from_default", lambda session, kind: None

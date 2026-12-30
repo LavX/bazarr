@@ -147,7 +147,7 @@ def test_probe_and_profile_filter_use_the_same_tracks(
     )
 
     assert indexer.index_item(item_id) == [
-        ["fr:forced", None, None, "srt", "French Forced"]
+        ["fr:forced", None, None, "srt", "French Forced", 0]
     ]
     row = repository.get_item(item_id)
     assert ast.literal_eval(row.missing_subtitles) == ["hu"]
@@ -160,8 +160,8 @@ def test_probe_and_profile_filter_use_the_same_tracks(
     assert row.ffprobe_cache
     monkeypatch.setattr(settings.general, "ignore_ass_subs", False)
     assert indexer.index_item(item_id) == [
-        ["fr:forced", None, None, "srt", "French Forced"],
-        ["hu:hi", None, None, "ass", "Hungarian SDH"],
+        ["fr:forced", None, None, "srt", "French Forced", 0],
+        ["hu:hi", None, None, "ass", "Hungarian SDH", 1],
     ]
     assert ast.literal_eval(repository.get_item(item_id).missing_subtitles) == []
     probe.assert_called_once()
@@ -565,7 +565,7 @@ def test_real_probe_caches_streams_and_embedded_track_title(
     item_id = add_item(source_db, source_id, library_id, path)
     listing = indexer.index_item(item_id)
     row = repository.get_item(item_id)
-    assert listing == [["fr:forced", None, None, "subrip", "French Forced"]]
+    assert listing == [["fr:forced", None, None, "subrip", "French Forced", 0]]
     assert ast.literal_eval(row.audio_language) == ["English"]
     assert row.audio_codec and row.video_codec and row.resolution
     assert analysis.read_metadata(row.ffprobe_cache)["ffprobe"][
@@ -680,7 +680,7 @@ def test_settings_and_profile_saves_refresh_the_stored_listing_without_a_scan(
         {"settings-general-default_und_embedded_subtitles_lang": "hu"}
     ) == ("", 204)
     assert run_next_refresh(refresh_queue) == {}
-    assert ["hu", None, None, "srt", "Untitled"] in ast.literal_eval(
+    assert ["hu", None, None, "srt", "Untitled", 3] in ast.literal_eval(
         repository.get_item(item_id).subtitles
     )
     assert not refresh_queue.jobs_pending_queue
@@ -867,7 +867,7 @@ def test_search_of_a_legacy_external_only_index(
         enumerate_sidecars.assert_called_once()
         assert after.video_codec == "H.264" and after.missing_subtitles == "[]"
         assert ast.literal_eval(after.subtitles) == [
-            ["fr:forced", None, None, "srt", "French Forced"],
+            ["fr:forced", None, None, "srt", "French Forced", 0],
             *external,
         ]
 
