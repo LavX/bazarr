@@ -60,8 +60,9 @@ const isMetadataKey = (key: string) =>
   key === "settings-general-metadata_language";
 
 // The backend asks for a password confirmation on a save that changes any of
-// these keys: they run code, decide who may sign in, or decide whose address
-// the login throttle counts.
+// these keys: they run code, decide who may sign in, decide whose address the
+// login throttle counts, lower plugin isolation, or open the API to other
+// origins. Keep in step with GATED_SETTINGS_KEYS in bazarr/api/system/settings.py.
 const GATED_SETTINGS_KEYS = new Set([
   "settings-general-postprocessing_cmd",
   "settings-general-use_postprocessing",
@@ -70,6 +71,8 @@ const GATED_SETTINGS_KEYS = new Set([
   "settings-auth-username",
   "settings-auth-password",
   "settings-general-trusted_proxy",
+  "settings-general-provider_hub_sandbox",
+  "settings-cors-enabled",
 ]);
 
 const AUTH_RELOAD_KEYS = new Set([
