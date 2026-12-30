@@ -310,8 +310,9 @@ def queue_repair(provider_id, name=None):
     )
 
 
-def queue_catalog_refresh():
-    return _enqueue("Refreshing provider catalog", "refresh_catalog", {})
+def queue_catalog_refresh(force=False):
+    kwargs = {"force": True} if force else {}
+    return _enqueue("Refreshing provider catalog", "refresh_catalog", kwargs)
 
 
 def _cancel_service_prepare(service_id):
@@ -584,9 +585,11 @@ def failed_catalog_sources():
     ]
 
 
-def refresh_catalog(job_id=None):
+def refresh_catalog(job_id=None, force=False):
     try:
-        result = service.refresh_catalog(checkpoint=_checkpoint(job_id))
+        result = service.refresh_catalog(
+            checkpoint=_checkpoint(job_id), force=bool(force)
+        )
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:

@@ -154,7 +154,7 @@ class PluginsCatalogRefresh(Resource):
     @api_ns_plugins.response(202, "Refresh queued as a job")
     @api_ns_plugins.response(401, "Not Authenticated")
     def post(self):
-        return {"job_id": hub_jobs.queue_catalog_refresh()}, 202
+        return {"job_id": hub_jobs.queue_catalog_refresh(force=True)}, 202
 
 
 @api_ns_plugins.route("plugins/installations")

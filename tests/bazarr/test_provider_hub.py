@@ -9682,12 +9682,17 @@ def _hub_state(
     sources=None,
     entries=None,
 ):
+    from provider_hub.service import catalog_parser_capability_stamp
     from provider_hub.state import load_state, save_state
 
     monkeypatch.setenv(
         "BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json")
     )
     state = load_state()
+    stamp = catalog_parser_capability_stamp()
+    for official_source in state["catalog_sources"].values():
+        if isinstance(official_source, dict):
+            official_source["parser_capability_stamp"] = stamp
     state["catalog_sources"]["official"]["dev_ref"] = dev_ref
     state["catalog_sources"].update(sources or {})
     state["catalog_entries"].update(entries or {})
@@ -9696,6 +9701,8 @@ def _hub_state(
 
 
 def _community_source(name, url=None, resolved_commit="c" * 40):
+    from provider_hub.service import catalog_parser_capability_stamp
+
     return {
         name: {
             "id": name,
@@ -9705,6 +9712,7 @@ def _community_source(name, url=None, resolved_commit="c" * 40):
             "trusted": False,
             "url": url or f"https://github.com/{name}/catalog/blob/main/catalog.json",
             "resolved_commit": resolved_commit,
+            "parser_capability_stamp": catalog_parser_capability_stamp(),
         }
     }
 
@@ -13129,3 +13137,167 @@ def test_provider_hub_jobs_set_completion_progress_messages(monkeypatch):
         "progress_message": "Refreshed (74 entries)",
         "allow_cancelled": True,
     }
+
+
+def _schema2_post_processor_manifest(
+    plugin_id: str = "ai_repair",
+    version: str = "1.0.0",
+    *,
+    permissions: list[str] | None = None,
+) -> dict:
+    from plugin_platform_helpers import provider_manifest_v2
+
+    return provider_manifest_v2(
+        plugin_id,
+        version,
+        kind="post_processor",
+        kind_api="bazarr.post_processor.v1",
+        permissions=list(permissions or ["media_read", "media_write"]),
+        source={
+            "type": "github",
+            "repo": "LavX/bazarr-plugin-catalog",
+            "ref": "main",
+            "commit": _MAIN,
+        },
+    )
+
+
+def test_refresh_reparses_unchanged_commit_after_host_capability_upgrade(
+    tmp_path, monkeypatch
+):
+    from provider_hub import plugin_manifest, service
+    from provider_hub.state import load_state
+
+    catalog_payload = {
+        "providers": [],
+        "plugins": [
+            {
+                "manifest": _schema2_post_processor_manifest(
+                    permissions=["media_read", "media_write"]
+                )
+            }
+        ],
+    }
+    fetch_calls = []
+
+    def fake_fetch_official(
+        source,
+        state,
+        ancestry,
+        *,
+        unchanged_commit=None,
+        advertisement_sink=None,
+        served=None,
+    ):
+        fetch_calls.append(unchanged_commit)
+        if unchanged_commit == _MAIN:
+            return None, _MAIN, None
+        return catalog_payload, _MAIN, None
+
+    monkeypatch.setattr(service, "_fetch_official_catalog", fake_fetch_official)
+    monkeypatch.setattr(service, "_set_official_trust", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        service, "_hold_unsigned_ref_to_the_latch", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(service, "_note_catalog_signature", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        service.catalog_feed, "signed_feed_enabled", lambda _sid=None: False
+    )
+    monkeypatch.setenv("BAZARR_VERSION", "2.8.0")
+    _hub_state(tmp_path, monkeypatch)
+
+    # Simulate an older host (v2.8.0) that did not know the media_write permission.
+    monkeypatch.setattr(
+        plugin_manifest,
+        "PERMISSIONS",
+        plugin_manifest.PERMISSIONS - {"media_write"},
+    )
+    first = service.refresh_catalog(source_ids={"official_plugins"})
+    assert fetch_calls == [None]
+    assert first["entries"] == 0
+    assert len(service.list_jobs()[-1]["details"]["rejected_plugins"]) == 1
+    assert load_state()["catalog_entries"] == {}
+    source_after_old = load_state()["catalog_sources"]["official_plugins"]
+    assert source_after_old["resolved_commit"] == _MAIN
+    assert source_after_old["rejected_plugins_count"] == 1
+    old_stamp = source_after_old["parser_capability_stamp"]
+
+    # Even before upgrade, a cached refresh with rejected plugins must not skip.
+    second = service.refresh_catalog(source_ids={"official_plugins"})
+    assert fetch_calls == [None, None]
+    assert second["entries"] == 0
+    assert len(service.list_jobs()[-1]["details"]["rejected_plugins"]) == 1
+
+    # Simulate upgrading to a newer host that supports media_write.
+    monkeypatch.setenv("BAZARR_VERSION", "2.9.0")
+    monkeypatch.setattr(
+        plugin_manifest,
+        "PERMISSIONS",
+        plugin_manifest.PERMISSIONS | {"media_write"},
+    )
+    upgraded = service.refresh_catalog(source_ids={"official_plugins"})
+    assert fetch_calls == [None, None, None]
+    assert service.list_jobs()[-1]["details"]["rejected_plugins"] == []
+    assert upgraded["entries"] == 1
+    entries = load_state()["catalog_entries"]
+    assert any(entry.get("provider_id") == "ai_repair" for entry in entries.values())
+    source_after_upgrade = load_state()["catalog_sources"]["official_plugins"]
+    assert source_after_upgrade["parser_capability_stamp"] != old_stamp
+    assert source_after_upgrade["rejected_plugins_count"] == 0
+
+    # Once parsed cleanly with current capabilities, an unchanged commit skips again.
+    steady = service.refresh_catalog(source_ids={"official_plugins"})
+    assert fetch_calls == [None, None, None, _MAIN]
+    assert steady["entries"] == 1
+
+    # Manual force refresh always re-fetches and re-parses even on unchanged commit.
+    forced = service.refresh_catalog(source_ids={"official_plugins"}, force=True)
+    assert fetch_calls == [None, None, None, _MAIN, None]
+    assert forced["entries"] == 1
+
+
+def test_refresh_reparses_legacy_source_missing_parser_capability_stamp(
+    tmp_path, monkeypatch
+):
+    from provider_hub import service
+    from provider_hub.state import load_state, save_state
+
+    catalog_payload = {
+        "providers": [{"manifest": _official_manifest()}],
+        "plugins": [],
+    }
+    fetch_calls = []
+
+    def fake_fetch_official(
+        source,
+        state,
+        ancestry,
+        *,
+        unchanged_commit=None,
+        advertisement_sink=None,
+        served=None,
+    ):
+        fetch_calls.append(unchanged_commit)
+        if unchanged_commit == _MAIN:
+            return None, _MAIN, None
+        return catalog_payload, _MAIN, None
+
+    monkeypatch.setattr(service, "_fetch_official_catalog", fake_fetch_official)
+    monkeypatch.setattr(service, "_set_official_trust", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        service, "_hold_unsigned_ref_to_the_latch", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(service, "_note_catalog_signature", lambda *a, **kw: None)
+    _hub_state(tmp_path, monkeypatch, entries=_entry("official", _official_manifest()))
+    state = load_state()
+    state["catalog_sources"]["official"]["resolved_commit"] = _MAIN
+    state["catalog_sources"]["official"].pop("parser_capability_stamp", None)
+    save_state(state)
+
+    result = service.refresh_catalog(source_ids={"official"})
+    assert fetch_calls == [None]
+    assert result["entries"] == 1
+    assert (
+        load_state()["catalog_sources"]["official"]["parser_capability_stamp"]
+        == service.catalog_parser_capability_stamp()
+    )

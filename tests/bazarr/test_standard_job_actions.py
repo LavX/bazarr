@@ -1252,6 +1252,9 @@ def test_stopping_a_catalog_refresh_during_a_skipped_source_leaves_the_catalog_a
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "state.json"))
     state = load_state()
     state["catalog_sources"]["official"]["resolved_commit"] = "c" * 40
+    state["catalog_sources"]["official"]["parser_capability_stamp"] = (
+        service.catalog_parser_capability_stamp()
+    )
     # The id sorts after "official", whose refresh runs first and takes the
     # skip, so the stop is pressed while the official source skips and the
     # checkpoint must still stop the next source before it is fetched.

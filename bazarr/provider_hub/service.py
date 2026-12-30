@@ -2281,8 +2281,27 @@ def _entry_matches_official_repo(
     return not isinstance(repo, str) or repo == expected_repo
 
 
+def catalog_parser_capability_stamp() -> str:
+    """Fingerprint of host version, registered plugin kinds/APIs, and manifest parser capabilities."""
+    from . import plugin_manifest as _plugin_manifest
+
+    kinds_payload = {name: sorted(get_kind(name).kind_apis) for name in known_kinds()}
+    payload = {
+        "bazarr_version": os.environ.get("BAZARR_VERSION") or "",
+        "kinds": kinds_payload,
+        "permissions": sorted(_plugin_manifest.PERMISSIONS),
+        "setting_types": sorted(_plugin_manifest.SETTING_TYPES),
+        "runtime_combinations": sorted(
+            f"{a}:{b}" for a, b in _plugin_manifest.RUNTIME_COMBINATIONS
+        ),
+        "media_panel_types": sorted(_plugin_manifest.MEDIA_PANEL_TYPES),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()
+
+
 def refresh_catalog(
-    source_ids: set[str] | None = None, checkpoint=None
+    source_ids: set[str] | None = None, checkpoint=None, force: bool = False
 ) -> dict[str, Any]:
     """Refresh catalog sources. When ``source_ids`` is given, only those source ids
     are fetched (e.g. the startup migration refreshes only the official sources so an
@@ -2290,12 +2309,15 @@ def refresh_catalog(
 
     ``checkpoint(message)`` runs before each source is fetched and raises
     ProviderHubStopped when the job was stopped. The whole refresh is one state
-    write, so a stop leaves the catalog exactly as it was.
+    write, so a stop leaves the catalog exactly as it was. When ``force`` is
+    True, every matching source is re-fetched and re-parsed even when its
+    advertised commit matches ``resolved_commit``.
     """
     with record_job("refresh_catalog", target_kind="system") as job:
 
         def refresh(state: dict[str, Any]) -> dict[str, Any]:
             now = utcnow_iso()
+            parser_stamp = catalog_parser_capability_stamp()
             entries = state.setdefault("catalog_entries", {})
             refreshed_sources = set()
             refreshed_entry_keys = set()
@@ -2340,8 +2362,14 @@ def refresh_catalog(
                     for entry in entries.values()
                     if isinstance(entry, dict) and entry.get("source") == source_id
                 ]
+                parser_matches = (
+                    source.get("parser_capability_stamp") == parser_stamp
+                    and int(source.get("rejected_plugins_count") or 0) == 0
+                )
                 if (
-                    isinstance(previous_commit, str)
+                    not force
+                    and parser_matches
+                    and isinstance(previous_commit, str)
                     and stored_entries
                     and all("catalog_list" in entry for entry in stored_entries)
                 ):
@@ -2478,6 +2506,7 @@ def refresh_catalog(
                         else:
                             source.pop("signed_feed_retry", None)
                     published_ids = set()
+                source_rejected_start = len(rejected_plugins)
                 claimed_kinds: dict[str, set[str]] = {}
                 for item in catalog.get("providers", []):
                     if not isinstance(item, dict):
@@ -2649,6 +2678,10 @@ def refresh_catalog(
                     floor.mark_seeded(
                         source, entries, refreshed_entry_keys, commit, now
                     )
+                source["parser_capability_stamp"] = parser_stamp
+                source["rejected_plugins_count"] = (
+                    len(rejected_plugins) - source_rejected_start
+                )
                 if is_official and source["trusted"]:
                     source["provider_ids"] = sorted(published_ids)
             for key, entry in list(entries.items()):
