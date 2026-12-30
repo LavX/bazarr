@@ -511,9 +511,17 @@ describe("Schema-driven plugin settings", () => {
       screen.queryByRole("combobox", { name: /Local Model/i }),
     ).not.toBeInTheDocument();
     // The local model only belongs to the hidden picker, so the remote picker starts at its default.
-    expect(
-      screen.getByLabelText(/Remote Model/i, { selector: "input" }),
-    ).toHaveValue("acme-1");
+    const remoteModelInput = screen.getByRole("combobox", {
+      name: /Remote Model/i,
+    });
+    expect(remoteModelInput).toHaveValue("acme-1");
+    expect(remoteModelInput).toHaveAttribute(
+      "placeholder",
+      "Select or type a model",
+    );
+    await user.click(remoteModelInput);
+    expect(await screen.findByRole("option", { name: "acme-1" })).toBeVisible();
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: /Test Acme/i })).toBeDisabled();
 
     await user.type(endpoint, "https://acme.example");
