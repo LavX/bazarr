@@ -12,10 +12,11 @@ TARGET = {"instance_id": "emby-A", "kind": "emby", "display_name": "Emby"}
 @pytest.fixture
 def links_api(monkeypatch):
     from api import api_bp
-    from app.config import settings as app_settings
     from media_servers import links
 
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     calls = []
     monkeypatch.setattr(links, "destination_rows", lambda: [TARGET])
     monkeypatch.setattr(

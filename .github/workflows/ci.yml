@@ -635,6 +635,8 @@ jobs:
           pytest -n auto --dist loadfile \
             tests/bazarr/test_anti_captcha_config.py \
             tests/bazarr/test_app_notifier.py \
+            tests/bazarr/test_auth_keys.py \
+            tests/bazarr/test_authenticate_principal.py \
             tests/bazarr/test_auto_translation_profile.py \
             tests/bazarr/test_backup_contract.py \
             tests/bazarr/test_build_stamp.py \

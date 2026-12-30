@@ -24,9 +24,10 @@ def score_api(schema_session, monkeypatch):
     import api.subtitles.subtitles as api_mod
     import subtitles.score_override as score_override
     from api import api_bp
-    from app.config import settings as app_settings
 
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", schema_session)
     monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
     app = Flask(__name__)

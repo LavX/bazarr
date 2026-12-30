@@ -851,10 +851,11 @@ class TestEventsAndHostOps:
 class TestPluginWebhookEndpoint:
     def _client(self, monkeypatch, api_key="test-api-key"):
         from api.webhooks.plugins import _BUCKETS, api_ns_webhooks_plugins
-        from app.config import settings
 
         _BUCKETS.clear()
-        monkeypatch.setattr(settings.auth, "apikey", api_key)
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch, api_key=api_key)
         app = Flask(__name__)
         api = Api(app, prefix="/api")
         api.add_namespace(api_ns_webhooks_plugins, path="/")
@@ -1008,10 +1009,11 @@ class TestPluginWebhookEndpoint:
 class TestPluginActionsApi:
     def test_list_and_preview_endpoints(self, monkeypatch):
         from api.subtitles.plugin_actions import api_ns_plugin_actions
-        from app.config import settings
         from provider_hub import contributions, plugin_host
 
-        monkeypatch.setattr(settings.auth, "apikey", "k")
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch, api_key="k")
         app = Flask(__name__)
         api = Api(app, prefix="/api")
         api.add_namespace(api_ns_plugin_actions, path="/")
@@ -1256,11 +1258,12 @@ class TestWireTransformMode:
 
     def test_webhook_disabled_and_rate_limit(self, monkeypatch):
         from api.webhooks.plugins import _BUCKETS, api_ns_webhooks_plugins
-        from app.config import settings
         from provider_hub import contributions, plugin_host
 
         _BUCKETS.clear()
-        monkeypatch.setattr(settings.auth, "apikey", "k")
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch, api_key="k")
         app = Flask(__name__)
         api = Api(app, prefix="/api")
         api.add_namespace(api_ns_webhooks_plugins, path="/")

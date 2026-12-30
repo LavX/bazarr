@@ -34,6 +34,9 @@ def client(monkeypatch, tmp_path):
     session = scoped_session(sessionmaker(bind=engine))
     monkeypatch.setattr(history_api, "database", session)
 
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(history_api.api_ns_translation_history, "/")

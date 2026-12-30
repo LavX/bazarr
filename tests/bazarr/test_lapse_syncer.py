@@ -937,7 +937,9 @@ def _make_settings_test_client(monkeypatch, *, auth_type=None):
     api = Api(bp)
     api.add_namespace(settings_api.api_ns_system_settings, path="/")
     app.register_blueprint(bp)
-    monkeypatch.setattr(app_settings.auth, "apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     monkeypatch.setattr(app_settings.auth, "type", auth_type)
     return app.test_client(), settings_api
 

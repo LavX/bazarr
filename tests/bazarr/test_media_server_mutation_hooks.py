@@ -660,7 +660,9 @@ def _drive_editor_preview(flow, monkeypatch, **payload):
     from api.editor import editor
     from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", "editor-preview-test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="editor-preview-test-key")
     monkeypatch.setattr(
         editor, "_resolve_video_path", lambda *args, **kwargs: str(flow.video)
     )

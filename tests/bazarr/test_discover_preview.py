@@ -220,7 +220,6 @@ def test_validated_transports_share_scope(authenticated_client, choices, transpo
 def test_cached_bytes_never_bypass_authority_or_handle(
     authenticated_client, choices, monkeypatch, invalidated
 ):
-    from app.config import settings
     from compat import file_id_store
 
     row = post(authenticated_client, fixtures.CONTEXT).json["results"][0]
@@ -235,7 +234,9 @@ def test_cached_bytes_never_bypass_authority_or_handle(
     elif invalidated == "wrong-search":
         row = {**row, "search_id": "wrong"}
     else:
-        monkeypatch.setattr(settings.auth, "apikey", "rotated-fixture-key")
+        from conftest import rotate_bootstrap_admin_key
+
+        rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
     response = preview(authenticated_client, row)
     assert response.status_code == (401 if invalidated == "rotation" else 410)
     assert choices[1] == ["full"]
@@ -250,7 +251,6 @@ def test_cached_bytes_never_bypass_authority_or_handle(
 def test_change_during_fetch_rejects_delivery(
     authenticated_client, choices, providers, monkeypatch, during
 ):
-    from app.config import settings
     from compat import file_id_store
 
     row = post(authenticated_client, fixtures.CONTEXT).json["results"][0]
@@ -258,7 +258,9 @@ def test_change_during_fetch_rejects_delivery(
     def download(subtitle):
         subtitle.content = LITERAL
         if during == "rotation":
-            monkeypatch.setattr(settings.auth, "apikey", "rotated-fixture-key")
+            from conftest import rotate_bootstrap_admin_key
+
+            rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
         else:
             file_id_store.reset_store()
 
@@ -576,7 +578,6 @@ def test_abandoned_provider_calls_stay_counted_until_they_return(
 def test_coalesced_waiters_recheck_authority_and_exact_expiry(
     authenticated_client, choices, providers, monkeypatch, during
 ):
-    from app.config import settings
     from compat import file_id_store
     from discover import download
 
@@ -609,7 +610,9 @@ def test_coalesced_waiters_recheck_authority_and_exact_expiry(
             )
             assert waiting.wait(2)
             if during == "rotation":
-                monkeypatch.setattr(settings.auth, "apikey", "rotation-wait-fixture")
+                from conftest import rotate_bootstrap_admin_key
+
+                rotate_bootstrap_admin_key(monkeypatch, "rotation-wait-fixture")
             else:
                 file_id_store.reset_store()
         finally:
@@ -691,7 +694,6 @@ def test_metadata_admission_expiry_does_not_retire_result(
 def test_rotation_during_cache_admission_starts_no_obsolete_provider_work(
     authenticated_client, choices, monkeypatch
 ):
-    from app.config import settings
     from discover import download
 
     row = post(authenticated_client, fixtures.CONTEXT).json["results"][0]
@@ -711,7 +713,9 @@ def test_rotation_during_cache_admission_starts_no_obsolete_provider_work(
                 preview, authenticated_client.application.test_client(), row
             )
             assert captured.wait(2)
-            monkeypatch.setattr(settings.auth, "apikey", "admission-rotation-fixture")
+            from conftest import rotate_bootstrap_admin_key
+
+            rotate_bootstrap_admin_key(monkeypatch, "admission-rotation-fixture")
         finally:
             download._lock.release()
         assert future.result().status_code == 401
@@ -722,7 +726,6 @@ def test_rotation_while_capturing_validated_transport_never_adopts_new_key(
     authenticated_client, choices, monkeypatch
 ):
     import importlib
-    from app.config import settings
 
     route = importlib.import_module("api.discover.download")
     row = post(authenticated_client, fixtures.CONTEXT).json["results"][0]
@@ -731,7 +734,9 @@ def test_rotation_while_capturing_validated_transport_never_adopts_new_key(
     def rotate(provided, expected):
         result = compare(provided, expected)
         if result:
-            monkeypatch.setattr(settings.auth, "apikey", "capture-rotation-fixture")
+            from conftest import rotate_bootstrap_admin_key
+
+            rotate_bootstrap_admin_key(monkeypatch, "capture-rotation-fixture")
         return result
 
     monkeypatch.setattr(route, "_safe_apikey_compare", rotate)

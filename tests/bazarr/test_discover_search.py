@@ -162,7 +162,9 @@ def authenticated_client(monkeypatch):
     from api import api_bp
     from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", "discover-test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="discover-test-key")
     for key, value in {
         "enabled": False,
         "token": "",

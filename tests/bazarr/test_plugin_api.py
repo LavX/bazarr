@@ -38,9 +38,10 @@ def client(monkeypatch, tmp_path, service_kind):
         "app.check_update._fetch_repo_releases", lambda *args, **kwargs: []
     )
     from api import api_bp
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setenv(
         "BAZARR_PROVIDER_HUB_STATE",
         str(
@@ -2872,6 +2873,9 @@ def test_rollback_restores_the_exact_release_settings_and_keeps_unowned_values(
         "fixture-setting-encryption",
         raising=False,
     )
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     from provider_hub.kinds import ATTACH_ON_RESTART
 
     if restarts:
@@ -2959,6 +2963,9 @@ def test_provider_rollback_restores_its_settings_section_after_credential_check(
         "fixture-setting-encryption",
         raising=False,
     )
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "attach_policy", ATTACH_ON_RESTART)
     monkeypatch.setattr(
         SUBTITLE_PROVIDER_KIND, "smoke_test", lambda *args, **kwargs: None

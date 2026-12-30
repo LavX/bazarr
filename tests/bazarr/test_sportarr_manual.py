@@ -1576,3 +1576,10 @@ def test_second_publication_refreshes_cached_destination_ownership(manual_librar
     with pytest.raises(ValueError, match="ambiguous|recorded"):
         service.manual_download_sports(61, selected, arr_instance_id=1)
     assert destination.read_bytes() == published
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

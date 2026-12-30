@@ -336,9 +336,10 @@ def client(monkeypatch, tmp_path, service_kind):
         "app.check_update._fetch_repo_releases", lambda *args, **kwargs: []
     )
     from api import api_bp
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     app = Flask(__name__)
     app.config["SECRET_KEY"] = "plugin-consent-test-secret"  # pragma: allowlist secret
     app.register_blueprint(api_bp)

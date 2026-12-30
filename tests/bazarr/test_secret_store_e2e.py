@@ -1558,7 +1558,6 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
     matters on its own: compare_digest answers that two empty strings
     match, so without the guards an empty stored key would authenticate an
     empty presented key."""
-    from types import SimpleNamespace
 
     from flask import Flask
 
@@ -1573,10 +1572,10 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
         return "reached"
 
     # The post-boot state of a failed decrypt: the stored key is withheld
-    # as an empty string.
-    monkeypatch.setattr(
-        api_utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=""))
-    )
+    # as an empty string and no user key matches.
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="")
     client = flask_app.test_client()
     # Two empty strings would satisfy compare_digest; the guards refuse
     # both the empty presented key and the empty stored one by rule.
@@ -1588,11 +1587,7 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
 
     # The gate still opens for a real key: the refusal above is the empty
     # stored secret's, not a broken probe.
-    monkeypatch.setattr(
-        api_utils,
-        "settings",
-        SimpleNamespace(auth=SimpleNamespace(apikey="unit-real-key-123456789")),
-    )
+    seed_bootstrap_admin(None, monkeypatch, api_key="unit-real-key-123456789")
     client = flask_app.test_client()
     assert (
         client.get(
@@ -1892,6 +1887,11 @@ def test_an_undecryptable_api_key_is_replaced_and_keeps_the_ui_working(tmp_path)
         "\n"
         "probe = Flask('probe')\n"
         "probe.config['SECRET_KEY'] = 'unit'\n"
+        "\n"
+        "from app.database import init_db, database\n"
+        "from app.auth.backfill import backfill_users\n"
+        "init_db()\n"
+        "backfill_users(database, settings)\n"
         "\n"
         "@probe.route('/probe')\n"
         "@api_utils.authenticate\n"

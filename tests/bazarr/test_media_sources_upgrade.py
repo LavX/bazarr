@@ -196,12 +196,13 @@ def test_item_upgrade_route_uses_only_the_scoped_source_candidate(
 
     from api import api_bp
     from api.system import jobs as jobs_api
-    from app.config import settings
     from media_sources import repository
     from media_sources.indexer import index_item
     from subtitles import upgrade
 
-    monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     monkeypatch.setattr(jobs_api, "jobs_queue", isolated_jobs)
     monkeypatch.setattr(upgrade, "jobs_queue", isolated_jobs)
     monkeypatch.setattr(upgrade, "get_providers", lambda: ["fake"])

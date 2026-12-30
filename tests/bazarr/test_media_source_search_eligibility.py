@@ -26,7 +26,6 @@ def test_public_item_search_excludes_confirmed_missing_items(
         Mock(side_effect=AssertionError("Unexpected network request")),
     )
     from api import api_bp
-    from app.config import settings
     from app.database import TableMediaServerInstances
     from media_sources import analysis, repository
     from subtitles import download
@@ -71,7 +70,9 @@ def test_public_item_search_excludes_confirmed_missing_items(
 
     provider = Mock(side_effect=fetch)
     monkeypatch.setattr(download, "download_best_subtitles", provider)
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-source-search-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-source-search-key")
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     if missing_at == "before-queue":

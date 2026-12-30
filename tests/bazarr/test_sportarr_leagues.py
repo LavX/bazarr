@@ -1128,3 +1128,10 @@ def test_league_audio_aggregates_only_its_owned_events(library):
         .values(audio_language="[]")
     )
     assert get_league(session, 51, 1)["audio_language"] == ["French"]
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

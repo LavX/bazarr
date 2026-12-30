@@ -53,9 +53,10 @@ def metadata(monkeypatch, languages_loaded, source_db):
 @pytest.fixture
 def client(monkeypatch, metadata):
     from api import api_bp
-    from app.config import settings
 
-    monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     return app.test_client()

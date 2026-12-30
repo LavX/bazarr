@@ -1769,7 +1769,6 @@ def test_an_authenticated_request_marks_its_jobs_but_a_webhook_does_not(monkeypa
 
     from api.utils import authenticate
     from app import activity
-    from app.config import settings
 
     seen = []
 
@@ -1778,7 +1777,9 @@ def test_an_authenticated_request_marks_its_jobs_but_a_webhook_does_not(monkeypa
         seen.append(activity.current_job_origin())
         return "done"
 
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
     with app.test_request_context(
         "/api/system/jobs", headers={"X-API-KEY": "test-key"}
@@ -1802,7 +1803,6 @@ def test_run_now_records_the_press_the_user_made(monkeypatch):
     from api import api_bp
     from api.system import tasks as system_tasks
     from app import activity
-    from app.config import settings
 
     pressed = []
     monkeypatch.setattr(
@@ -1810,7 +1810,9 @@ def test_run_now_records_the_press_the_user_made(monkeypatch):
         "scheduler",
         SimpleNamespace(execute_job_now=lambda taskid: pressed.append(taskid)),
     )
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     response = app.test_client().post(
@@ -1856,14 +1858,15 @@ def test_a_failed_run_now_press_leaves_no_mark_behind(monkeypatch):
 
     from api import api_bp
     from app import activity
-    from app.config import settings
     from app.scheduler import scheduler
 
     def refuse(taskid, **rest):
         raise JobLookupError(taskid)
 
     monkeypatch.setattr(scheduler, "aps_scheduler", SimpleNamespace(modify_job=refuse))
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     response = app.test_client().post(
@@ -1944,7 +1947,6 @@ def test_force_starting_a_pending_job_makes_its_outcome_the_users(
     from api import api_bp
     from api.system import jobs as system_jobs
     from app import activity
-    from app.config import settings
 
     with activity.scheduler_run("wanted_search_missing_subtitles_series"):
         mods.apply_subtitle_mods(
@@ -1963,7 +1965,9 @@ def test_force_starting_a_pending_job_makes_its_outcome_the_users(
     # The api package was imported by earlier tests before this queue existed,
     # so its reference is pointed at this test's own queue by hand.
     monkeypatch.setattr(system_jobs, "jobs_queue", queue)
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     response = app.test_client().post(
@@ -2286,7 +2290,9 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_plugins, "/api/")
-    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     resp = app.test_client().post(
         "/api/plugins/whisper/actions/download_model",
         headers={"X-API-KEY": "test-key"},

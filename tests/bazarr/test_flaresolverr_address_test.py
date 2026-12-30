@@ -522,12 +522,15 @@ class TestDeadline:
         # instead of reading the rest of a forty second answer.
         self._assert_worker_ends()
 
-    def test_the_route_answers_timeout_for_dripped_headers(self, fake):
+    def test_the_route_answers_timeout_for_dripped_headers(self, fake, monkeypatch):
         from flask import Flask
         from flask_restx import Api
 
         from api.providers import flaresolverr as api_module
         from app.config import settings
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch)
 
         fake.root_header_drip = 0.5
         app = Flask(__name__)
@@ -682,6 +685,12 @@ class TestApiRoute:
         api = Api(app)
         api.add_namespace(api_module.api_ns_providers_flaresolverr, path="/")
         return app.test_client()
+
+    @pytest.fixture(autouse=True)
+    def _seed_auth(self, monkeypatch):
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch)
 
     @staticmethod
     def _headers():

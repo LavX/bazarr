@@ -930,7 +930,9 @@ def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
     monkeypatch.setattr(app_module, "base_url", base_prefix)
     monkeypatch.setattr(ui_module, "base_url", base_prefix)
     monkeypatch.setattr(config_module.settings.auth, "type", None)
-    monkeypatch.setattr(config_module.settings.auth, "apikey", "ui-test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="ui-test-key")
     monkeypatch.setattr(ui_module, "settings", config_module.settings)
 
     (tmp_path / "index.html").write_text(

@@ -88,7 +88,9 @@ INSTANCE_PATCH = "instance-patch"
 
 def _auth(monkeypatch, auth_type="form"):
     """Point the real settings object at a test account and clear the throttle."""
-    monkeypatch.setitem(settings.auth, "apikey", API_KEY)
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setitem(settings.auth, "type", auth_type)
     monkeypatch.setitem(settings.auth, "username", USERNAME)
     monkeypatch.setitem(settings.auth, "password", PASSWORD_HASH)

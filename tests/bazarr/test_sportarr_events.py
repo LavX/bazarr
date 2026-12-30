@@ -1907,3 +1907,10 @@ def test_the_index_a_sync_runs_for_its_own_events_does_not_step_aside(
             session.get(TableSportsFileIndex, number, populate_existing=True).moviehash
             is not None
         )
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

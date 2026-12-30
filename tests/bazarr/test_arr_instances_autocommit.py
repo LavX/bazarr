@@ -123,13 +123,14 @@ def arr_api(arr_engine, monkeypatch):
 
     from api import api_bp
     from api.system import arr_instances as resource
-    from app.config import settings as app_settings
     from arr_instances import service
 
     database = scoped_session(
         sessionmaker(bind=arr_engine, autoflush=False, expire_on_commit=False)
     )
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(resource, "database", database)
     refreshed = []
     monkeypatch.setattr(

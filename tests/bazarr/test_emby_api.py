@@ -7,9 +7,10 @@ from test_media_server_http import http_fixture as http_fixture
 @pytest.fixture
 def api_client(monkeypatch):
     from api import api_bp
-    from app.config import settings
 
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-bazarr-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     return app.test_client()

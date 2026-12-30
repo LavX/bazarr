@@ -171,6 +171,9 @@ def manual_endpoint(request, monkeypatch):
         "_episode_search_target" if kind == "episode" else "_movie_search_target"
     )
     monkeypatch.setattr(routes, target_function, lambda item_id: (target, None))
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)
     app = Flask(__name__)
     app.config["TESTING"] = True
     namespace = getattr(routes, f"api_ns_providers_{suffix}")

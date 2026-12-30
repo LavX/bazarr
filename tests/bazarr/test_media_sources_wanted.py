@@ -815,7 +815,6 @@ def test_wanted_respects_profile_saved_before_missing_index_refresh(
 
     from api import api_bp
     from api.system import settings as settings_api
-    from app.config import settings
     from app.database import get_profiles_list
     from media_sources import indexer, repository, wanted
 
@@ -840,7 +839,9 @@ def test_wanted_respects_profile_saved_before_missing_index_refresh(
     monkeypatch.setattr(
         settings_api, "queue_missing_subtitles_recalculation", queued_refresh
     )
-    monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     response = app.test_client().post(
@@ -1085,7 +1086,6 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
 ):
     from flask import Flask
     from api import api_bp
-    from app.config import settings
     from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import indexer, repository, wanted
     from media_source_helpers import add_group
@@ -1141,7 +1141,9 @@ def test_wanted_rechecks_a_release_excluded_on_another_source_item(
         update_profile_id_list.invalidate()
         indexer.index_item(context.item_id)
     other = resolve_item(other_id)
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-bazarr-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr("subtitles.tools.delete.call_external_webhook", Mock())
     app = Flask(__name__)
     app.register_blueprint(api_bp)
@@ -1757,7 +1759,6 @@ def test_wanted_serializes_effective_profile_changes_at_mutation(
     from flask import Flask
 
     from api import api_bp
-    from app.config import settings
     from media_sources import repository, service, wanted
     from media_sources.context import resolve_item
     from subtitles import adaptive_searching, download
@@ -1770,7 +1771,9 @@ def test_wanted_serializes_effective_profile_changes_at_mutation(
     episode = boundary == "episode publication"
     item = pipeline._episode(world) if episode else pipeline._movie(world)
     profile_id = add_profile(world.db, [("hu", "False", "False")], profile_id=2)
-    monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     queued_refresh = Mock()
     monkeypatch.setattr(
         service, "queue_missing_subtitles_recalculation", queued_refresh
@@ -1899,7 +1902,9 @@ def test_provider_return_rechecks_file_profile_and_arr_claim(
         from media_sources import service
 
         other_profile = add_profile(world.db, [("hu", "False", "False")], profile_id=2)
-        monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+        from conftest import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
         app = Flask(__name__)
         app.register_blueprint(api_bp)
         browser = app.test_client()

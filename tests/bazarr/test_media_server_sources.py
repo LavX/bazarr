@@ -52,7 +52,9 @@ def saved(
     from media_sources import analysis, scanner, service
 
     source_db = everything_uses_the_test_database
-    monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=HEADERS["X-API-KEY"])
     monkeypatch.setattr(settings.general, "use_sonarr", False)
     monkeypatch.setattr(settings.general, "use_radarr", False)
     monkeypatch.setattr(settings.general, "use_sportarr", False)

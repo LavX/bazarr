@@ -571,3 +571,10 @@ def test_filesystem_encodes_exact_owner_path_in_prepared_request(path):
         "includeFiles": ["false"],
     }
     assert request.headers["X-Api-Key"] == client.api_key
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

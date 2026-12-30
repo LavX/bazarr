@@ -76,7 +76,9 @@ def valid_sqlite_archive(tmp_path):
 
 @pytest.fixture
 def api_client(monkeypatch):
-    monkeypatch.setitem(settings.auth, "apikey", API_KEY)
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setitem(settings.auth, "type", None)
     monkeypatch.setitem(settings.auth, "username", USERNAME)
     monkeypatch.setitem(settings.auth, "password", PASSWORD_HASH)

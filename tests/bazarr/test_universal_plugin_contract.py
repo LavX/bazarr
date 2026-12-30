@@ -320,7 +320,9 @@ def _make_plugins_client(monkeypatch):
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_plugins, "/api/")
-    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-api-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-api-key")
     return app.test_client(), {"X-API-KEY": "test-api-key"}
 
 
@@ -1160,7 +1162,9 @@ def test_verifier_security_and_edge_regressions(monkeypatch, tmp_path):
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_whisper, "/api")
-    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-key")
+    from conftest import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
     resp = app.test_client().get(
         "/api/whisper/gpu/status", headers={"X-API-KEY": "test-key"}
     )
