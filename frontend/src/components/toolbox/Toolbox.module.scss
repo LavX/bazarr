@@ -17,7 +17,7 @@
   @include mantine.smaller-than(mantine.$mantine-breakpoint-sm) {
     overflow-x: auto;
     flex-wrap: nowrap !important;
-    scrollbar-width: none;
+    scrollbar-width: thin;
 
     // For a band with more buttons than a phone is wide. Held to one row,
     // its groups shrank to their narrowest button and stacked the rest in a

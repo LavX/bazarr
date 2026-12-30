@@ -108,7 +108,7 @@ async function expectTranslationNavigation(
     await screen.findByRole("dialog", { name: "Navigation" });
   }
   const nav = await screen.findByRole("navigation", {
-    name: "Main navigation",
+    name: "Main",
   });
   const translation = within(nav).queryByRole("link", {
     name: "Translation",

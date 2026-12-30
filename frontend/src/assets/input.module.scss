@@ -2,7 +2,8 @@
   .input {
     border-radius: var(--bz-radius-md);
     background: var(--bz-hover-bg);
-    border: 1px solid var(--bz-border-interactive);
+    border: 1px solid var(--bz-border-input, var(--bz-border-interactive));
+    font-size: max(1rem, 1em);
     transition:
       background var(--bz-duration-normal) var(--bz-ease-standard),
       border-color var(--bz-duration-normal) var(--bz-ease-standard);

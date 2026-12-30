@@ -251,13 +251,13 @@ const AppNavbar: FunctionComponent = () => {
             },
           }}
         >
-          <nav aria-label="Main navigation">{content}</nav>
+          <nav aria-label="Main">{content}</nav>
         </Drawer>
       ) : (
         <AppShell.Navbar
           component="nav"
           className={shellStyles.rail}
-          aria-label="Main navigation"
+          aria-label="Main"
         >
           <NavigationRail groups={groups} onOpenJobs={openJobs} />
         </AppShell.Navbar>

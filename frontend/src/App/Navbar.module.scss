@@ -36,7 +36,7 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--bz-text-disabled);
+  color: var(--bz-text-tertiary);
   padding: 0 12px;
   margin-bottom: 6px;
 
@@ -136,11 +136,10 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--bz-text-disabled);
+  color: var(--bz-text-tertiary);
   padding: 0 12px;
   margin-top: 10px;
   margin-bottom: 2px;
-  opacity: 0.7;
 }
 
 .badge {

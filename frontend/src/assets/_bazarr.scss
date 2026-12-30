@@ -29,6 +29,11 @@
 }
 
 :root {
+  color-scheme: light dark;
+  accent-color: light-dark(
+    var(--mantine-color-brand-7),
+    var(--mantine-color-brand-5)
+  );
   @include mantine.dark {
     --mantine-color-body: var(--mantine-color-dark-9);
   }
@@ -47,6 +52,46 @@ samp {
 .mantine-Modal-title,
 th {
   text-wrap: balance;
+}
+
+html {
+  scroll-padding-top: calc(var(--app-shell-header-height, 82px) + 16px);
+}
+
+::selection {
+  background: light-dark(
+    var(--mantine-color-brand-2),
+    var(--mantine-color-brand-5)
+  );
+  color: light-dark(#12121f, #121125);
+}
+
+* {
+  scrollbar-color: var(--bz-scrollbar-thumb, rgba(255, 248, 225, 0.42))
+    transparent;
+  scrollbar-width: thin;
+}
+
+.bz-skip-link {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 10002;
+  padding: 10px 16px;
+  border-radius: var(--bz-radius-sm, 8px);
+  background: var(--bz-action-bg, #e68a00);
+  color: var(--bz-action-fg, #121125);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform 150ms ease;
+
+  &:focus,
+  &:focus-visible {
+    transform: translateY(0);
+    outline: 2px solid var(--bz-focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 // Grain texture overlay (z-index above content, pointer-events:none)
@@ -170,7 +215,9 @@ body::after {
   --bz-border-divider: rgba(255, 255, 255, 0.04);
   --bz-border-card: rgba(255, 255, 255, 0.05);
   --bz-border-interactive: rgba(255, 255, 255, 0.06);
+  --bz-border-input: rgba(255, 255, 255, 0.4);
   --bz-border-hover: rgba(255, 255, 255, 0.07);
+  --bz-scrollbar-thumb: rgba(255, 248, 225, 0.42);
 
   /* Hover tokens */
   --bz-hover-bg: rgba(255, 255, 255, 0.04);
@@ -203,7 +250,9 @@ body::after {
   --bz-border-divider: rgba(0, 0, 0, 0.06);
   --bz-border-card: rgba(0, 0, 0, 0.08);
   --bz-border-interactive: rgba(0, 0, 0, 0.1);
+  --bz-border-input: rgba(18, 18, 31, 0.5);
   --bz-border-hover: rgba(0, 0, 0, 0.12);
+  --bz-scrollbar-thumb: rgba(18, 18, 31, 0.46);
 
   --bz-surface-ground: #f8f9fa;
   --bz-surface-base: #ffffff;
@@ -404,11 +453,59 @@ select optgroup {
 }
 
 .mantine-Menu-label {
-  color: var(--bz-text-disabled);
+  color: var(--bz-text-tertiary);
 }
 
 .mantine-Menu-divider {
   border-color: var(--bz-border-divider);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-mantine-color-scheme="dark"] {
+    --bz-text-tertiary: #d4d5e8;
+    --bz-border-interactive: rgba(255, 255, 255, 0.35);
+    --bz-border-input: rgba(255, 255, 255, 0.65);
+    --bz-scrollbar-thumb: rgba(255, 248, 225, 0.85);
+  }
+
+  :root[data-mantine-color-scheme="light"] {
+    --bz-text-tertiary: #2b3036;
+    --bz-border-interactive: rgba(18, 18, 31, 0.45);
+    --bz-border-input: rgba(18, 18, 31, 0.78);
+    --bz-scrollbar-thumb: rgba(18, 18, 31, 0.85);
+  }
+
+  * {
+    scrollbar-width: auto;
+  }
+}
+
+@media (forced-colors: active) {
+  body::before,
+  body::after {
+    display: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  .bz-skip-link:focus,
+  .bz-skip-link:focus-visible {
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid CanvasText !important;
+  }
+
+  .mantine-AppShell-header {
+    border-bottom: 1px solid CanvasText !important;
+  }
+
+  .mantine-Card-root,
+  .mantine-Paper-root[data-with-border] {
+    border: 1px solid CanvasText;
+  }
 }
 
 // Card reveal entry animation

@@ -204,10 +204,10 @@
 }
 
 .engineCard[data-checked="true"] {
-  border-color: var(--mantine-color-brand-5);
+  border-color: var(--bz-focus-ring);
   background: color-mix(
     in srgb,
-    var(--mantine-color-brand-5) 7%,
+    var(--bz-focus-ring) 7%,
     var(--bz-surface-card)
   );
 }
@@ -226,7 +226,10 @@
   width: 18px;
   height: 18px;
   margin: 2px 0 0;
-  accent-color: var(--mantine-color-brand-5);
+  accent-color: light-dark(
+    var(--mantine-color-brand-7),
+    var(--mantine-color-brand-5)
+  );
   cursor: pointer;
 }
 
@@ -417,6 +420,7 @@
 /* One line with separators where there is room, one fact per line on a phone. */
 .metaItem::before {
   content: ",";
+  content: "," / "";
   margin: 0 6px 0 0;
 }
 

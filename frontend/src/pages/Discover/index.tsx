@@ -682,7 +682,7 @@ export default function Discover() {
       data-density="cinematic"
       data-page={browsingPage ? "home" : "title"}
     >
-      <Title order={1} id="discover-title" className={styles.visuallyHidden}>
+      <Title order={2} id="discover-title" className={styles.visuallyHidden}>
         Discover
       </Title>
 

@@ -1,7 +1,9 @@
-import { FunctionComponent, useState } from "react";
+import { FunctionComponent, useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import { AppShell, Burger, Text } from "@mantine/core";
 import { useWindowEvent } from "@mantine/hooks";
+import { faMagnifyingGlass, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import UniversalSearch from "@/components/UniversalSearch";
 import { useNavbar } from "@/contexts/Navbar";
 import { useRouteItems } from "@/Router";
@@ -62,11 +64,21 @@ const AppHeader: FunctionComponent = () => {
   const subpage = parent?.children?.find(
     (route: CustomRouteObject) => !route.hidden && route.path === parts[2],
   ) as CustomRouteObject | undefined;
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const page = pluginPage?.name
     ? pluginPage.name
     : ["system", "settings"].includes(parts[1]) && subpage?.name
       ? subpage.name
       : section;
+
+  useEffect(() => {
+    document.title = page === "Bazarr+" ? "Bazarr+" : `${page} - Bazarr+`;
+  }, [page]);
+
+  useEffect(() => {
+    setMobileSearchOpen(false);
+  }, [pathname]);
+
   return (
     <AppShell.Header className={styles.appHeader} data-scrolled={scrolled}>
       <div className={styles.headerLayout}>
@@ -80,13 +92,25 @@ const AppHeader: FunctionComponent = () => {
             hiddenFrom="sm"
           />
           <Text
+            component="h1"
             className={styles.pageName}
             title={page === section ? page : `${section} / ${page}`}
           >
             {page}
           </Text>
         </div>
-        <div className={styles.headerSearch}>
+        <button
+          type="button"
+          className={styles.mobileSearchToggle}
+          aria-label={mobileSearchOpen ? "Close search" : "Open search"}
+          aria-expanded={mobileSearchOpen}
+          onClick={() => setMobileSearchOpen((open) => !open)}
+        >
+          <FontAwesomeIcon
+            icon={mobileSearchOpen ? faXmark : faMagnifyingGlass}
+          />
+        </button>
+        <div className={styles.headerSearch} data-open={mobileSearchOpen}>
           <UniversalSearch />
         </div>
       </div>
