@@ -33,6 +33,8 @@ const Toolbox: ToolboxComp = ({
        read as a band of nothing. The horizontal inset is what separates the
        controls from the table edges; the vertical is not carrying anything. */
     <Group
+      role="toolbar"
+      aria-label="Page toolbar"
       py={6}
       px={12}
       justify="space-between"

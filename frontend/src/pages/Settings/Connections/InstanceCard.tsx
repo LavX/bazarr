@@ -12,7 +12,6 @@ import {
   ThemeIcon,
   Tooltip,
 } from "@mantine/core";
-import { useClipboard } from "@mantine/hooks";
 import {
   faCircleCheck,
   faCircleInfo,
@@ -30,6 +29,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useTestArrInstanceById, useUpdateArrInstance } from "@/apis/hooks";
 import type { ArrInstance } from "@/apis/raw/arrInstances";
+import { useCopyText } from "@/utilities/clipboard";
 import { ARR_META, buildHostUrl, buildWebhookUrl } from "./meta";
 import styles from "./Connections.module.scss";
 
@@ -53,7 +53,7 @@ const InstanceCard: FunctionComponent<Props> = ({
 }) => {
   const update = useUpdateArrInstance();
   const test = useTestArrInstanceById();
-  const clipboard = useClipboard({ timeout: 1500 });
+  const clipboard = useCopyText(1500);
 
   const meta = ARR_META[instance.kind];
   const host = buildHostUrl(instance);
@@ -183,7 +183,12 @@ const InstanceCard: FunctionComponent<Props> = ({
                   multiline
                   withArrow
                 >
-                  <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+                  <Text
+                    size="xs"
+                    c="dimmed"
+                    tabIndex={0}
+                    style={{ whiteSpace: "nowrap" }}
+                  >
                     <FontAwesomeIcon icon={faPlugCircleBolt} /> Webhook
                   </Text>
                 </Tooltip>
@@ -206,13 +211,26 @@ const InstanceCard: FunctionComponent<Props> = ({
                     variant="subtle"
                     color="gray"
                     aria-label="Copy webhook URL"
-                    onClick={() => clipboard.copy(webhookUrl)}
+                    onClick={() => void clipboard.copy(webhookUrl)}
                   >
                     <FontAwesomeIcon
                       icon={clipboard.copied ? faCircleCheck : faCopy}
                     />
                   </ActionIcon>
                 </Tooltip>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  style={{
+                    position: "absolute",
+                    width: 1,
+                    height: 1,
+                    overflow: "hidden",
+                    clipPath: "inset(50%)",
+                  }}
+                >
+                  {clipboard.statusMessage}
+                </span>
               </Group>
             )}
             {status && (
@@ -221,7 +239,14 @@ const InstanceCard: FunctionComponent<Props> = ({
                 <Text size="xs">{status.label}</Text>
                 {status.hint && (
                   <Tooltip label={status.hint} w={300} multiline withArrow>
-                    <FontAwesomeIcon icon={faCircleInfo} />
+                    <span
+                      tabIndex={0}
+                      role="img"
+                      aria-label={status.hint}
+                      style={{ display: "inline-flex", alignItems: "center" }}
+                    >
+                      <FontAwesomeIcon icon={faCircleInfo} />
+                    </span>
                   </Tooltip>
                 )}
                 <ActionIcon

@@ -100,17 +100,19 @@ export default function SubtitleEditor() {
   return (
     <Stack gap="sm" style={{ height: "100%", padding: "0" }}>
       <Group justify="space-between" px="md" pt="xs">
-        <Breadcrumbs>
-          <Anchor component={Link} to={listPath}>
-            {listLabel}
-          </Anchor>
-          {data.mediaTitle && detailPath && (
-            <Anchor component={Link} to={detailPath}>
-              {data.mediaTitle}
+        <nav aria-label="Breadcrumb">
+          <Breadcrumbs>
+            <Anchor component={Link} to={listPath}>
+              {listLabel}
             </Anchor>
-          )}
-          <Text>Subtitle Viewer</Text>
-        </Breadcrumbs>
+            {data.mediaTitle && detailPath && (
+              <Anchor component={Link} to={detailPath}>
+                {data.mediaTitle}
+              </Anchor>
+            )}
+            <Text aria-current="page">Subtitle Viewer</Text>
+          </Breadcrumbs>
+        </nav>
         <Group gap="xs">
           {data.source === "embedded" && (
             <Badge variant="light" color="teal" size="sm">

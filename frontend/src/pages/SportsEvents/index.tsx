@@ -271,7 +271,7 @@ const SportsEventsView: FunctionComponent = () => {
           <Anchor component={Link} to="/sports" size="sm">
             Sports
           </Anchor>
-          <Text size="sm" c="var(--bz-text-primary)">
+          <Text size="sm" c="var(--bz-text-primary)" aria-current="page">
             {league?.title ?? "Loading..."}
           </Text>
         </Breadcrumbs>

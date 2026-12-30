@@ -173,7 +173,7 @@ const App: FunctionComponent = () => {
           background: "var(--bz-surface-ground, #121125)",
         }}
       >
-        <Stack align="center" gap="lg">
+        <Stack align="center" gap="lg" role="status" aria-live="polite">
           <img
             src={logoSrc}
             alt="Bazarr+"

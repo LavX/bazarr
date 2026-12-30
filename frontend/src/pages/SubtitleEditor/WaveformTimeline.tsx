@@ -455,6 +455,8 @@ export default function WaveformTimeline({
       />
       {loading && (
         <div
+          role="status"
+          aria-live="polite"
           style={{
             position: "absolute",
             top: 0,
@@ -471,6 +473,8 @@ export default function WaveformTimeline({
           }}
         >
           <div
+            className="bz-waveform-spinner"
+            aria-hidden="true"
             style={{
               width: 24,
               height: 24,
@@ -489,7 +493,7 @@ export default function WaveformTimeline({
                 }...`
               : "Loading waveform, please wait..."}
           </div>
-          <style>{`@keyframes waveform-spin { to { transform: rotate(360deg); } }`}</style>
+          <style>{`@keyframes waveform-spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .bz-waveform-spinner { animation: none !important; } }`}</style>
         </div>
       )}
       {waveformError && !loading && (

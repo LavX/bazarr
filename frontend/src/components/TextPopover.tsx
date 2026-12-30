@@ -22,7 +22,7 @@ const TextPopover: FunctionComponent<TextPopoverProps> = ({
       label={text}
       {...tooltip}
       style={{ textWrap: "wrap" }}
-      events={{ hover: true, focus: false, touch: true }}
+      events={{ hover: true, focus: true, touch: true }}
     >
       <div>{children}</div>
     </Tooltip>

@@ -21,6 +21,7 @@ import {
   usePlexAutopulseConfigQuery,
 } from "@/apis/hooks/plex";
 import { QueryKeys } from "@/apis/queries/keys";
+import { copyText } from "@/utilities/clipboard";
 import styles from "@/pages/Settings/Plex/AutopulseSelector.module.scss";
 
 // Bazarr holds no Plex token. The server says so with a 409 and this code, not
@@ -157,6 +158,7 @@ const AutopulseSelector: FunctionComponent<AutopulseSelectorProps> = (
               <ActionIcon
                 variant="subtle"
                 size="sm"
+                aria-label="Copy configuration"
                 onClick={async () => {
                   const yamlContent = configData?.config_yaml;
 
@@ -169,24 +171,14 @@ const AutopulseSelector: FunctionComponent<AutopulseSelectorProps> = (
                     return;
                   }
 
-                  if (!window.isSecureContext) {
-                    notifications.show({
-                      title: "Cannot Copy",
-                      message:
-                        "Clipboard access requires a secure context (HTTPS or http://localhost). Please copy manually from the code block below.",
-                      color: "yellow",
-                    });
-                    return;
-                  }
-
-                  try {
-                    await navigator.clipboard.writeText(yamlContent);
+                  const ok = await copyText(yamlContent);
+                  if (ok) {
                     notifications.show({
                       title: "Copied!",
                       message: "Autopulse configuration copied to clipboard",
                       color: "green",
                     });
-                  } catch {
+                  } else {
                     notifications.show({
                       title: "Copy Failed",
                       message:

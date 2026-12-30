@@ -165,17 +165,22 @@ const KeysPanel: FunctionComponent = () => {
           </Button>
         </Group>
 
-        <Table.ScrollContainer minWidth={760}>
+        <Table.ScrollContainer
+          minWidth={760}
+          role="region"
+          aria-label="API keys"
+          tabIndex={0}
+        >
           <Table verticalSpacing="sm">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Prefix</Table.Th>
-                <Table.Th>Tier</Table.Th>
-                <Table.Th>Usage</Table.Th>
-                <Table.Th>Last used</Table.Th>
-                <Table.Th>Enabled</Table.Th>
-                <Table.Th />
+                <Table.Th scope="col">Name</Table.Th>
+                <Table.Th scope="col">Prefix</Table.Th>
+                <Table.Th scope="col">Tier</Table.Th>
+                <Table.Th scope="col">Usage</Table.Th>
+                <Table.Th scope="col">Last used</Table.Th>
+                <Table.Th scope="col">Enabled</Table.Th>
+                <Table.Th scope="col" aria-label="Actions" />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>

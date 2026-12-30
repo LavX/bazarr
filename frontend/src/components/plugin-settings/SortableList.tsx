@@ -4,6 +4,7 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { ActionIcon, Group } from "@mantine/core";
 import {
@@ -188,6 +189,7 @@ function SortableList<T>({
   renderDetail,
 }: SortableListProps<T>) {
   const ids = items.map(getId);
+  const [announcement, setAnnouncement] = useState("");
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, {
@@ -199,9 +201,15 @@ function SortableList<T>({
       if (to < 0 || to >= ids.length || from === to) {
         return;
       }
+      const movedItem = items[from];
+      if (movedItem !== undefined) {
+        setAnnouncement(
+          `Moved ${getName(movedItem)} to position ${to + 1} of ${ids.length}`,
+        );
+      }
       onReorder(arrayMove(ids, from, to), { id: ids[from], index: to });
     },
-    [ids, onReorder],
+    [ids, items, getName, onReorder],
   );
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -218,6 +226,19 @@ function SortableList<T>({
       autoScroll={{ threshold: { x: 0, y: 0.2 } }}
       onDragEnd={handleDragEnd}
     >
+      <span
+        role="status"
+        aria-atomic="true"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          overflow: "hidden",
+          clipPath: "inset(50%)",
+        }}
+      >
+        {announcement}
+      </span>
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         <div role="list" style={{ display: "grid", gap: 8 }}>
           {items.map((item, index) => (

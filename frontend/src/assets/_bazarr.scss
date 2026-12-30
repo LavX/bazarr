@@ -545,16 +545,26 @@ select optgroup {
   }
 }
 
-// Reduced motion support
+// Reduced motion support: disable spatial/entry animations, smooth scrolling,
+// and view-transition movement without stripping harmless opacity/color feedback.
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .mantine-Card-root,
+  .mantine-Stack-root > .mantine-Card-root,
+  .mantine-Stack-root > .mantine-Paper-root[data-with-border],
+  .mantine-SimpleGrid-root > .mantine-Card-root,
+  .mantine-SimpleGrid-root > .mantine-Paper-root[data-with-border] {
+    animation: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
     animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 
   body::after {

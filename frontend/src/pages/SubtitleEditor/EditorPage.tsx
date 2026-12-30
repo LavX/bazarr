@@ -2274,115 +2274,118 @@ export default function EditorPage() {
       ))}
       {/* Breadcrumb + badges */}
       <Group justify="space-between" px="md" pt="xs" pb={4}>
-        <Breadcrumbs>
-          <Anchor component={Link} to={listPath}>
-            {listLabel}
-          </Anchor>
-          {data?.mediaTitle &&
-            (detailPath ? (
-              <Anchor component={Link} to={detailPath}>
-                {data.mediaTitle}
-              </Anchor>
-            ) : (
-              <Text>{data.mediaTitle}</Text>
-            ))}
-          {data?.episodeTitle && <Text>{data.episodeTitle}</Text>}
-          <Menu
-            shadow="md"
-            width={260}
-            position="bottom-start"
-            withinPortal
-            disabled={isReloading}
-          >
-            <Menu.Target>
-              <Anchor
-                component="button"
-                type="button"
-                style={{
-                  cursor: "pointer",
-                  fontSize: "inherit",
-                  fontFamily: "inherit",
-                }}
-              >
-                {(() => {
-                  const sub = fromEmbedded
-                    ? undefined
-                    : availableSubtitles.find((s) => s.language === language);
-                  if (sub) {
+        <nav aria-label="Breadcrumb">
+          <Breadcrumbs>
+            <Anchor component={Link} to={listPath}>
+              {listLabel}
+            </Anchor>
+            {data?.mediaTitle &&
+              (detailPath ? (
+                <Anchor component={Link} to={detailPath}>
+                  {data.mediaTitle}
+                </Anchor>
+              ) : (
+                <Text>{data.mediaTitle}</Text>
+              ))}
+            {data?.episodeTitle && <Text>{data.episodeTitle}</Text>}
+            <Menu
+              shadow="md"
+              width={260}
+              position="bottom-start"
+              withinPortal
+              disabled={isReloading}
+            >
+              <Menu.Target>
+                <Anchor
+                  component="button"
+                  type="button"
+                  aria-current="page"
+                  style={{
+                    cursor: "pointer",
+                    fontSize: "inherit",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  {(() => {
+                    const sub = fromEmbedded
+                      ? undefined
+                      : availableSubtitles.find((s) => s.language === language);
+                    if (sub) {
+                      const name =
+                        (serverLanguages ?? []).find(
+                          (l) => l.code2 === sub.language.split(":")[0],
+                        )?.name ?? sub.language;
+                      const mod = sub.language.includes(":")
+                        ? ` (${sub.language.split(":")[1].toUpperCase()})`
+                        : "";
+                      return `${name}${mod} [${sub.format}]`;
+                    }
                     const name =
                       (serverLanguages ?? []).find(
-                        (l) => l.code2 === sub.language.split(":")[0],
-                      )?.name ?? sub.language;
-                    const mod = sub.language.includes(":")
-                      ? ` (${sub.language.split(":")[1].toUpperCase()})`
-                      : "";
-                    return `${name}${mod} [${sub.format}]`;
-                  }
-                  const name =
-                    (serverLanguages ?? []).find(
-                      (l) => l.code2 === language?.split(":")[0],
-                    )?.name ?? language;
-                  if (fromEmbedded && isNewSubtitle) {
-                    return `${name} (embedded track)`;
-                  }
-                  return isNewSubtitle ? `${name} (new)` : name;
-                })()}
-                {" \u25BE"}
-              </Anchor>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Label>Existing subtitles</Menu.Label>
-              {availableSubtitles.map((s) => {
-                const langName =
-                  (serverLanguages ?? []).find(
-                    (l) => l.code2 === s.language.split(":")[0],
-                  )?.name ?? s.language;
-                const modifier = s.language.includes(":")
-                  ? ` (${s.language.split(":")[1].toUpperCase()})`
-                  : "";
-                return (
-                  <Menu.Item
-                    key={s.language}
-                    onClick={() => switchToLanguage(s.language)}
-                    style={
-                      s.language === language && !fromEmbedded
-                        ? { background: "rgba(230,138,0,0.12)" }
-                        : undefined
+                        (l) => l.code2 === language?.split(":")[0],
+                      )?.name ?? language;
+                    if (fromEmbedded && isNewSubtitle) {
+                      return `${name} (embedded track)`;
                     }
-                  >
-                    {langName}
-                    {modifier} [{s.format}]
-                  </Menu.Item>
-                );
-              })}
-              {availableSubtitles.length === 0 && (
-                <Menu.Item disabled>No subtitles found</Menu.Item>
-              )}
-              {mediaType !== "source" && (
-                <>
-                  <Menu.Divider />
-                  <Menu.Label>Create new</Menu.Label>
-                  {languageOptions
-                    .filter(
-                      (opt) =>
-                        !availableSubtitles.some(
-                          (s) => s.language === opt.value,
-                        ) && opt.value !== language,
-                    )
-                    .slice(0, 20)
-                    .map((opt) => (
-                      <Menu.Item
-                        key={opt.value}
-                        onClick={() => switchToLanguage(opt.value)}
-                      >
-                        {opt.label}
-                      </Menu.Item>
-                    ))}
-                </>
-              )}
-            </Menu.Dropdown>
-          </Menu>
-        </Breadcrumbs>
+                    return isNewSubtitle ? `${name} (new)` : name;
+                  })()}
+                  {" \u25BE"}
+                </Anchor>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Label>Existing subtitles</Menu.Label>
+                {availableSubtitles.map((s) => {
+                  const langName =
+                    (serverLanguages ?? []).find(
+                      (l) => l.code2 === s.language.split(":")[0],
+                    )?.name ?? s.language;
+                  const modifier = s.language.includes(":")
+                    ? ` (${s.language.split(":")[1].toUpperCase()})`
+                    : "";
+                  return (
+                    <Menu.Item
+                      key={s.language}
+                      onClick={() => switchToLanguage(s.language)}
+                      style={
+                        s.language === language && !fromEmbedded
+                          ? { background: "rgba(230,138,0,0.12)" }
+                          : undefined
+                      }
+                    >
+                      {langName}
+                      {modifier} [{s.format}]
+                    </Menu.Item>
+                  );
+                })}
+                {availableSubtitles.length === 0 && (
+                  <Menu.Item disabled>No subtitles found</Menu.Item>
+                )}
+                {mediaType !== "source" && (
+                  <>
+                    <Menu.Divider />
+                    <Menu.Label>Create new</Menu.Label>
+                    {languageOptions
+                      .filter(
+                        (opt) =>
+                          !availableSubtitles.some(
+                            (s) => s.language === opt.value,
+                          ) && opt.value !== language,
+                      )
+                      .slice(0, 20)
+                      .map((opt) => (
+                        <Menu.Item
+                          key={opt.value}
+                          onClick={() => switchToLanguage(opt.value)}
+                        >
+                          {opt.label}
+                        </Menu.Item>
+                      ))}
+                  </>
+                )}
+              </Menu.Dropdown>
+            </Menu>
+          </Breadcrumbs>
+        </nav>
         <Group gap="xs">
           {isNewSubtitle && fromEmbedded && (
             <Badge

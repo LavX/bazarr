@@ -1,9 +1,21 @@
 /* eslint-disable camelcase */
 import { FunctionComponent, useCallback, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Anchor, Badge, Checkbox, Container, Group, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Anchor,
+  Badge,
+  Checkbox,
+  Container,
+  Group,
+  Menu,
+  Text,
+} from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { faSearch } from "@fortawesome/free-solid-svg-icons";
+import {
+  faEllipsisVertical,
+  faSearch,
+} from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
@@ -79,31 +91,61 @@ const MissingLanguages: FunctionComponent<{ row: SportsWantedRow }> = ({
   return (
     <Group gap="sm">
       {row.missing_subtitles.map((item, idx) => (
-        <Badge
-          color={action.isPending ? "gray" : undefined}
-          leftSection={<FontAwesomeIcon icon={faSearch} />}
-          key={BuildKey(idx, item.code2)}
-          style={{ cursor: "pointer" }}
-          onClick={() =>
-            row.origin === "source"
-              ? manual(item)
-              : action.mutate({
-                  path: `/events/${row.id}/automatic`,
-                  owner: row.arr_instance_id,
-                  // The full key, not the bare code. The automatic path matches
-                  // this against the profile's missing list, which stores the
-                  // variant ("hu:hi"), so a bare "hu" is refused as no eligible
-                  // language and the click downloads nothing.
-                  language: buildSubtitleLanguageKey(item),
-                })
-          }
-          onContextMenu={(event) => {
-            event.preventDefault();
-            manual(item);
-          }}
-        >
-          <Language.Text value={item}></Language.Text>
-        </Badge>
+        <Group key={BuildKey(idx, item.code2)} gap={2} wrap="nowrap">
+          <Badge
+            component="button"
+            type="button"
+            color={action.isPending ? "gray" : undefined}
+            leftSection={<FontAwesomeIcon icon={faSearch} />}
+            style={{ cursor: "pointer" }}
+            aria-label={
+              row.origin === "source"
+                ? `Manual search for ${item.name} subtitle`
+                : `Automatic search for ${item.name} subtitle`
+            }
+            onClick={() =>
+              row.origin === "source"
+                ? manual(item)
+                : action.mutate({
+                    path: `/events/${row.id}/automatic`,
+                    owner: row.arr_instance_id,
+                    // The full key, not the bare code. The automatic path matches
+                    // this against the profile's missing list, which stores the
+                    // variant ("hu:hi"), so a bare "hu" is refused as no eligible
+                    // language and the click downloads nothing.
+                    language: buildSubtitleLanguageKey(item),
+                  })
+            }
+            onContextMenu={(event) => {
+              event.preventDefault();
+              manual(item);
+            }}
+          >
+            <Language.Text value={item}></Language.Text>
+          </Badge>
+          {row.origin !== "source" && (
+            <Menu withinPortal position="bottom-end">
+              <Menu.Target>
+                <ActionIcon
+                  size="xs"
+                  variant="subtle"
+                  color="gray"
+                  aria-label={`More search options for ${item.name}`}
+                >
+                  <FontAwesomeIcon icon={faEllipsisVertical} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  leftSection={<FontAwesomeIcon icon={faSearch} />}
+                  onClick={() => manual(item)}
+                >
+                  Manual search
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          )}
+        </Group>
       ))}
     </Group>
   );

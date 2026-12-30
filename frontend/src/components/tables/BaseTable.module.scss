@@ -1,7 +1,59 @@
 .container {
+  position: relative;
   display: block;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background:
+    linear-gradient(to right, var(--bz-surface-base) 30%, transparent) left
+      center,
+    linear-gradient(to left, var(--bz-surface-base) 30%, transparent) right
+      center,
+    radial-gradient(
+        farthest-side at 0 50%,
+        rgba(0, 0, 0, 0.25),
+        rgba(0, 0, 0, 0)
+      )
+      left center,
+    radial-gradient(
+        farthest-side at 100% 50%,
+        rgba(0, 0, 0, 0.25),
+        rgba(0, 0, 0, 0)
+      )
+      right center;
+  background-repeat: no-repeat;
+  background-size:
+    36px 100%,
+    36px 100%,
+    14px 100%,
+    14px 100%;
+  background-attachment: local, local, scroll, scroll;
+
+  &:focus-visible {
+    outline: 2px solid var(--bz-focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--bz-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--bz-focus-ring);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
 }
 
 .table {

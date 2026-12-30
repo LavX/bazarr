@@ -637,7 +637,9 @@ export function SourceMovieDetailView() {
           <Anchor component={Link} to="/movies" size="sm">
             Movies
           </Anchor>
-          <Text size="sm">{item?.title ?? "Loading..."}</Text>
+          <Text size="sm" aria-current="page">
+            {item?.title ?? "Loading..."}
+          </Text>
         </Breadcrumbs>
       </nav>
       <QueryOverlay result={query}>
@@ -744,7 +746,9 @@ export function SourceSeriesDetailView() {
           <Anchor component={Link} to="/series" size="sm">
             Series
           </Anchor>
-          <Text size="sm">{item?.title ?? "Loading..."}</Text>
+          <Text size="sm" aria-current="page">
+            {item?.title ?? "Loading..."}
+          </Text>
         </Breadcrumbs>
       </nav>
       <QueryOverlay result={query}>
@@ -968,7 +972,7 @@ export function SourceLeagueDetailView() {
           <Anchor component={Link} to="/sports" size="sm">
             Sports
           </Anchor>
-          <Text size="sm">
+          <Text size="sm" aria-current="page">
             {item?.title ?? (unavailable ? "League unavailable" : "Loading...")}
           </Text>
         </Breadcrumbs>

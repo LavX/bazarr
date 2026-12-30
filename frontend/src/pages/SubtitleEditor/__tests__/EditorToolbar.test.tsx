@@ -117,4 +117,26 @@ describe("EditorToolbar and the translation gate", () => {
     await user.click(icon);
     expect(onAction).not.toHaveBeenCalled();
   });
+
+  it("uses roving tabindex with arrow keys across toolbar buttons", async () => {
+    const user = userEvent.setup();
+    status({ available: true, reason: "" });
+    await renderToolbar(vi.fn());
+
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    const uploadBtn = screen.getByRole("button", { name: "Upload" });
+
+    expect(saveBtn).toHaveAttribute("tabindex", "0");
+    expect(uploadBtn).toHaveAttribute("tabindex", "-1");
+
+    saveBtn.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(uploadBtn).toHaveFocus();
+    expect(uploadBtn).toHaveAttribute("tabindex", "0");
+    expect(saveBtn).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{Home}");
+    expect(saveBtn).toHaveFocus();
+    expect(saveBtn).toHaveAttribute("tabindex", "0");
+  });
 });

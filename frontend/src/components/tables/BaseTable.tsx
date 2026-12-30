@@ -1,5 +1,5 @@
-import React, { ReactNode, useMemo } from "react";
-import { Box, Skeleton, Table, Text } from "@mantine/core";
+import React, { ReactNode, useMemo, useState } from "react";
+import { Box, Skeleton, Table, Text, UnstyledButton } from "@mantine/core";
 import {
   flexRender,
   Header,
@@ -18,6 +18,7 @@ export type BaseTableProps<T extends object> = {
 };
 
 export interface TableStyleProps<T extends object> {
+  ariaLabel?: string;
   emptyText?: string;
   striped?: boolean;
   placeholder?: number;
@@ -27,18 +28,72 @@ export interface TableStyleProps<T extends object> {
   rowRenderer?: (row: Row<T>) => Nullable<React.JSX.Element>;
 }
 
-function DefaultHeaderRenderer<T extends object>(
+function sortAnnouncementLabel<T extends object>(
+  header: Header<T, unknown>,
+  nextDir: "asc" | "desc" | false,
+): string {
+  const columnLabel =
+    typeof header.column.columnDef.header === "string" &&
+    header.column.columnDef.header.trim()
+      ? header.column.columnDef.header.trim()
+      : header.column.id;
+  if (nextDir === "asc") return `Sorted by ${columnLabel}, ascending`;
+  if (nextDir === "desc") return `Sorted by ${columnLabel}, descending`;
+  return `Cleared sorting on ${columnLabel}`;
+}
+
+function renderDefaultHeaders<T extends object>(
   headers: Header<T, unknown>[],
+  tableSupportsSorting: boolean,
+  onSortAnnounce: (message: string) => void,
 ): React.JSX.Element[] {
-  return headers.map((header) => (
-    <Table.Th
-      className={header.column.columnDef.meta?.className}
-      style={{ whiteSpace: "nowrap" }}
-      key={header.id}
-    >
-      {flexRender(header.column.columnDef.header, header.getContext())}
-    </Table.Th>
-  ));
+  return headers.map((header) => {
+    const canSort = tableSupportsSorting && header.column.getCanSort();
+    const sorted = header.column.getIsSorted();
+    const ariaSort = canSort
+      ? sorted === "asc"
+        ? "ascending"
+        : sorted === "desc"
+          ? "descending"
+          : "none"
+      : undefined;
+
+    const content = flexRender(
+      header.column.columnDef.header,
+      header.getContext(),
+    );
+
+    return (
+      <Table.Th
+        scope="col"
+        aria-sort={ariaSort}
+        className={header.column.columnDef.meta?.className}
+        style={{ whiteSpace: "nowrap" }}
+        key={header.id}
+      >
+        {canSort && content ? (
+          <UnstyledButton
+            type="button"
+            className={styles.sortButton}
+            onClick={(event) => {
+              const nextDir = header.column.getNextSortingOrder();
+              header.column.getToggleSortingHandler()?.(event);
+              onSortAnnounce(sortAnnouncementLabel(header, nextDir));
+            }}
+          >
+            <span>{content}</span>
+            {sorted && (
+              <span aria-hidden="true">
+                {sorted === "asc" ? "\u25B2" : "\u25BC"}
+              </span>
+            )}
+          </UnstyledButton>
+        ) : (
+          content
+        )}
+      </Table.Th>
+    );
+  });
 }
 
 function DefaultRowRenderer<T extends object>(
@@ -60,8 +115,9 @@ function DefaultRowRenderer<T extends object>(
 
 export default function BaseTable<T extends object>(props: BaseTableProps<T>) {
   const { instance, tableStyles, className } = props;
+  const [sortStatus, setSortStatus] = useState("");
 
-  const headersRenderer = tableStyles?.headersRenderer ?? DefaultHeaderRenderer;
+  const customHeadersRenderer = tableStyles?.headersRenderer;
   const rowRenderer = tableStyles?.rowRenderer ?? DefaultRowRenderer;
 
   const colCount = useMemo(() => {
@@ -105,13 +161,47 @@ export default function BaseTable<T extends object>(props: BaseTableProps<T>) {
     });
   }
 
+  const tableSupportsSorting = Boolean(
+    instance.options.getSortedRowModel || instance.options.manualSorting,
+  );
+
   return (
-    <Box className={styles.container}>
-      <Table className={clsx(styles.table, className)}>
+    <Box
+      className={styles.container}
+      role="region"
+      aria-label={tableStyles?.ariaLabel ?? "Data table"}
+      tabIndex={0}
+    >
+      {tableSupportsSorting && (
+        <span
+          role={sortStatus ? "status" : undefined}
+          aria-live="polite"
+          aria-atomic="true"
+          style={{
+            position: "absolute",
+            width: 1,
+            height: 1,
+            overflow: "hidden",
+            clipPath: "inset(50%)",
+          }}
+        >
+          {sortStatus}
+        </span>
+      )}
+      <Table
+        className={clsx(styles.table, className)}
+        aria-busy={isLoading || undefined}
+      >
         <Table.Thead hidden={tableStyles?.hideHeader}>
           {instance.getHeaderGroups().map((headerGroup) => (
             <Table.Tr key={headerGroup.id}>
-              {headersRenderer(headerGroup.headers)}
+              {customHeadersRenderer
+                ? customHeadersRenderer(headerGroup.headers)
+                : renderDefaultHeaders(
+                    headerGroup.headers,
+                    tableSupportsSorting,
+                    setSortStatus,
+                  )}
             </Table.Tr>
           ))}
         </Table.Thead>
