@@ -469,3 +469,38 @@ def test_dummy_pbkdf2_runs_for_unknown_disabled_key_only_and_legacy_md5_users(
     seen_hashes.clear()
     assert auth_store.authenticate_password("md5_u", "wrong-guess") == (None, False)
     assert seen_hashes == [md5_hash, dummy_hash]
+
+
+def test_enable_signin_establishes_form_session_immediately(monkeypatch, tmp_path):
+    """Turning on sign-in during onboarding keeps the browser signed in."""
+    from app import config as app_config
+
+    _app, client, _admin_id, admin_key = _setup(monkeypatch, tmp_path, auth_type=None)
+
+    def _apply_save(items):
+        for key, vals in items:
+            if key == "settings-auth-type":
+                app_config.settings.auth.type = vals[0]
+
+    monkeypatch.setattr(app_config, "save_settings", _apply_save)
+
+    resp = client.post(
+        "/api/system/account?action=enable_signin",
+        data={"username": "laszlo", "password": "OnboardingAdmin#1"},
+    )
+    assert resp.status_code == 204
+    assert app_config.settings.auth.type == "form"
+
+    # UI shell stays authenticated via the newly stamped session cookie
+    # without redirecting to /login.
+    shell = client.get("/")
+    assert shell.status_code == 200
+    assert '"username": "laszlo"' in shell.get_data(as_text=True)
+
+    # Subsequent session check succeeds with the user's API key.
+    sess = client.get("/api/system/session", headers={"X-API-KEY": admin_key})
+    assert sess.status_code == 200
+    body = sess.get_json()
+    assert body["authenticated"] is True
+    assert body["user"]["username"] == "laszlo"
+    assert "admin" in body["permissions"]

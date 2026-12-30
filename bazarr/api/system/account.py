@@ -22,6 +22,7 @@ from app.auth.ratelimit import login_rate_limiter
 from app.auth.session import session_user_id
 from app.auth.store import (
     authenticate_password,
+    bootstrap_principal,
     bump_user_epoch,
     lookup_user_by_username,
     record_last_login,
@@ -187,6 +188,15 @@ class SystemAccount(Resource):
                 if exc.code:
                     payload["code"] = exc.code
                 return payload, exc.status_code
+            with between_saves() as generation:
+                principal = bootstrap_principal(via="session")
+            if principal is not None and generation is not None:
+                establish_session(
+                    generation,
+                    user_id=principal.user_id,
+                    auth_epoch=principal.auth_epoch,
+                )
+                record_last_login(principal.user_id)
             return "", 204
 
         if settings.auth.type not in ["form", "basic"]:

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Users and Roles in Bazarr+: permissions, per-user API keys, and recovery</title>
+  <meta name="description" content="Configure multi-user accounts and custom roles in Bazarr+, share Discover without exposing your library, issue per-user API keys, and recover from administrator lock-out.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/guides/users-and-roles.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Users and Roles in Bazarr+">
+  <meta property="og:description" content="Configure multi-user accounts and custom roles in Bazarr+, share Discover without exposing your library, issue per-user API keys, and recover from administrator lock-out.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/guides/users-and-roles.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bazarr+ Users and Roles settings">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Users and Roles in Bazarr+">
+  <meta name="twitter:description" content="Configure multi-user accounts and custom roles in Bazarr+, share Discover without exposing your library, issue per-user API keys, and recover from administrator lock-out.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Guides",
+        "item": "https://lavx.github.io/bazarr/guides/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Users and Roles",
+        "item": "https://lavx.github.io/bazarr/guides/users-and-roles.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Users and Roles",
+    "description": "Configure multi-user accounts, six granular permissions, seeded and custom roles, per-user API keys, and lock-out recovery in Bazarr+.",
+    "url": "https://lavx.github.io/bazarr/guides/users-and-roles.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="./" aria-current="page">Guides</a></li>
+        <li><a href="../plugins/">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Users and Roles</li>
+      </ol>
+    </nav>
+
+    <article class="guide-article">
+      <h1>Users and Roles</h1>
+      <p class="guide-intro">Share Bazarr+ safely across a household, a friend group, or automation scripts. Each user gets an independent account, a role built from six permissions, and their own API key enforced across every HTTP route and real-time event.</p>
+
+      <h2 id="single-user">Single-user installs: nothing changes without a login</h2>
+      <p>If your install runs without sign-in on a private network, upgrading changes nothing about how you use Bazarr+. On first boot, Bazarr+ imports your existing administrator credentials and API key into the database as the bootstrap administrator account. Every request continues running as that administrator, and your existing <code>auth.apikey</code> keeps working with Sonarr, Radarr, Sportarr, and custom scripts.</p>
+
+      <h2 id="enabling-signin">Turning sign-in on</h2>
+      <p>Adding additional users requires sign-in so each person receives their own session and role. You can turn sign-in on in two places:</p>
+      <ul>
+        <li><strong>First-run setup wizard:</strong> The <strong>Your admin account</strong> step lets you choose a username and password with sign-in enabled by default, or select <strong>Skip, this is a trusted network</strong> to keep sign-in off.</li>
+        <li><strong>Existing installs:</strong> Open <strong>Settings &gt; Users</strong> and click <strong>Turn on sign-in</strong>. Enter a password for your bootstrap administrator account and save. Form sign-in activates immediately without restarting the container and keeps your current browser session signed in.</li>
+      </ul>
+      <p>Once sign-in is on, user and password management lives under <strong>Settings &gt; Users</strong> and your personal password and API key live under <strong>Account</strong>.</p>
+
+      <h2 id="permissions">The six permissions</h2>
+      <p>Every role is a subset of six permissions. Higher permissions automatically include what they depend on:</p>
+      <ul>
+        <li><code>discover.search</code>: Search any title in Discover, preview subtitle candidates, and download subtitles directly to your device without viewing the host media library.</li>
+        <li><code>library.read</code>: Browse Series, Movies, Sports, Wanted, History, Blacklist, and read-only subtitle previews, plus receive library real-time updates.</li>
+        <li><code>subtitles.write</code>: Download, upload, sync, edit, delete, blacklist, or run subtitle tools against library items (implies <code>library.read</code>).</li>
+        <li><code>subtitles.translate</code>: Run single-file or bulk AI translation jobs on library subtitles (implies <code>subtitles.write</code> and <code>library.read</code>).</li>
+        <li><code>library.manage</code>: Assign language profiles, edit item metadata overrides, run bulk operations, and manage library jobs (implies <code>subtitles.write</code> and <code>library.read</code>).</li>
+        <li><code>admin</code>: Full access to Settings, Connections, Users and Roles, Plugin Hub, Subtitle Hub, Distribution Hub, Backups, System Tasks, and restart or shutdown controls (implies all permissions).</li>
+      </ul>
+
+      <h2 id="seeded-roles">Seeded roles and a three-user example</h2>
+      <p>Fresh installs seed four roles. <strong>Administrator</strong> is built-in and locked; <strong>Searcher</strong>, <strong>Viewer</strong>, and <strong>Librarian</strong> can be edited or deleted if unused:</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Permissions</th>
+            <th>Typical user</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Administrator</strong> (built-in)</td>
+            <td>All six permissions</td>
+            <td>Server owner managing connections, plugins, settings, and accounts</td>
+          </tr>
+          <tr>
+            <td><strong>Searcher</strong></td>
+            <td><code>discover.search</code></td>
+            <td>Friend or household member using Discover as a shared subtitle aggregator</td>
+          </tr>
+          <tr>
+            <td><strong>Viewer</strong></td>
+            <td><code>discover.search</code>, <code>library.read</code></td>
+            <td>Read-only household member checking what subtitles exist or previewing text</td>
+          </tr>
+          <tr>
+            <td><strong>Librarian</strong></td>
+            <td><code>discover.search</code>, <code>library.read</code>, <code>subtitles.write</code></td>
+            <td>Trusted helper fixing out-of-sync or missing subtitles without touching settings</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Worked example: a three-user setup</h3>
+      <ol class="steps">
+        <li><strong>Alex (Administrator):</strong> Owns the bootstrap account, configures Sonarr, Radarr, and subtitle providers, and keeps full control over Settings and Backups.</li>
+        <li><strong>Maya (Searcher):</strong> Signs in and lands directly on <strong>Discover</strong>. She searches films, previews candidates, and downloads SRT files to her laptop. Her responses never include library matches, disk paths, or library socket events.</li>
+        <li><strong>Sam (Librarian):</strong> Sees Series, Movies, Wanted, and the Subtitle Editor so he can upload, sync, and fix missing subtitles, while Settings, Plugin Hub, and AI Translation remain hidden and blocked on the server.</li>
+      </ol>
+
+      <h2 id="custom-roles">Custom roles</h2>
+      <p>Open <strong>Settings &gt; Users &gt; Roles</strong> to create custom roles (for example, a <em>Translator</em> role with <code>subtitles.translate</code> and <code>discover.search</code>, or a <em>Library Manager</em> role with <code>library.manage</code> and <code>subtitles.write</code>). Checking a permission automatically ticks and locks any permission it implies. Editing a role's permissions immediately increments the session epoch for every user on that role and disconnects their active sockets so revoked permissions take effect at once.</p>
+
+      <h2 id="api-keys">Per-user API keys and minimum roles for integrations</h2>
+      <p>Every user account has its own encrypted API key, revealed once at creation and viewable or rotatable by that user under <strong>Account</strong> (or rotatable by an administrator under <strong>Settings &gt; Users</strong>). Passwords are optional, so you can create passwordless service accounts for scripts and integrations. The bootstrap administrator's API key stays mirrored in <code>config.yaml</code> as <code>auth.apikey</code> for backwards compatibility.</p>
+
+      <p>Non-admin keys receive HTTP <code>403</code> with the missing permission name when calling routes outside their role. Use the minimum role each integration needs:</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Integration</th>
+            <th>Minimum role or permission</th>
+            <th>Why</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>External Discover search client</td>
+            <td><strong>Searcher</strong> (<code>discover.search</code>)</td>
+            <td>Only needs Discover search, preview, and direct download routes</td>
+          </tr>
+          <tr>
+            <td>Monitoring or library inventory script</td>
+            <td><strong>Viewer</strong> (<code>library.read</code>)</td>
+            <td>Reads series, movies, wanted counts, and history without mutating files</td>
+          </tr>
+          <tr>
+            <td>Subtitle upload and sync automation</td>
+            <td><strong>Librarian</strong> (<code>subtitles.write</code>)</td>
+            <td>Writes, uploads, or syncs subtitle files without accessing settings</td>
+          </tr>
+          <tr>
+            <td>Sonarr, Radarr, and Sportarr custom scripts calling settings or system tasks</td>
+            <td><strong>Administrator</strong> (<code>admin</code>)</td>
+            <td>Full access to system tasks, settings, backups, and webhooks</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="note">
+        <strong>Rotating an active key:</strong> Before rotating a key that was used within the last 24 hours, Bazarr+ displays a warning with the last-used timestamp so you remember to update any script or integration holding that key.
+      </div>
+
+      <h2 id="recovery">Recovering from administrator lock-out</h2>
+      <p>Login attempts use a growing per-address delay rather than permanent account lock-out. If you lose your administrator password, two recovery paths exist:</p>
+
+      <h3>Path 1: Environment variable reset at boot</h3>
+      <p>Set <code>BAZARR_RESET_ADMIN_PASSWORD</code> in your container environment or Compose file and restart Bazarr+:</p>
+      <div class="code-block">
+        <pre><code>environment:
+  - BAZARR_RESET_ADMIN_PASSWORD=choose-a-strong-temporary-password</code></pre>
+      </div>
+      <p>On startup, Bazarr+ resets the bootstrap administrator's password, revokes all active sessions for that account, logs one warning naming the administrator username (never the password), and records a digest of the applied value so subsequent restarts with the same variable do not overwrite later password changes. Sign in, change your password on <strong>Account</strong>, and remove <code>BAZARR_RESET_ADMIN_PASSWORD</code> from your environment.</p>
+
+      <h3>Path 2: Temporarily disable sign-in in config.yaml</h3>
+      <p>If you have direct access to your config volume, edit <code>config/config.yaml</code>, set <code>auth.type</code> to <code>None</code> (empty), and restart Bazarr+. Open <strong>Settings &gt; Users</strong>, click <strong>Turn on sign-in</strong>, set a new password for the administrator account, and save.</p>
+
+      <h3>Master-key rotation</h3>
+      <p>User API keys are encrypted at rest with the instance master key. If the master key changes, Bazarr+ still boots cleanly, logs a warning for every affected user, disables the unreadable key hash, and flags those accounts with <strong>Needs rotation</strong> in <strong>Settings &gt; Users</strong> so an administrator can issue replacement keys.</p>
+
+      <h2 id="security-notes">Important scope and security notes</h2>
+      <ul>
+        <li><strong>File paths and library readers:</strong> Accounts with <code>library.read</code> can view media file paths and library-scoped logs on Series, Movies, Sports, and History pages. Grant only <code>discover.search</code> (the <strong>Searcher</strong> role) to users who should not see your host paths or library contents.</li>
+        <li><strong>Installed plugins:</strong> Roles govern Bazarr+ users, browser sessions, API keys, and Socket.IO event delivery. Installed plugins execute as host-level extensions under your configured sandbox policy and are not isolated per user role. Only install plugins you trust as an administrator.</li>
+      </ul>
+
+      <h2 id="next-steps">Next steps</h2>
+      <ul>
+        <li><a href="getting-started.html">Getting Started</a> for Docker Compose setup and first-run onboarding</li>
+        <li><a href="distribution-hub.html">Distribution Hub</a> for serving Jellyfin, Emby, and VLSub clients with metered OpenSubtitles-compatible keys</li>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> to configure the subtitle providers shared across your users</li>
+      </ul>
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="getting-started.html">Getting Started</a></li>
+      <li><a href="users-and-roles.html">Users &amp; Roles</a></li>
+      <li><a href="migration.html">Migration</a></li>
+      <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
+      <li><a href="ai-translation.html">AI Translation</a></li>
+      <li><a href="bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="external-integration.html">External Integration</a></li>
+      <li><a href="./">All guides</a></li>
+      <li><a href="../plugins/">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js" defer></script>
+
+</body>
+</html>

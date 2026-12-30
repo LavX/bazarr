@@ -95,6 +95,7 @@ describe("onboarding step registry", () => {
 
     expect(keys).toEqual([
       "welcome",
+      "admin-account",
       "intent",
       "sonarr",
       "radarr",
@@ -117,6 +118,7 @@ describe("onboarding step registry", () => {
 
     expect(keys).toEqual([
       "welcome",
+      "admin-account",
       "intent",
       "media-servers",
       "seerr",
@@ -147,7 +149,7 @@ describe("onboarding step registry", () => {
       { draftId: "c", kind: "jellyfin" },
     ]);
 
-    expect(keys.slice(5, 9)).toEqual([
+    expect(keys.slice(6, 10)).toEqual([
       "media-servers",
       mediaServerStepKey("a"),
       mediaServerStepKey("b"),

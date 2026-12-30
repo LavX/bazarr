@@ -9,6 +9,7 @@ import {
   faFileZipper,
   faFolderOpen,
   faGaugeHigh,
+  faKey,
   faLanguage,
   faLayerGroup,
   faListCheck,
@@ -21,6 +22,7 @@ import {
   faStore,
   faTowerBroadcast,
   faTrophy,
+  faUsers,
   faWandMagicSparkles,
 } from "@fortawesome/free-solid-svg-icons";
 import cortexVideoUrl from "@/assets/media/whats-new-cortex-2.8.0.mp4";
@@ -106,6 +108,31 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.9.0": [
+    {
+      title: "Add users and give each a role",
+      body: "Create accounts with built-in or custom roles covering six permissions, from Searcher to Librarian and Administrator. Every route, action, and live event enforces the signed-in role.",
+      icon: faUsers,
+      cta: { label: "Open Users settings", to: "/settings/users" },
+    },
+    {
+      title: "Bazarr+ as a shared subtitle aggregator",
+      body: "Give friends or family a Searcher account so they can search Discover, preview subtitles, and download files directly without ever seeing your private media library.",
+      icon: faCompass,
+      cta: { label: "Open Discover", to: "/discover" },
+    },
+    {
+      title: "Your API key is now yours",
+      body: "Every user gets an independent API key scoped to their role, with view and rotation controls on the Account page. The bootstrap administrator key stays mirrored for existing automations.",
+      icon: faKey,
+      cta: { label: "Open Account", to: "/account" },
+    },
+    {
+      title: "Nothing changes without a login",
+      body: "Single-user installs with sign-in turned off keep working exactly as before with full access. Turn sign-in on anytime from Settings > Users with no restart required.",
+      icon: faShieldHalved,
+    },
+  ],
   "2.8.3": [
     {
       title: "Watch the Bazarr+ 2.8.3 video",
