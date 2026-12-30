@@ -15,12 +15,25 @@ describe("trustedTypes policy validators", () => {
     ).toBe("*, *::before, *::after {transition: none !important;}");
   });
 
-  it("allows WaveSurfer shadow DOM static style template", () => {
+  it("allows WaveSurfer shadow DOM static style template including child combinators", () => {
     const template = `
       <style>
-        :host { user-select: none; min-width: 1px; }
-        :host .canvases { min-height: 128px; pointer-events: none; }
+        :host {
+          user-select: none;
+          min-width: 1px;
+        }
+        :host .canvases {
+          min-height: 128px;
+          pointer-events: none;
+        }
+        :host .canvases > div {
+          position: relative;
+        }
+        :host .progress > div {
+          position: relative;
+        }
       </style>
+
       <div class="scroll" part="scroll">
         <div class="wrapper" part="wrapper">
           <div class="canvases" part="canvases"></div>
@@ -42,6 +55,21 @@ describe("trustedTypes policy validators", () => {
     expect(() => validateTrustedHtml("<i>untrusted cue</i>")).toThrow(
       TypeError,
     );
+    expect(() =>
+      validateTrustedHtml(`
+        <style>
+          :host { min-width: 1px; }
+        </style><img src=x onerror="alert(1)"><style>
+        </style>
+        <div class="scroll" part="scroll">
+          <div class="wrapper" part="wrapper">
+            <div class="canvases" part="canvases"></div>
+            <div class="progress" part="progress"></div>
+            <div class="cursor" part="cursor"></div>
+          </div>
+        </div>
+      `),
+    ).toThrow(TypeError);
     expect(() =>
       validateTrustedHtml(`
         <style>

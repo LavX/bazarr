@@ -2,7 +2,7 @@ const MANTINE_DISABLE_TRANSITION_CSS =
   "*, *::before, *::after {transition: none !important;}";
 
 const WAVESURFER_SHADOW_TEMPLATE =
-  /^\s*<style(?:\s+nonce="[A-Za-z0-9+/=_-]+")?>([^<>]*)<\/style>\s*<div class="scroll" part="scroll">\s*<div class="wrapper" part="wrapper">\s*<div class="canvases" part="canvases"><\/div>\s*<div class="progress" part="progress"><\/div>\s*<div class="cursor" part="cursor"><\/div>\s*<\/div>\s*<\/div>\s*$/;
+  /^\s*<style(?:\s+nonce="[A-Za-z0-9+/=_-]+")?>([^<]*)<\/style>\s*<div class="scroll" part="scroll">\s*<div class="wrapper" part="wrapper">\s*<div class="canvases" part="canvases"><\/div>\s*<div class="progress" part="progress"><\/div>\s*<div class="cursor" part="cursor"><\/div>\s*<\/div>\s*<\/div>\s*$/;
 
 const DANGEROUS_CSS_PATTERN =
   /javascript:|vbscript:|expression\s*\(|@import|url\s*\(/i;
