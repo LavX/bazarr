@@ -262,26 +262,23 @@ def catch_all(path):
             return "", 404
         return send_file(fullpath)
 
-    auth = True
+    from api.system.session import build_session_payload
+    from app.auth.enforce import _resolve_browser_principal
+    from app.auth.store import get_decrypted_user_key
+
+    principal = None
     if settings.auth.type == "basic":
-        auth = request.authorization
-        if not (
-            auth
-            and check_credentials(
-                request.authorization.username,
-                request.authorization.password,
-                request,
-                log_success=False,
-            )
-        ):
+        principal = _resolve_browser_principal()
+        if principal is None:
             return make_response(
                 "Unauthorized",
                 401,
                 {"WWW-Authenticate": 'Basic realm="Login Required"'},
             )
     elif settings.auth.type == "form":
-        if not is_session_authenticated():
-            auth = False
+        principal = _resolve_browser_principal()
+    else:
+        principal = _resolve_browser_principal()
 
     try:
         updated = database.scalar(select(System.updated))
@@ -301,8 +298,18 @@ def catch_all(path):
         inject["hasUpdate"] = updated != "0"
         inject["isConfigured"] = configured != "0"
 
-        if auth:
-            inject["apiKey"] = settings.auth.apikey
+        if principal is not None:
+            user_key = get_decrypted_user_key(principal.user_id)
+            if user_key:
+                inject["apiKey"] = user_key
+            elif principal.is_bootstrap and settings.auth.apikey:
+                inject["apiKey"] = settings.auth.apikey
+            inject["session"] = build_session_payload(principal)
+        else:
+            inject["session"] = {
+                "authenticated": False,
+                "authType": settings.auth.type,
+            }
 
     template_url = base_url
     if not template_url.endswith("/"):
