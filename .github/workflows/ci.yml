@@ -652,7 +652,9 @@ jobs:
             tests/bazarr/test_catalog_floor.py \
             tests/bazarr/test_discover_permissions.py \
             tests/bazarr/test_editor_stream_token_users.py \
+            tests/bazarr/test_event_room_table.py \
             tests/bazarr/test_login_by_user.py \
+            tests/bazarr/test_socket_rooms.py \
             tests/bazarr/test_check_update_gate.py \
             tests/bazarr/test_ci_guard_list.py \
             tests/bazarr/test_ci_plan.py \

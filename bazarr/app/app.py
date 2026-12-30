@@ -14,9 +14,11 @@ from flask_compress import Compress
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
-from utilities.security_guards import api_key_matches
-
 from .auth import is_session_authenticated
+from .auth.socket import (
+    authorize_socket_connection,
+    handle_socket_disconnect,
+)
 from .auth.generation import (
     LEGACY_UPGRADE_KEYS,
     before_save_cleanup,
@@ -287,50 +289,17 @@ def socket_allowed_origins(config=settings):
 
 @socketio.on("connect")
 def _authorize_socket_connection(auth=None):
-    """Refuse a socket connection that cannot prove who it is.
+    """Refuse a socket connection that cannot prove who it is and join its rooms."""
+    return authorize_socket_connection(
+        auth,
+        settings_obj=settings,
+        is_session_fn=is_session_authenticated,
+    )
 
-    There was no connect handler at all, so the gate that protects the rest of
-    the application did not exist here: anyone who could reach the port could
-    subscribe and watch every library and task event, with no cookie and no API
-    key. Returning False rejects the connection.
 
-    Two credentials are accepted, because no single one covers every
-    configuration. The session cookie rides along on the handshake under form
-    login. The API key, which the client sends in the connect payload, is what
-    the rest of the API always requires and is the only thing available with
-    basic auth (where nothing guarantees the browser attaches the header to a
-    background XHR) or with no login mode configured. Requiring one of the two
-    in every mode also closes the case where auth.type is None and the event
-    stream, which carries media names, was readable by anything that could
-    reach the port while /api was not.
-
-    Everything is wrapped, because python-socketio joins the client to the
-    namespace before calling this handler and only catches
-    ConnectionRefusedError around it. Any other exception escaping would leave
-    the client in the room receiving events, so an error here has to mean
-    "refuse", not "carry on".
-    """
-    try:
-        if settings.auth.type == "form" and is_session_authenticated():
-            return True
-
-        if settings.auth.type == "basic":
-            # Imported here: utilities.helper reads app.config at import time,
-            # and pulling it in at module scope makes this module part of that
-            # cycle.
-            from utilities.helper import check_credentials
-
-            credentials = request.authorization
-            if credentials and check_credentials(
-                credentials.username, credentials.password, request, log_success=False
-            ):
-                return True
-
-        supplied = (auth or {}).get("apiKey") if isinstance(auth, dict) else None
-        return api_key_matches(supplied, settings.auth.apikey)
-    except Exception:
-        logging.exception("Socket authorization failed, refusing the connection")
-        return False
+@socketio.on("disconnect")
+def _on_socket_disconnect():
+    handle_socket_disconnect()
 
 
 @socketio.on("session")

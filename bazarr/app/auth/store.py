@@ -365,6 +365,12 @@ def bump_user_epoch(user_id: int) -> int | None:
             select(TableUsers.auth_epoch).where(TableUsers.id == int(user_id))
         ).scalar_one_or_none()
         invalidate_cache()
+        try:
+            from app.auth.socket import disconnect_user_sockets
+
+            disconnect_user_sockets(int(user_id))
+        except Exception:
+            pass
         return int(new_epoch) if new_epoch is not None else None
     except Exception:
         logger.debug("bump_user_epoch failed for user %s", user_id, exc_info=True)

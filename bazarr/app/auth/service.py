@@ -420,7 +420,16 @@ def update_role(
     if updates:
         updates["updated_at"] = _utcnow()
         db.execute(update(TableRoles).where(TableRoles.id == role_id).values(**updates))
+        affected_user_ids: list[int] = []
         if permissions_changed:
+            affected_user_ids = [
+                int(uid)
+                for uid in db.execute(
+                    select(TableUsers.id).where(TableUsers.role_id == role_id)
+                )
+                .scalars()
+                .all()
+            ]
             db.execute(
                 update(TableUsers)
                 .where(TableUsers.role_id == role_id)
@@ -428,6 +437,8 @@ def update_role(
             )
         db.flush()
         auth_store.invalidate_cache()
+        for uid in affected_user_ids:
+            _disconnect_sockets(uid)
 
     return get_role(role_id, session=db)
 
@@ -642,6 +653,8 @@ def update_user(
                 revoke_sessions=True,
             )
         auth_store.invalidate_cache()
+        if bump_epoch:
+            _disconnect_sockets(int(user.id))
 
     refreshed = db.execute(
         select(TableUsers).where(TableUsers.id == int(user.id))
@@ -682,6 +695,7 @@ def delete_user(
     db.execute(delete(TableUsers).where(TableUsers.id == int(user.id)))
     db.flush()
     auth_store.invalidate_cache()
+    _disconnect_sockets(int(user.id))
 
 
 def rotate_user_key(
@@ -750,10 +764,40 @@ def rotate_user_key(
             raise
 
     auth_store.invalidate_cache()
+    _disconnect_sockets(int(user.id))
     refreshed = db.execute(
         select(TableUsers).where(TableUsers.id == int(user.id))
     ).scalar_one()
     return _serialize_user(refreshed, role), new_key
+
+
+def _disconnect_sockets(user_id: int) -> None:
+    try:
+        from app.auth.socket import disconnect_user_sockets
+
+        disconnect_user_sockets(user_id)
+    except Exception:
+        pass
+
+
+def revoke(user_id: int, *, session: Any | None = None) -> int:
+    """Bump ``user_id``'s auth_epoch, invalidate caches, and disconnect sockets."""
+    db = _get_session(session)
+    row = db.execute(
+        select(TableUsers.id, TableUsers.auth_epoch).where(TableUsers.id == user_id)
+    ).one_or_none()
+    if row is None:
+        raise NotFoundServiceError("User not found")
+    new_epoch = int(row[1]) + 1
+    db.execute(
+        update(TableUsers)
+        .where(TableUsers.id == int(user_id))
+        .values(auth_epoch=new_epoch, updated_at=_utcnow())
+    )
+    db.flush()
+    auth_store.invalidate_cache()
+    _disconnect_sockets(int(user_id))
+    return new_epoch
 
 
 def enable_signin(
@@ -880,6 +924,7 @@ def change_own_password(
         revoke_sessions=True,
     )
     auth_store.invalidate_cache()
+    _disconnect_sockets(int(user.id))
     return new_epoch
 
 
