@@ -1537,7 +1537,7 @@ def omdb_search(query, media_type="movie"):
     )
 
 
-def candidates(query, media_type="movie", local_query=None):
+def candidates(query, media_type="movie", local_query=None, include_local=True):
     from discover.library import combined_candidates
 
     normalize_query(query)
@@ -1559,46 +1559,52 @@ def candidates(query, media_type="movie", local_query=None):
     for item in selected.get("items", []):
         if item["source"] == "tmdb" and item["media_type"] == "movie":
             item["tmdb_id"] = item["id"]
-    local = combined_candidates(
-        selected.get("items", []),
-        query if local_query is None else local_query,
-        media_type,
-    )
-    items = local["items"]
+    local = None
+    if include_local:
+        local = combined_candidates(
+            selected.get("items", []),
+            query if local_query is None else local_query,
+            media_type,
+        )
+        items = local["items"]
+    else:
+        items = [dict(item) for item in selected.get("items", [])]
     for item in items:
         item["provenance"] = (
             "cached"
             if item["source"] != "local" and selected["status"] == "cached"
             else item["source"]
         )
-    return {
-        "data": {
-            **selected,
-            "items": items[:24],
-            "primary": {
-                key: primary.get(key)
-                for key in ("status", "configured", "message", "service_status")
-            },
-            "fallback": {
-                key: fallback.get(key)
-                for key in ("status", "configured", "message", "failure_reason")
-            }
-            if fallback
-            else None,
-            "fallback_revision": omdb_configuration().revision,
-            "local_truncated": local["truncated"],
-            "truncated": len(items) > 24 or selected.get("truncated", False),
-            "local_match_scope": local["match_scope"],
+    data = {
+        **selected,
+        "items": items[:24],
+        "primary": {
+            key: primary.get(key)
+            for key in ("status", "configured", "message", "service_status")
+        },
+        "fallback": {
+            key: fallback.get(key)
+            for key in ("status", "configured", "message", "failure_reason")
         }
+        if fallback
+        else None,
+        "fallback_revision": omdb_configuration().revision,
+        "truncated": len(items) > 24 or selected.get("truncated", False),
     }
+    if local is not None:
+        data["local_truncated"] = local["truncated"]
+        data["local_match_scope"] = local["match_scope"]
+    return {"data": data}
 
 
-def title_details(identity, media_type="movie", source="tmdb"):
+def title_details(identity, media_type="movie", source="tmdb", include_local=True):
     from discover.library import attach_local_copies, local_details
 
     if media_type not in ("movie", "show") or source not in ("tmdb", "omdb", "local"):
         raise ValueError("Invalid metadata source.")
     if source == "local":
+        if not include_local:
+            raise ValueError("Invalid metadata source.")
         item = local_details(identity, media_type)
         result = _envelope(configuration(), "available", item=item)
         result["data"].update(
@@ -1633,5 +1639,6 @@ def title_details(identity, media_type="movie", source="tmdb"):
     if item:
         if source == "tmdb" and media_type == "movie":
             item["tmdb_id"] = item["id"]
-        result["data"]["item"] = attach_local_copies([item])[0]
+        if include_local:
+            result["data"]["item"] = attach_local_copies([item])[0]
     return result
