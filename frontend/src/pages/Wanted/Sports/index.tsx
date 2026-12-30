@@ -18,6 +18,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useAudioLanguages, useLanguages } from "@/apis/hooks/languages";
 import {
@@ -59,11 +60,23 @@ import tableStyles from "@/components/tables/BaseTable.module.scss";
 //
 // Its own component because it needs hooks, and a hook object in the columns
 // useMemo deps rebuilds every column on each render.
-const MissingLanguages: FunctionComponent<{ row: SportsWantedRow }> = ({
-  row,
-}) => {
+const MissingLanguages: FunctionComponent<{
+  row: SportsWantedRow;
+  canWrite: boolean;
+}> = ({ row, canWrite }) => {
   const modals = useModals();
   const action = useSportsAction();
+  if (!canWrite) {
+    return (
+      <Group gap="sm">
+        {row.missing_subtitles.map((item, idx) => (
+          <Badge key={BuildKey(idx, item.code2)}>
+            <Language.Text value={item} />
+          </Badge>
+        ))}
+      </Group>
+    );
+  }
   const manual = (item: Subtitle) => {
     if (row.origin === "source") {
       if (row.source_library_id === undefined) return;
@@ -152,6 +165,11 @@ const MissingLanguages: FunctionComponent<{ row: SportsWantedRow }> = ({
 };
 
 const WantedSportsView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
+  const canMassTranslate = canManage && canTranslate;
   const { activity, arrEnabled, sourceActivity, sourceSearchable, isLoading } =
     useSportsAvailability();
   const scope = useSportsActivityScope();
@@ -283,32 +301,41 @@ const WantedSportsView: FunctionComponent = () => {
       // button, but nothing can ever be selected, so the button sits disabled
       // forever and getWantedItem below is unreachable. Episodes and Movies
       // both declare it; sports was the only wanted page missing it.
-      {
-        id: "selection",
-        header: ({ table }) => {
-          return (
-            <Checkbox
-              id="table-header-selection"
-              indeterminate={table.getIsSomeRowsSelected()}
-              checked={table.getIsAllRowsSelected()}
-              onChange={table.getToggleAllRowsSelectedHandler()}
-            />
-          );
-        },
-        cell: ({
-          row: { index, getIsSelected, getToggleSelectedHandler, getCanSelect },
-        }) => {
-          if (!getCanSelect()) return null;
-          return (
-            <Checkbox
-              id={`table-cell-${index}`}
-              checked={getIsSelected()}
-              onChange={getToggleSelectedHandler()}
-              onClick={getToggleSelectedHandler()}
-            />
-          );
-        },
-      },
+      ...(canMassTranslate
+        ? [
+            {
+              id: "selection",
+              header: ({ table }) => {
+                return (
+                  <Checkbox
+                    id="table-header-selection"
+                    indeterminate={table.getIsSomeRowsSelected()}
+                    checked={table.getIsAllRowsSelected()}
+                    onChange={table.getToggleAllRowsSelectedHandler()}
+                  />
+                );
+              },
+              cell: ({
+                row: {
+                  index,
+                  getIsSelected,
+                  getToggleSelectedHandler,
+                  getCanSelect,
+                },
+              }) => {
+                if (!getCanSelect()) return null;
+                return (
+                  <Checkbox
+                    id={`table-cell-${index}`}
+                    checked={getIsSelected()}
+                    onChange={getToggleSelectedHandler()}
+                    onClick={getToggleSelectedHandler()}
+                  />
+                );
+              },
+            } as ColumnDef<SportsWantedRow>,
+          ]
+        : []),
       {
         header: "Name",
         accessorKey: "title",
@@ -366,10 +393,14 @@ const WantedSportsView: FunctionComponent = () => {
       {
         header: "Missing",
         accessorKey: "missing_subtitles",
-        cell: ({ row: { original } }) => <MissingLanguages row={original} />,
+        cell: ({ row: { original } }) => (
+          <MissingLanguages row={original} canWrite={canWrite} />
+        ),
       },
     ],
     [
+      canMassTranslate,
+      canWrite,
       multiInstance,
       sourceActivity,
       labels,
@@ -457,8 +488,9 @@ const WantedSportsView: FunctionComponent = () => {
       langOptions={langOptions}
       missingLangOptions={missingLangOptions}
       dataFilter={hasActiveFilter ? dataFilter : undefined}
-      searchAll={searchAll}
-      scanAll={scanAll}
+      canMassTranslate={canMassTranslate}
+      searchAll={canManage ? searchAll : undefined}
+      scanAll={canManage ? scanAll : undefined}
       arrActions={arrEnabled && !sourceSelected}
       sourceFilter={
         <SourceFilter

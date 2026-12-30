@@ -20,6 +20,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { CellContext, ColumnDef } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import {
   sportsActivityLink,
@@ -79,6 +80,8 @@ const SportsPlayCell = ({
   );
 
 const SportsHistoryView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const { activity, arrEnabled, sourceActivity, isLoading } =
     useSportsAvailability();
   const [params] = useSearchParams();
@@ -239,6 +242,11 @@ const SportsHistoryView: FunctionComponent = () => {
         header: "Excluded",
         id: "exclude",
         cell: ({ row: { original } }) => {
+          if (!canManage) {
+            return original.blacklisted ? (
+              <Text size="sm">Excluded</Text>
+            ) : null;
+          }
           // Only a provider download can be excluded: an exclusion names the
           // release, and a deletion, upload or sync has none to name.
           if (
@@ -270,6 +278,7 @@ const SportsHistoryView: FunctionComponent = () => {
       },
     ],
     [
+      canManage,
       multiInstance,
       sourceActivity,
       labels,
@@ -315,7 +324,9 @@ const SportsHistoryView: FunctionComponent = () => {
                   }))}
                 />
               }
-              actionLabel={arrEnabled ? "Search upgrades" : undefined}
+              actionLabel={
+                canManage && arrEnabled ? "Search upgrades" : undefined
+              }
               actionLoading={run.isPending}
               onAction={(selected) =>
                 run.mutate({ path: "/upgrade", owner: selected })

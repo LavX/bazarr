@@ -16,9 +16,14 @@ import SourceTitle from "@/pages/Blacklist/SourceTitle";
 interface Props {
   blacklist: Blacklist.Movie[];
   filter: ReturnType<typeof useSourceFilter>;
+  canManage?: boolean;
 }
 
-const Table: FunctionComponent<Props> = ({ blacklist, filter }) => {
+const Table: FunctionComponent<Props> = ({
+  blacklist,
+  filter,
+  canManage = true,
+}) => {
   const remove = useMovieDeleteBlacklist();
   const { showBadge, includeSources, labels, arrNames, defaultArr } = filter;
   const showSource =
@@ -96,21 +101,33 @@ const Table: FunctionComponent<Props> = ({ blacklist, filter }) => {
           }
         },
       },
-      {
-        id: "subs_id",
-        cell: ({ row: { original } }) => {
-          return (
-            <MutateAction
-              label="Remove from Excluded"
-              icon={faTrash}
-              mutation={remove}
-              args={() => blacklistRowRemoval(original)}
-            ></MutateAction>
-          );
-        },
-      },
+      ...(canManage
+        ? [
+            {
+              id: "subs_id",
+              cell: ({ row: { original } }) => {
+                return (
+                  <MutateAction
+                    label="Remove from Excluded"
+                    icon={faTrash}
+                    mutation={remove}
+                    args={() => blacklistRowRemoval(original)}
+                  ></MutateAction>
+                );
+              },
+            } satisfies ColumnDef<Blacklist.Movie>,
+          ]
+        : []),
     ],
-    [remove, showSource, includeSources, labels, arrNames, defaultArr],
+    [
+      canManage,
+      remove,
+      showSource,
+      includeSources,
+      labels,
+      arrNames,
+      defaultArr,
+    ],
   );
   return (
     <PageTable

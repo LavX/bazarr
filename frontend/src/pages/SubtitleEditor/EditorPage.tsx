@@ -32,6 +32,7 @@ import {
 import { showNotification } from "@mantine/notifications";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLanguages } from "@/apis/hooks/languages";
+import { usePermissions } from "@/apis/hooks/session";
 import {
   useSubtitleContent,
   useSubtitleCreate,
@@ -128,6 +129,8 @@ export function getActiveCueText(cues: Cue[], playbackTimeMs: number) {
 }
 
 export default function EditorPage() {
+  const { can } = usePermissions();
+  const canTranslate = can("subtitles.translate");
   const { mediaType, mediaId, language } = useParams();
   const [searchParams] = useSearchParams();
   const rawArrInstanceId = searchParams.get("arr_instance_id");
@@ -1327,7 +1330,7 @@ export default function EditorPage() {
           setTimingOpen((v) => !v);
           break;
         case "translate":
-          setTranslateOpen((v) => !v);
+          if (canTranslate) setTranslateOpen((v) => !v);
           break;
         case "reference":
           setReferenceOpen((v) => !v);
@@ -1418,6 +1421,7 @@ export default function EditorPage() {
       selectedIndex,
       multiSelect,
       docState.cues,
+      canTranslate,
     ],
   );
 
@@ -1952,7 +1956,7 @@ export default function EditorPage() {
       }
 
       // Alt+T: translate panel
-      if (e.key === "t" && e.altKey && !ctrl && !e.shiftKey) {
+      if (canTranslate && e.key === "t" && e.altKey && !ctrl && !e.shiftKey) {
         e.preventDefault();
         setTranslateOpen((v) => !v);
         return;
@@ -2171,6 +2175,7 @@ export default function EditorPage() {
       docState.cues,
       toggleBookmark,
       bookmarkedIds,
+      canTranslate,
     ],
   );
 
@@ -2442,6 +2447,7 @@ export default function EditorPage() {
         onToggleBookmarkFilter={() => setBookmarkFilterActive((v) => !v)}
         onShowShortcuts={() => setShortcutsOpen(true)}
         translating={translating}
+        allowTranslate={canTranslate}
         referenceActive={referenceCueList.length > 0}
       />
 
@@ -2652,33 +2658,35 @@ export default function EditorPage() {
             }}
             onClose={() => setTimingOpen(false)}
           />
-          <TranslatePanel
-            key={sourceRevision}
-            open={translateOpen}
-            cues={docState.cues}
-            referenceCues={referenceCueList}
-            availableSubtitles={availableSubtitles}
-            mediaType={mediaType}
-            mediaId={mediaId ? Number(mediaId) : undefined}
-            currentLanguage={language ?? ""}
-            mediaTitle={data?.mediaTitle}
-            onApplyTranslation={handleApplyTranslation}
-            onSetReference={(map) => {
-              const arr = Array.from(map.entries())
-                .filter(([idx]) => idx >= 0 && idx < docState.cues.length)
-                .map(([idx, text]) => ({
-                  startMs: docState.cues[idx].startMs,
-                  endMs: docState.cues[idx].endMs,
-                  text,
-                }));
-              setReferenceCueList(arr);
-            }}
-            onTranslatingChange={setTranslating}
-            onLoadReference={handleLoadReference}
-            onImportReference={handleImportReference}
-            referenceLanguage={referenceLanguage}
-            onClose={() => setTranslateOpen(false)}
-          />
+          {canTranslate && (
+            <TranslatePanel
+              key={sourceRevision}
+              open={translateOpen}
+              cues={docState.cues}
+              referenceCues={referenceCueList}
+              availableSubtitles={availableSubtitles}
+              mediaType={mediaType}
+              mediaId={mediaId ? Number(mediaId) : undefined}
+              currentLanguage={language ?? ""}
+              mediaTitle={data?.mediaTitle}
+              onApplyTranslation={handleApplyTranslation}
+              onSetReference={(map) => {
+                const arr = Array.from(map.entries())
+                  .filter(([idx]) => idx >= 0 && idx < docState.cues.length)
+                  .map(([idx, text]) => ({
+                    startMs: docState.cues[idx].startMs,
+                    endMs: docState.cues[idx].endMs,
+                    text,
+                  }));
+                setReferenceCueList(arr);
+              }}
+              onTranslatingChange={setTranslating}
+              onLoadReference={handleLoadReference}
+              onImportReference={handleImportReference}
+              referenceLanguage={referenceLanguage}
+              onClose={() => setTranslateOpen(false)}
+            />
+          )}
           {/* Reference panel */}
           {referenceOpen && (
             <div
@@ -2904,7 +2912,7 @@ export default function EditorPage() {
               referenceCueList.length > 0 ? (selectedRefText ?? "") : undefined
             }
             onUseReference={selectedRefText ? handleUseReference : undefined}
-            onTranslateLine={handleTranslateLine}
+            onTranslateLine={canTranslate ? handleTranslateLine : undefined}
             translatingLine={
               translatingLineCueId === (selectedCue?.id ?? null) ||
               lineTranslationJobs.some((job) => job.cueId === selectedCue?.id)

@@ -10,6 +10,7 @@ import {
   useMovieAction,
   useMovieSubtitleModification,
   useMovieWantedPagination,
+  usePermissions,
 } from "@/apis/hooks";
 import { useSourceFilter } from "@/apis/hooks/mediaSources";
 import { AudioList, ReleaseMismatchBadge } from "@/components/bazarr";
@@ -22,6 +23,11 @@ import { BuildKey } from "@/utilities";
 import tableStyles from "@/components/tables/BaseTable.module.scss";
 
 const WantedMoviesView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
+  const canMassTranslate = canManage && canTranslate;
   const { download } = useMovieSubtitleModification();
 
   const [search, setSearch] = useState("");
@@ -115,34 +121,40 @@ const WantedMoviesView: FunctionComponent = () => {
 
   const columns = useMemo<ColumnDef<Wanted.MovieRow>[]>(
     () => [
-      {
-        id: "selection",
-        header: ({ table }) => {
-          return (
-            <Checkbox
-              id="table-header-selection"
-              disabled={
-                !table.getRowModel().rows.some((row) => row.getCanSelect())
-              }
-              indeterminate={table.getIsSomeRowsSelected()}
-              checked={table.getIsAllRowsSelected()}
-              onChange={table.getToggleAllRowsSelectedHandler()}
-            />
-          );
-        },
-        cell: ({ row }) => {
-          if (!row.getCanSelect()) return null;
-          const { index, getIsSelected, getToggleSelectedHandler } = row;
-          return (
-            <Checkbox
-              id={`table-cell-${index}`}
-              checked={getIsSelected()}
-              onChange={getToggleSelectedHandler()}
-              onClick={getToggleSelectedHandler()}
-            />
-          );
-        },
-      },
+      ...(canMassTranslate
+        ? [
+            {
+              id: "selection",
+              header: ({ table }) => {
+                return (
+                  <Checkbox
+                    id="table-header-selection"
+                    disabled={
+                      !table
+                        .getRowModel()
+                        .rows.some((row) => row.getCanSelect())
+                    }
+                    indeterminate={table.getIsSomeRowsSelected()}
+                    checked={table.getIsAllRowsSelected()}
+                    onChange={table.getToggleAllRowsSelectedHandler()}
+                  />
+                );
+              },
+              cell: ({ row }) => {
+                if (!row.getCanSelect()) return null;
+                const { index, getIsSelected, getToggleSelectedHandler } = row;
+                return (
+                  <Checkbox
+                    id={`table-cell-${index}`}
+                    checked={getIsSelected()}
+                    onChange={getToggleSelectedHandler()}
+                    onClick={getToggleSelectedHandler()}
+                  />
+                );
+              },
+            } as ColumnDef<Wanted.MovieRow>,
+          ]
+        : []),
       {
         header: "Name",
         accessorKey: "title",
@@ -196,7 +208,7 @@ const WantedMoviesView: FunctionComponent = () => {
         accessorKey: "missing_subtitles",
         cell: ({ row: { original } }) => {
           const { missing_subtitles: missingSubtitles } = original;
-          if (original.origin === "source") {
+          if (original.origin === "source" || !canWrite) {
             return (
               <Group gap="sm">
                 {missingSubtitles.map((item, idx) => (
@@ -235,7 +247,16 @@ const WantedMoviesView: FunctionComponent = () => {
         },
       },
     ],
-    [download, includeSources, showBadge, labels, arrNames, defaultArr],
+    [
+      canMassTranslate,
+      canWrite,
+      download,
+      includeSources,
+      showBadge,
+      labels,
+      arrNames,
+      defaultArr,
+    ],
   );
 
   const getWantedItem = useCallback(
@@ -280,15 +301,24 @@ const WantedMoviesView: FunctionComponent = () => {
       langOptions={langOptions}
       missingLangOptions={langOptions}
       dataFilter={hasActiveFilter ? dataFilter : undefined}
-      searchAll={async () => {
-        await mutateAsync({
-          action: "search-wanted",
-          sources: includeSources ? 1 : undefined,
-        });
-      }}
-      scanAll={async () => {
-        await mutateAsync({ action: "scan-wanted" });
-      }}
+      canMassTranslate={canMassTranslate}
+      searchAll={
+        canManage
+          ? async () => {
+              await mutateAsync({
+                action: "search-wanted",
+                sources: includeSources ? 1 : undefined,
+              });
+            }
+          : undefined
+      }
+      scanAll={
+        canManage
+          ? async () => {
+              await mutateAsync({ action: "scan-wanted" });
+            }
+          : undefined
+      }
       getWantedItem={getWantedItem}
     />
   );

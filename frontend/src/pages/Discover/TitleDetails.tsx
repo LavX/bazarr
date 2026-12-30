@@ -19,6 +19,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useDiscoverMetadata } from "@/apis/hooks/discover";
+import { usePermissions } from "@/apis/hooks/session";
 import { useDiscover } from "@/contexts/Discover";
 import EpisodePicker from "./EpisodePicker";
 import MediaPoster from "./MediaPoster";
@@ -116,6 +117,8 @@ export default function TitleDetails({
   onOptions: () => void;
   optionsOpen: boolean;
 }) {
+  const { can } = usePermissions();
+  const canReadLibrary = can("library.read");
   const { state, updateBrowsing, updateDraft, cancelPending } = useDiscover();
   const { id, kind, source, details, received, movie } = useSelectedTitle();
   const copyTmdbId = movie?.copies?.some((copy) => copy.source_id !== undefined)
@@ -335,54 +338,58 @@ export default function TitleDetails({
               <Text className={styles.detailOverview}>
                 {movie.overview || "No overview is available for this title."}
               </Text>
-              <div className={styles.detailAvailability}>
-                <span className={styles.libraryStatus} data-local={inLibrary}>
-                  <FontAwesomeIcon icon={inLibrary ? faCheck : faCloud} />
-                  {seerrClause
-                    ? `${libraryLabel}, ${seerrClause}`
-                    : libraryLabel}
-                </span>
-                {destinations.length === 1 && (
-                  <Button
-                    component={Link}
-                    to={destinations[0].to}
-                    className={styles.openLibrary}
-                    rightSection={<FontAwesomeIcon icon={faArrowRight} />}
-                  >
-                    Open in library
-                  </Button>
-                )}
-                {destinations.length > 1 && (
-                  <Menu position="bottom-start" withinPortal>
-                    <Menu.Target>
-                      <Button
-                        className={styles.openLibrary}
-                        rightSection={<FontAwesomeIcon icon={faChevronDown} />}
-                      >
-                        Open in library
-                      </Button>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Label>Choose a library</Menu.Label>
-                      {destinations.map((destination) => (
-                        <Menu.Item
-                          key={destination.to}
-                          component={Link}
-                          to={destination.to}
-                          leftSection={<FontAwesomeIcon icon={faHardDrive} />}
+              {canReadLibrary && (
+                <div className={styles.detailAvailability}>
+                  <span className={styles.libraryStatus} data-local={inLibrary}>
+                    <FontAwesomeIcon icon={inLibrary ? faCheck : faCloud} />
+                    {seerrClause
+                      ? `${libraryLabel}, ${seerrClause}`
+                      : libraryLabel}
+                  </span>
+                  {destinations.length === 1 && (
+                    <Button
+                      component={Link}
+                      to={destinations[0].to}
+                      className={styles.openLibrary}
+                      rightSection={<FontAwesomeIcon icon={faArrowRight} />}
+                    >
+                      Open in library
+                    </Button>
+                  )}
+                  {destinations.length > 1 && (
+                    <Menu position="bottom-start" withinPortal>
+                      <Menu.Target>
+                        <Button
+                          className={styles.openLibrary}
+                          rightSection={
+                            <FontAwesomeIcon icon={faChevronDown} />
+                          }
                         >
-                          {destination.label}
-                        </Menu.Item>
-                      ))}
-                    </Menu.Dropdown>
-                  </Menu>
-                )}
-                <SeerrAction
-                  title={movie}
-                  inLibrary={inLibrary}
-                  ownershipUncertain={ownershipUncertain}
-                />
-              </div>
+                          Open in library
+                        </Button>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Label>Choose a library</Menu.Label>
+                        {destinations.map((destination) => (
+                          <Menu.Item
+                            key={destination.to}
+                            component={Link}
+                            to={destination.to}
+                            leftSection={<FontAwesomeIcon icon={faHardDrive} />}
+                          >
+                            {destination.label}
+                          </Menu.Item>
+                        ))}
+                      </Menu.Dropdown>
+                    </Menu>
+                  )}
+                  <SeerrAction
+                    title={movie}
+                    inLibrary={inLibrary}
+                    ownershipUncertain={ownershipUncertain}
+                  />
+                </div>
+              )}
             </div>
           </article>
         </div>

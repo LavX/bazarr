@@ -2,7 +2,11 @@ import { FunctionComponent } from "react";
 import { Container, Stack } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
-import { useEpisodeBlacklist, useEpisodeDeleteBlacklist } from "@/apis/hooks";
+import {
+  useEpisodeBlacklist,
+  useEpisodeDeleteBlacklist,
+  usePermissions,
+} from "@/apis/hooks";
 import { useSourceFilter } from "@/apis/hooks/mediaSources";
 import { useAppTitle } from "@/apis/hooks/site";
 import { Toolbox } from "@/components";
@@ -13,6 +17,8 @@ import SourceFilter from "@/pages/views/SourceFilter";
 import Table from "./table";
 
 const BlacklistSeriesView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const filter = useSourceFilter("series", "sonarr", {
     includeDisabledSources: true,
     includeRetainedSources: true,
@@ -34,13 +40,15 @@ const BlacklistSeriesView: FunctionComponent = () => {
       <Container fluid px={0}>
         <Stack>
           <Toolbox>
-            <Toolbox.MutateButton
-              icon={faTrash}
-              disabled={!data?.length || blacklist.isFetching}
-              promise={() => mutateAsync({ all: true, ...scope })}
-            >
-              Remove All
-            </Toolbox.MutateButton>
+            {canManage && (
+              <Toolbox.MutateButton
+                icon={faTrash}
+                disabled={!data?.length || blacklist.isFetching}
+                promise={() => mutateAsync({ all: true, ...scope })}
+              >
+                Remove All
+              </Toolbox.MutateButton>
+            )}
             <SourceFilter
               labels={blacklistSourceLabels(
                 labels,
@@ -52,7 +60,7 @@ const BlacklistSeriesView: FunctionComponent = () => {
               showSingleSource
             />
           </Toolbox>
-          <Table blacklist={data ?? []} filter={filter} />
+          <Table blacklist={data ?? []} filter={filter} canManage={canManage} />
         </Stack>
       </Container>
     </QueryOverlay>

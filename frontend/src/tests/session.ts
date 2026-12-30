@@ -1,7 +1,9 @@
 /* eslint-disable camelcase -- Session API fixtures retain transport field names. */
 import { http, HttpResponse } from "msw";
+import queryClient from "@/apis/queries";
 import server from "@/tests/mocks/node";
 import { Permission, PERMISSIONS, SessionInfo } from "@/types/session";
+import { SESSION_QUERY_KEY } from "@/utilities/permissions";
 
 export function buildSessionFixture(
   permissions: readonly Permission[] = PERMISSIONS,
@@ -71,6 +73,7 @@ export function useSessionFixture(
     hasUpdate: prev?.hasUpdate ?? false,
     session: fixture,
   };
+  queryClient.setQueryData(SESSION_QUERY_KEY, fixture);
   server.use(http.get("/api/system/session", () => HttpResponse.json(fixture)));
   return fixture;
 }

@@ -29,7 +29,7 @@ import {
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemJobs } from "@/apis/hooks";
+import { usePermissions, useSystemJobs } from "@/apis/hooks";
 import Jobs = System.Jobs;
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { startCase } from "lodash";
@@ -135,6 +135,8 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
     setTimeout(() => action(), 50);
   };
 
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
   const {
     data: jobs,
     isLoading: jobsLoading,
@@ -280,7 +282,7 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                 <span>{startCase(status)}</span>
                               </UnstyledButton>
                             </Title>
-                            {status !== "running" && (
+                            {status !== "running" && canWrite && (
                               <Menu
                                 position="bottom-end"
                                 withArrow
@@ -498,28 +500,31 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                                   }
                                                   minPeriod={5}
                                                 />
-                                                <Tooltip label="Stop job">
-                                                  <ActionIcon
-                                                    variant="subtle"
-                                                    color="red"
-                                                    size="sm"
-                                                    aria-label={`Stop ${job?.job_name ?? "job"}`}
-                                                    onClick={() =>
-                                                      job?.job_id &&
-                                                      debouncedActionOnJobs({
-                                                        id: job.job_id,
-                                                        action: "cancel",
-                                                      })
-                                                    }
-                                                  >
-                                                    <FontAwesomeIcon
-                                                      icon={faStop}
-                                                      size="xs"
-                                                    />
-                                                  </ActionIcon>
-                                                </Tooltip>
+                                                {canWrite && (
+                                                  <Tooltip label="Stop job">
+                                                    <ActionIcon
+                                                      variant="subtle"
+                                                      color="red"
+                                                      size="sm"
+                                                      aria-label={`Stop ${job?.job_name ?? "job"}`}
+                                                      onClick={() =>
+                                                        job?.job_id &&
+                                                        debouncedActionOnJobs({
+                                                          id: job.job_id,
+                                                          action: "cancel",
+                                                        })
+                                                      }
+                                                    >
+                                                      <FontAwesomeIcon
+                                                        icon={faStop}
+                                                        size="xs"
+                                                      />
+                                                    </ActionIcon>
+                                                  </Tooltip>
+                                                )}
                                               </Group>
-                                            ) : status === "pending" ? (
+                                            ) : status === "pending" &&
+                                              canWrite ? (
                                               <Menu
                                                 position="bottom-end"
                                                 withArrow

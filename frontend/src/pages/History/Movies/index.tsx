@@ -4,7 +4,11 @@ import { Link } from "react-router";
 import { Anchor, Badge, Group, Switch, Text } from "@mantine/core";
 import { faFileExcel } from "@fortawesome/free-solid-svg-icons";
 import { CellContext, ColumnDef } from "@tanstack/react-table";
-import { useMovieAddBlacklist, useMovieHistoryPagination } from "@/apis/hooks";
+import {
+  useMovieAddBlacklist,
+  useMovieHistoryPagination,
+  usePermissions,
+} from "@/apis/hooks";
 import { MutateAction } from "@/components/async";
 import HistoryProvider from "@/components/bazarr/HistoryProvider";
 import Language from "@/components/bazarr/Language";
@@ -38,6 +42,8 @@ const MoviePlayCell = ({ row }: CellContext<History.MovieRow, unknown>) =>
   );
 
 const MoviesHistoryView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const addToBlacklist = useMovieAddBlacklist();
   const [includeEmbedded, setIncludeEmbedded] = useState(false);
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
@@ -218,7 +224,7 @@ const MoviesHistoryView: FunctionComponent = () => {
         header: "Excluded",
         accessorKey: "blacklisted",
         cell: ({ row }) => {
-          if (row.original.origin === "source") {
+          if (row.original.origin === "source" || !canManage) {
             return row.original.blacklisted ? (
               <Text size="sm">Excluded</Text>
             ) : null;
@@ -258,7 +264,15 @@ const MoviesHistoryView: FunctionComponent = () => {
         },
       },
     ],
-    [addToBlacklist, anchors, arrNames, defaultArr, labels, showBadge],
+    [
+      canManage,
+      addToBlacklist,
+      anchors,
+      arrNames,
+      defaultArr,
+      labels,
+      showBadge,
+    ],
   );
 
   return (

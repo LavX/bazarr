@@ -39,6 +39,7 @@ import {
   useDownloadMovieSubtitles,
   useIsMovieActionRunning,
   useMoviesProvider,
+  usePermissions,
   useSystemSettings,
 } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
@@ -81,6 +82,10 @@ import Table from "./table";
 const MovieDetailView: FunctionComponent = () => {
   const param = useParams();
   const id = Number.parseInt(param.id ?? "");
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
   const movieQuery = useMovieById(id);
   const { data: movie, isFetched } = movieQuery;
   const { data: movieHistory } = useMovieHistory(movie?.id);
@@ -142,7 +147,7 @@ const MovieDetailView: FunctionComponent = () => {
   const refetchMovie = movieQuery.refetch;
 
   useEffect(() => {
-    if (!movie || !needsMetadata || autoScan.current?.id === id) {
+    if (!canManage || !movie || !needsMetadata || autoScan.current?.id === id) {
       return;
     }
     setMetadataPending(true);
@@ -188,7 +193,7 @@ const MovieDetailView: FunctionComponent = () => {
     // No cleanup here: the movie refetching with its codecs filled in flips
     // needsMetadata, which re-runs this effect, and that must not end the
     // watch on the job. Leaving the title does, below.
-  }, [client, id, movie, needsMetadata, refetchMovie]);
+  }, [canManage, client, id, movie, needsMetadata, refetchMovie]);
 
   // A refetch can fill every codec before the job's terminal event arrives:
   // nothing is pending then, whatever the job still says.
@@ -300,124 +305,136 @@ const MovieDetailView: FunctionComponent = () => {
         </Breadcrumbs>
       </nav>
       <QueryOverlay result={movieQuery}>
-        <FullPageDropzone
-          openRef={openDropzone}
-          active={profile !== undefined}
-          onDrop={onDrop}
-        />
+        {canWrite && (
+          <FullPageDropzone
+            openRef={openDropzone}
+            active={profile !== undefined}
+            onDrop={onDrop}
+          />
+        )}
         <Toolbox wrapOnPhone>
           <Group gap="xs">
-            <Toolbox.Button
-              icon={faSync}
-              disabled={hasTask}
-              onClick={async () => {
-                if (movie) {
-                  await action({
-                    action: "sync",
-                    radarrid: movie.radarrId,
-                    arr_instance_id: movie.arr_instance_id,
-                  });
-                }
-              }}
-            >
-              Sync
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faHardDrive}
-              disabled={hasTask}
-              onClick={() => {
-                if (movie) {
-                  // Queued as a backend job: the request returns at once and the
-                  // scan reports through the jobs drawer. HTTP errors are
-                  // already reported by the API client.
-                  action({
-                    action: "scan-disk",
-                    radarrid: movie.radarrId,
-                    arr_instance_id: movie.arr_instance_id,
-                  }).catch(() => undefined);
-                }
-              }}
-            >
-              Scan Disk
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faSearch}
-              disabled={!isNumber(movie?.profileId)}
-              loading={hasTask}
-              onClick={async () => {
-                if (movie) {
-                  await action({
-                    action: "search-missing",
-                    radarrid: movie.radarrId,
-                    arr_instance_id: movie.arr_instance_id,
-                  });
-                }
-              }}
-            >
-              Search
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faMagnifyingGlass}
-              disabled={!isNumber(movie?.profileId) || hasTask}
-              onClick={() => {
-                if (movie) {
-                  modals.openContextModal(MovieSearchModal, {
-                    item: movie,
-                    download,
-                    query: useMoviesProvider,
-                  });
-                }
-              }}
-            >
-              Manual Search
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faMicrophone}
-              disabled={hasTask}
-              onClick={() => {
-                if (movie) {
-                  modals.openContextModal(WhisperTranscribeModal, {
-                    target: {
-                      kind: "movie",
-                      radarrId: movie.radarrId,
-                      arrInstanceId: movie.arr_instance_id ?? undefined,
-                      title: movie.title,
-                      profileId: movie.profileId,
-                    },
-                  });
-                }
-              }}
-            >
-              Transcribe with WhisperAI
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faLayerGroup}
-              disabled={availableLangs.length < 2}
-              onClick={() => {
-                if (movie) {
-                  modals.openContextModal(CombineModal, {
-                    scope: {
-                      kind: "movie",
-                      radarrId: movie.radarrId,
-                      arrInstanceId: movie.arr_instance_id ?? undefined,
-                    },
-                    availableLanguages: availableLangs,
-                  });
-                }
-              }}
-            >
-              Combine Subtitles
-            </Toolbox.Button>
+            {canManage && (
+              <>
+                <Toolbox.Button
+                  icon={faSync}
+                  disabled={hasTask}
+                  onClick={async () => {
+                    if (movie) {
+                      await action({
+                        action: "sync",
+                        radarrid: movie.radarrId,
+                        arr_instance_id: movie.arr_instance_id,
+                      });
+                    }
+                  }}
+                >
+                  Sync
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faHardDrive}
+                  disabled={hasTask}
+                  onClick={() => {
+                    if (movie) {
+                      // Queued as a backend job: the request returns at once and the
+                      // scan reports through the jobs drawer. HTTP errors are
+                      // already reported by the API client.
+                      action({
+                        action: "scan-disk",
+                        radarrid: movie.radarrId,
+                        arr_instance_id: movie.arr_instance_id,
+                      }).catch(() => undefined);
+                    }
+                  }}
+                >
+                  Scan Disk
+                </Toolbox.Button>
+              </>
+            )}
+            {canWrite && (
+              <>
+                <Toolbox.Button
+                  icon={faSearch}
+                  disabled={!isNumber(movie?.profileId)}
+                  loading={hasTask}
+                  onClick={async () => {
+                    if (movie) {
+                      await action({
+                        action: "search-missing",
+                        radarrid: movie.radarrId,
+                        arr_instance_id: movie.arr_instance_id,
+                      });
+                    }
+                  }}
+                >
+                  Search
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faMagnifyingGlass}
+                  disabled={!isNumber(movie?.profileId) || hasTask}
+                  onClick={() => {
+                    if (movie) {
+                      modals.openContextModal(MovieSearchModal, {
+                        item: movie,
+                        download,
+                        query: useMoviesProvider,
+                      });
+                    }
+                  }}
+                >
+                  Manual Search
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faMicrophone}
+                  disabled={hasTask}
+                  onClick={() => {
+                    if (movie) {
+                      modals.openContextModal(WhisperTranscribeModal, {
+                        target: {
+                          kind: "movie",
+                          radarrId: movie.radarrId,
+                          arrInstanceId: movie.arr_instance_id ?? undefined,
+                          title: movie.title,
+                          profileId: movie.profileId,
+                        },
+                      });
+                    }
+                  }}
+                >
+                  Transcribe with WhisperAI
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faLayerGroup}
+                  disabled={availableLangs.length < 2}
+                  onClick={() => {
+                    if (movie) {
+                      modals.openContextModal(CombineModal, {
+                        scope: {
+                          kind: "movie",
+                          radarrId: movie.radarrId,
+                          arrInstanceId: movie.arr_instance_id ?? undefined,
+                        },
+                        availableLanguages: availableLangs,
+                      });
+                    }
+                  }}
+                >
+                  Combine Subtitles
+                </Toolbox.Button>
+              </>
+            )}
             {movie && (
               <>
-                <PluginMediaActionsMenu
-                  mediaType="movie"
-                  id={movie.radarrId}
-                  arrInstanceId={movie.arr_instance_id}
-                  itemLabel={movie.title}
-                  variant="toolbox"
-                  disabled={hasTask}
-                />
+                {canWrite && (
+                  <PluginMediaActionsMenu
+                    mediaType="movie"
+                    id={movie.radarrId}
+                    arrInstanceId={movie.arr_instance_id}
+                    itemLabel={movie.title}
+                    variant="toolbox"
+                    disabled={hasTask}
+                  />
+                )}
                 <PlayOnMenu
                   mediaType="movie"
                   id={movie.id}
@@ -428,13 +445,15 @@ const MovieDetailView: FunctionComponent = () => {
             )}
           </Group>
           <Group gap="xs">
-            <Toolbox.Button
-              disabled={!allowEdit || movie.profileId === null || hasTask}
-              icon={faCloudUploadAlt}
-              onClick={() => openDropzone.current?.()}
-            >
-              Upload
-            </Toolbox.Button>
+            {canWrite && (
+              <Toolbox.Button
+                disabled={!allowEdit || movie.profileId === null || hasTask}
+                icon={faCloudUploadAlt}
+                onClick={() => openDropzone.current?.()}
+              >
+                Upload
+              </Toolbox.Button>
+            )}
             <Toolbox.Button
               disabled={downloadableLangs.length === 0}
               icon={faDownload}
@@ -453,24 +472,26 @@ const MovieDetailView: FunctionComponent = () => {
             >
               Download
             </Toolbox.Button>
-            <Toolbox.Button
-              icon={faWrench}
-              disabled={hasTask}
-              onClick={() => {
-                if (movie) {
-                  modals.openContextModal(
-                    ItemEditModal,
-                    {
-                      item: movie,
-                      mutation,
-                    },
-                    { title: movie.title },
-                  );
-                }
-              }}
-            >
-              Edit Movie
-            </Toolbox.Button>
+            {canManage && (
+              <Toolbox.Button
+                icon={faWrench}
+                disabled={hasTask}
+                onClick={() => {
+                  if (movie) {
+                    modals.openContextModal(
+                      ItemEditModal,
+                      {
+                        item: movie,
+                        mutation,
+                      },
+                      { title: movie.title },
+                    );
+                  }
+                }}
+              >
+                Edit Movie
+              </Toolbox.Button>
+            )}
             <Menu>
               <Menu.Target>
                 <Action
@@ -480,18 +501,20 @@ const MovieDetailView: FunctionComponent = () => {
                 />
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faToolbox} />}
-                  onClick={() => {
-                    if (movie) {
-                      modals.openContextModal(SubtitleToolsModal, {
-                        payload: [movie],
-                      });
-                    }
-                  }}
-                >
-                  Mass Edit
-                </Menu.Item>
+                {canWrite && (
+                  <Menu.Item
+                    leftSection={<FontAwesomeIcon icon={faToolbox} />}
+                    onClick={() => {
+                      if (movie) {
+                        modals.openContextModal(SubtitleToolsModal, {
+                          payload: [movie],
+                        });
+                      }
+                    }}
+                  >
+                    Mass Edit
+                  </Menu.Item>
+                )}
                 <Menu.Item
                   leftSection={<FontAwesomeIcon icon={faHistory} />}
                   onClick={() => {
@@ -517,6 +540,8 @@ const MovieDetailView: FunctionComponent = () => {
             disabled={hasTask}
             history={movieHistory}
             metadataPending={metadataPending}
+            canWrite={canWrite}
+            canTranslate={canTranslate}
           ></Table>
           {movie && (
             <PluginMediaPanels

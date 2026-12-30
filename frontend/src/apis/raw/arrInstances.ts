@@ -59,6 +59,12 @@ export interface ArrSportsSettings {
 
 export type ArrPathMapping = [remote: string, local: string];
 
+export interface ArrInstanceLabel {
+  id: number;
+  kind: ArrKind;
+  name: string;
+}
+
 export interface ArrInstance {
   id: number;
   kind: ArrKind;
@@ -183,6 +189,10 @@ class ArrInstancesApi extends BaseApi {
 
   list(kind?: ArrKind) {
     return this.get<ArrInstance[]>("", kind ? { kind } : undefined);
+  }
+
+  labels(kind?: ArrKind) {
+    return this.get<ArrInstanceLabel[]>("/labels", kind ? { kind } : undefined);
   }
 
   getOne(id: number) {

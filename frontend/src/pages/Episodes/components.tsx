@@ -71,6 +71,8 @@ interface Props {
   scoreInfo?: SubtitleScoreInfo;
   episode?: Item.Episode;
   profileId?: number | null;
+  readOnly?: boolean;
+  canTranslate?: boolean;
 }
 
 // Same thresholds as the movie detail ScoreBadge: green >= 90, yellow 70-89,
@@ -160,6 +162,8 @@ export const Subtitle: FunctionComponent<Props> = ({
   scoreInfo,
   episode,
   profileId,
+  readOnly = false,
+  canTranslate = true,
 }) => {
   const navigate = useNavigate();
   const modals = useModals();
@@ -338,6 +342,8 @@ export const Subtitle: FunctionComponent<Props> = ({
       <Group gap={4} wrap="nowrap">
         <SubtitleToolsMenu
           selections={selections}
+          readOnly={readOnly}
+          canTranslate={canTranslate}
           isCombinedOutput
           menu={{
             trigger: "click",
@@ -408,6 +414,8 @@ export const Subtitle: FunctionComponent<Props> = ({
   return (
     <>
       <SubtitleToolsMenu
+        readOnly={readOnly}
+        canTranslate={canTranslate}
         menu={{
           trigger: "click",
           position: "bottom-start",

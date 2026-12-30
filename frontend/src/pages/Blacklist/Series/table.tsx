@@ -16,9 +16,14 @@ import SourceTitle from "@/pages/Blacklist/SourceTitle";
 interface Props {
   blacklist: Blacklist.Episode[];
   filter: ReturnType<typeof useSourceFilter>;
+  canManage?: boolean;
 }
 
-const Table: FunctionComponent<Props> = ({ blacklist, filter }) => {
+const Table: FunctionComponent<Props> = ({
+  blacklist,
+  filter,
+  canManage = true,
+}) => {
   const removeFromBlacklist = useEpisodeDeleteBlacklist();
   const { showBadge, includeSources, labels, arrNames, defaultArr } = filter;
   const showSource =
@@ -108,21 +113,26 @@ const Table: FunctionComponent<Props> = ({ blacklist, filter }) => {
           }
         },
       },
-      {
-        id: "subs_id",
-        cell: ({ row: { original } }) => {
-          return (
-            <MutateAction
-              label="Remove from Excluded"
-              icon={faTrash}
-              mutation={removeFromBlacklist}
-              args={() => blacklistRowRemoval(original)}
-            ></MutateAction>
-          );
-        },
-      },
+      ...(canManage
+        ? [
+            {
+              id: "subs_id",
+              cell: ({ row: { original } }) => {
+                return (
+                  <MutateAction
+                    label="Remove from Excluded"
+                    icon={faTrash}
+                    mutation={removeFromBlacklist}
+                    args={() => blacklistRowRemoval(original)}
+                  ></MutateAction>
+                );
+              },
+            } satisfies ColumnDef<Blacklist.Episode>,
+          ]
+        : []),
     ],
     [
+      canManage,
       removeFromBlacklist,
       showSource,
       includeSources,

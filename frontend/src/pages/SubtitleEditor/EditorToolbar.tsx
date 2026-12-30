@@ -70,6 +70,7 @@ interface EditorToolbarProps {
   canSaveAs?: boolean;
   saveDisabled?: boolean;
   translating?: boolean;
+  allowTranslate?: boolean;
   referenceActive?: boolean;
   bookmarkFilterActive?: boolean;
   bookmarkCount?: number;
@@ -103,6 +104,7 @@ export default function EditorToolbar({
   canSaveAs = true,
   saveDisabled,
   translating,
+  allowTranslate = true,
   referenceActive,
   bookmarkFilterActive,
   bookmarkCount = 0,
@@ -445,36 +447,38 @@ export default function EditorToolbar({
               <FontAwesomeIcon icon={faBook} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip
-            label={canTranslate ? "AI Translate (Alt+T)" : translation.reason}
-            position="bottom"
-            withArrow
-          >
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              color={translating ? "violet" : "gray"}
-              // A natively disabled button never fires the pointer events a
-              // tooltip needs, so the reason would never show. The closed gate
-              // travels as data-disabled with a guarded click instead: the
-              // tooltip opens and the click does nothing.
-              data-disabled={!canTranslate || undefined}
-              style={{
-                opacity: canTranslate ? undefined : 0.5,
-                cursor: canTranslate ? undefined : "not-allowed",
-              }}
-              onClick={() => {
-                if (!canTranslate) return;
-                onAction("translate");
-              }}
-              aria-label="AI Translate"
+          {allowTranslate && (
+            <Tooltip
+              label={canTranslate ? "AI Translate (Alt+T)" : translation.reason}
+              position="bottom"
+              withArrow
             >
-              <FontAwesomeIcon
-                icon={translating ? faSpinner : faLanguage}
-                spin={translating}
-              />
-            </ActionIcon>
-          </Tooltip>
+              <ActionIcon
+                size="sm"
+                variant="subtle"
+                color={translating ? "violet" : "gray"}
+                // A natively disabled button never fires the pointer events a
+                // tooltip needs, so the reason would never show. The closed gate
+                // travels as data-disabled with a guarded click instead: the
+                // tooltip opens and the click does nothing.
+                data-disabled={!canTranslate || undefined}
+                style={{
+                  opacity: canTranslate ? undefined : 0.5,
+                  cursor: canTranslate ? undefined : "not-allowed",
+                }}
+                onClick={() => {
+                  if (!canTranslate) return;
+                  onAction("translate");
+                }}
+                aria-label="AI Translate"
+              >
+                <FontAwesomeIcon
+                  icon={translating ? faSpinner : faLanguage}
+                  spin={translating}
+                />
+              </ActionIcon>
+            </Tooltip>
+          )}
           {previewGroups.length > 0 && (
             <Menu shadow="md" width={240} position="bottom-start" withinPortal>
               <Menu.Target>

@@ -31,7 +31,11 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
-import { useSeriesModification, useSystemSettings } from "@/apis/hooks";
+import {
+  usePermissions,
+  useSeriesModification,
+  useSystemSettings,
+} from "@/apis/hooks";
 import { useSeriesLibrary } from "@/apis/hooks/library";
 import { useAppTitle } from "@/apis/hooks/site";
 import { useUpgradableItems } from "@/apis/hooks/subtitles";
@@ -76,6 +80,9 @@ function upgradableKey(upstreamId: number, arrInstanceId?: number | null) {
 }
 
 const SeriesView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
   const mutation = useSeriesModification();
   const modals = useModals();
 
@@ -159,26 +166,30 @@ const SeriesView: FunctionComponent = () => {
 
   const columns = useMemo<ColumnDef<LibraryRow<Item.Series>>[]>(
     () => [
-      {
-        id: "selection",
-        header: ({ table }) => (
-          <Checkbox
-            aria-label="Select all"
-            id="series-select-all"
-            indeterminate={table.getIsSomeRowsSelected()}
-            checked={table.getIsAllRowsSelected()}
-            onChange={table.getToggleAllRowsSelectedHandler()}
-          />
-        ),
-        cell: ({ row }) => (
-          <Checkbox
-            aria-label={`Select ${row.original.title}`}
-            id={`series-select-${row.index}`}
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-          />
-        ),
-      },
+      ...(canManage
+        ? [
+            {
+              id: "selection",
+              header: ({ table }) => (
+                <Checkbox
+                  aria-label="Select all"
+                  id="series-select-all"
+                  indeterminate={table.getIsSomeRowsSelected()}
+                  checked={table.getIsAllRowsSelected()}
+                  onChange={table.getToggleAllRowsSelectedHandler()}
+                />
+              ),
+              cell: ({ row }) => (
+                <Checkbox
+                  aria-label={`Select ${row.original.title}`}
+                  id={`series-select-${row.index}`}
+                  checked={row.getIsSelected()}
+                  onChange={row.getToggleSelectedHandler()}
+                />
+              ),
+            } as ColumnDef<LibraryRow<Item.Series>>,
+          ]
+        : []),
       {
         id: "status",
         cell: ({ row: { original } }) =>
@@ -337,172 +348,194 @@ const SeriesView: FunctionComponent = () => {
             } as ColumnDef<LibraryRow<Item.Series>>,
           ]
         : []),
-      {
-        id: "actions",
-        cell: ({ row: { original } }) => {
-          if (original.origin === "source")
-            return (
-              <LibrarySourceRowActions
-                kind="series"
-                row={original}
-                canUseLibrary={canUseSourceLibrary}
-              />
-            );
-          const batchItem: BatchItem = {
-            type: "series",
-            sonarrSeriesId: original.sonarrSeriesId,
-            arr_instance_id: original.arr_instance_id ?? undefined,
-          };
-          const wantedItem: WantedItem = {
-            type: "series",
-            sonarrSeriesId: original.sonarrSeriesId,
-            title: original.title,
-            arrInstanceId: original.arr_instance_id ?? undefined,
-          };
-          return (
-            <ResponsiveMenu
-              shadow="md"
-              width={220}
-              position="bottom-end"
-              sheetTitle={original.title}
-            >
-              <Menu.Target>
-                <Tooltip label="Actions">
-                  <ActionIcon aria-label="Actions" variant="subtle" size="sm">
-                    <FontAwesomeIcon icon={faEllipsisVertical} />
-                  </ActionIcon>
-                </Tooltip>
-              </Menu.Target>
-              <ResponsiveMenu.Dropdown>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
-                  onClick={() =>
-                    modals.openContextModal(
-                      ItemEditModal,
-                      { mutation, item: original },
-                      { title: original.title },
-                    )
-                  }
-                >
-                  Edit
-                </Menu.Item>
-                <Menu.Divider />
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faSync} size="sm" />}
-                  onClick={() =>
-                    modals.openContextModal(MassSyncModal, {
-                      items: [batchItem],
-                    })
-                  }
-                >
-                  Sync Subtitles
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faLanguage} size="sm" />}
-                  onClick={() =>
-                    modals.openContextModal(MassTranslateModal, {
-                      items: [wantedItem],
-                    })
-                  }
-                >
-                  Translate
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={
-                    <FontAwesomeIcon icon={faLayerGroup} size="sm" />
-                  }
-                  onClick={() =>
-                    modals.openContextModal(MassCombineModal, {
-                      items: [wantedItem],
-                    })
-                  }
-                >
-                  Combine Subtitles
-                </Menu.Item>
-                <Menu.Divider />
-                <Menu.Label>Subtitle Tools</Menu.Label>
-                {SUBTITLE_TOOL_ACTIONS.map(([action, label]) => (
-                  <Menu.Item
-                    key={action}
-                    onClick={() =>
-                      modals.openContextModal(BatchModConfirmModal, {
-                        items: [batchItem],
-                        action,
-                      })
-                    }
+      ...(canManage
+        ? [
+            {
+              id: "actions",
+              cell: ({ row: { original } }) => {
+                if (original.origin === "source")
+                  return (
+                    <LibrarySourceRowActions
+                      kind="series"
+                      row={original}
+                      canUseLibrary={canUseSourceLibrary}
+                    />
+                  );
+                const batchItem: BatchItem = {
+                  type: "series",
+                  sonarrSeriesId: original.sonarrSeriesId,
+                  arr_instance_id: original.arr_instance_id ?? undefined,
+                };
+                const wantedItem: WantedItem = {
+                  type: "series",
+                  sonarrSeriesId: original.sonarrSeriesId,
+                  title: original.title,
+                  arrInstanceId: original.arr_instance_id ?? undefined,
+                };
+                return (
+                  <ResponsiveMenu
+                    shadow="md"
+                    width={220}
+                    position="bottom-end"
+                    sheetTitle={original.title}
                   >
-                    {label}
-                  </Menu.Item>
-                ))}
-                <Menu.Divider />
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faHardDrive} size="sm" />}
-                  onClick={() =>
-                    modals.openContextModal(BatchModConfirmModal, {
-                      items: [batchItem],
-                      action: "scan-disk" as BatchAction,
-                    })
-                  }
-                >
-                  Scan Disk
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={
-                    <FontAwesomeIcon icon={faFileExport} size="sm" />
-                  }
-                  onClick={() =>
-                    modals.openContextModal(BatchModConfirmModal, {
-                      items: [batchItem],
-                      action: "extract" as BatchAction,
-                    })
-                  }
-                >
-                  Extract Embedded Tracks
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={
-                    <FontAwesomeIcon icon={faSpellCheck} size="sm" />
-                  }
-                  onClick={() =>
-                    modals.openContextModal(BatchModConfirmModal, {
-                      items: [batchItem],
-                      action: "ocr" as BatchAction,
-                    })
-                  }
-                >
-                  OCR Image Subtitles
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={
-                    <FontAwesomeIcon icon={faMagnifyingGlass} size="sm" />
-                  }
-                  onClick={() =>
-                    modals.openContextModal(BatchModConfirmModal, {
-                      items: [batchItem],
-                      action: "search-missing" as BatchAction,
-                    })
-                  }
-                >
-                  Search Missing
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faArrowUp} size="sm" />}
-                  onClick={() =>
-                    modals.openContextModal(BatchModConfirmModal, {
-                      items: [batchItem],
-                      action: "upgrade" as BatchAction,
-                    })
-                  }
-                >
-                  Upgrade
-                </Menu.Item>
-              </ResponsiveMenu.Dropdown>
-            </ResponsiveMenu>
-          );
-        },
-      },
+                    <Menu.Target>
+                      <Tooltip label="Actions">
+                        <ActionIcon
+                          aria-label="Actions"
+                          variant="subtle"
+                          size="sm"
+                        >
+                          <FontAwesomeIcon icon={faEllipsisVertical} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Menu.Target>
+                    <ResponsiveMenu.Dropdown>
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faWrench} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(
+                            ItemEditModal,
+                            { mutation, item: original },
+                            { title: original.title },
+                          )
+                        }
+                      >
+                        Edit
+                      </Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faSync} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(MassSyncModal, {
+                            items: [batchItem],
+                          })
+                        }
+                      >
+                        Sync Subtitles
+                      </Menu.Item>
+                      {canTranslate && (
+                        <Menu.Item
+                          leftSection={
+                            <FontAwesomeIcon icon={faLanguage} size="sm" />
+                          }
+                          onClick={() =>
+                            modals.openContextModal(MassTranslateModal, {
+                              items: [wantedItem],
+                            })
+                          }
+                        >
+                          Translate
+                        </Menu.Item>
+                      )}
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faLayerGroup} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(MassCombineModal, {
+                            items: [wantedItem],
+                          })
+                        }
+                      >
+                        Combine Subtitles
+                      </Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Label>Subtitle Tools</Menu.Label>
+                      {SUBTITLE_TOOL_ACTIONS.map(([action, label]) => (
+                        <Menu.Item
+                          key={action}
+                          onClick={() =>
+                            modals.openContextModal(BatchModConfirmModal, {
+                              items: [batchItem],
+                              action,
+                            })
+                          }
+                        >
+                          {label}
+                        </Menu.Item>
+                      ))}
+                      <Menu.Divider />
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faHardDrive} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(BatchModConfirmModal, {
+                            items: [batchItem],
+                            action: "scan-disk" as BatchAction,
+                          })
+                        }
+                      >
+                        Scan Disk
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faFileExport} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(BatchModConfirmModal, {
+                            items: [batchItem],
+                            action: "extract" as BatchAction,
+                          })
+                        }
+                      >
+                        Extract Embedded Tracks
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faSpellCheck} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(BatchModConfirmModal, {
+                            items: [batchItem],
+                            action: "ocr" as BatchAction,
+                          })
+                        }
+                      >
+                        OCR Image Subtitles
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faMagnifyingGlass} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(BatchModConfirmModal, {
+                            items: [batchItem],
+                            action: "search-missing" as BatchAction,
+                          })
+                        }
+                      >
+                        Search Missing
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon icon={faArrowUp} size="sm" />
+                        }
+                        onClick={() =>
+                          modals.openContextModal(BatchModConfirmModal, {
+                            items: [batchItem],
+                            action: "upgrade" as BatchAction,
+                          })
+                        }
+                      >
+                        Upgrade
+                      </Menu.Item>
+                    </ResponsiveMenu.Dropdown>
+                  </ResponsiveMenu>
+                );
+              },
+            } as ColumnDef<LibraryRow<Item.Series>>,
+          ]
+        : []),
     ],
     [
+      canManage,
+      canTranslate,
       mutation,
       modals,
       upgradableSeriesKeys,
@@ -711,10 +744,10 @@ const SeriesView: FunctionComponent = () => {
         getRowId={getLibraryRowKey}
         tagValues={tagFilter}
         onTagValuesChange={setTagFilter}
-        enableRowSelection
+        enableRowSelection={canManage}
         onSelectionChanged={setSelections}
-        selectionToolbar={selectionToolbar}
-        profileToolbar={profileToolbar}
+        selectionToolbar={canManage ? selectionToolbar : undefined}
+        profileToolbar={canManage ? profileToolbar : undefined}
         itemNoun={{ one: "series", other: "series" }}
       ></ItemView>
     </Container>

@@ -13,6 +13,7 @@ import {
 import { useDocumentTitle } from "@mantine/hooks";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useInstanceName } from "@/apis/hooks/site";
 import {
@@ -36,6 +37,8 @@ import SportsActivityFilters from "@/pages/views/SportsActivityFilters";
 // Wanted and History, so it inherited their columns and none of the paging or
 // styling the other two exclusion pages have.
 const BlacklistSportsView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const { activity, sourceActivity, isLoading } = useSportsAvailability();
   const [params] = useSearchParams();
   const { owner, includeSources, sourceKeys, labels } =
@@ -139,38 +142,45 @@ const BlacklistSportsView: FunctionComponent = () => {
             </TextPopover>
           ) : null,
       },
-      {
-        id: "remove",
-        // MutateAction, not a bare ActionIcon driven by remove.isPending: the
-        // mutation object is shared by every row, so one click spun every
-        // trash icon in the table and the Remove All button with it. This is
-        // what the movies exclusion table already uses, and it keeps the
-        // spinner on the button that was actually clicked.
-        cell: ({ row: { original } }) => (
-          <MutateAction
-            label="Remove exclusion"
-            icon={faTrash}
-            mutation={remove}
-            disabled={original.origin === "source" && !original.removal_key}
-            args={() => {
-              setRemovedNotice(false);
-              if (original.origin === "source") {
-                return original.removal_key
-                  ? {
-                      origin: "source" as const,
-                      id: original.id,
-                      removalKey: original.removal_key,
+      ...(canManage
+        ? [
+            {
+              id: "remove",
+              // MutateAction, not a bare ActionIcon driven by remove.isPending: the
+              // mutation object is shared by every row, so one click spun every
+              // trash icon in the table and the Remove All button with it. This is
+              // what the movies exclusion table already uses, and it keeps the
+              // spinner on the button that was actually clicked.
+              cell: ({ row: { original } }) => (
+                <MutateAction
+                  label="Remove exclusion"
+                  icon={faTrash}
+                  mutation={remove}
+                  disabled={
+                    original.origin === "source" && !original.removal_key
+                  }
+                  args={() => {
+                    setRemovedNotice(false);
+                    if (original.origin === "source") {
+                      return original.removal_key
+                        ? {
+                            origin: "source" as const,
+                            id: original.id,
+                            removalKey: original.removal_key,
+                          }
+                        : null;
                     }
-                  : null;
-              }
-              return { owner: original.arr_instance_id, id: original.id };
-            }}
-            onSuccess={() => setRemovedNotice(true)}
-          ></MutateAction>
-        ),
-      },
+                    return { owner: original.arr_instance_id, id: original.id };
+                  }}
+                  onSuccess={() => setRemovedNotice(true)}
+                ></MutateAction>
+              ),
+            } as ColumnDef<SportsActivityRow>,
+          ]
+        : []),
     ],
     [
+      canManage,
       multiInstance,
       sourceActivity,
       labels,
@@ -201,13 +211,15 @@ const BlacklistSportsView: FunctionComponent = () => {
           onLanguageChange={setLanguage}
           provider={provider}
           onProviderChange={setProvider}
-          actionLabel="Remove All"
+          actionLabel={canManage ? "Remove All" : undefined}
           actionColor="red"
           actionDisabled={query.paginationStatus.totalCount === 0}
           actionLoading={clearing}
-          onAction={setConfirmClear}
-          onSourceAction={setConfirmClear}
-          onAllSourcesAction={() => setConfirmClear("all")}
+          onAction={canManage ? setConfirmClear : undefined}
+          onSourceAction={canManage ? setConfirmClear : undefined}
+          onAllSourcesAction={
+            canManage ? () => setConfirmClear("all") : undefined
+          }
         />
         {removedNotice && (
           <Text size="sm">

@@ -44,6 +44,7 @@ import {
   useEpisodesBySeriesId,
   useEpisodesHistory,
   useIsAnyActionRunning,
+  usePermissions,
   useSeriesAction,
   useSeriesById,
   useSeriesModification,
@@ -79,6 +80,10 @@ import Table from "./table";
 const SeriesEpisodesView: FunctionComponent = () => {
   const params = useParams();
   const id = Number.parseInt(params.id as string);
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
 
   const seriesQuery = useSeriesById(id);
   const episodesQuery = useEpisodesBySeriesId(id);
@@ -277,98 +282,106 @@ const SeriesEpisodesView: FunctionComponent = () => {
         </Breadcrumbs>
       </nav>
       <QueryOverlay result={seriesQuery}>
-        <FullPageDropzone
-          openRef={openDropzone}
-          active={profile !== undefined}
-          onDrop={onDrop}
-        />
+        {canWrite && (
+          <FullPageDropzone
+            openRef={openDropzone}
+            active={profile !== undefined}
+            onDrop={onDrop}
+          />
+        )}
         <Toolbox wrapOnPhone>
           <Group gap="xs">
-            <Toolbox.Button
-              icon={faSync}
-              disabled={!available || hasTask}
-              onClick={async () => {
-                if (series) {
-                  await action({
-                    action: "sync",
-                    seriesid: series.sonarrSeriesId,
-                    arr_instance_id: series.arr_instance_id,
-                  });
-                }
-              }}
-            >
-              Sync
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faSearch}
-              onClick={async () => {
-                if (series) {
-                  await action({
-                    action: "search-missing",
-                    seriesid: series.sonarrSeriesId,
-                    arr_instance_id: series.arr_instance_id,
-                  });
-                }
-              }}
-              disabled={
-                series === undefined ||
-                series.episodeFileCount === 0 ||
-                series.profileId === null ||
-                !available
-              }
-              loading={hasTask}
-            >
-              Search
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faLayerGroup}
-              disabled={seriesAvailableLangs.length < 2}
-              onClick={() => {
-                if (series) {
-                  modals.openContextModal(CombineModal, {
-                    scope: {
-                      kind: "series",
-                      seriesId: series.sonarrSeriesId,
-                      arrInstanceId: series.arr_instance_id ?? undefined,
-                    },
-                    availableLanguages: seriesAvailableLangs,
-                  });
-                }
-              }}
-            >
-              Combine across series
-            </Toolbox.Button>
-            <Toolbox.Button
-              disabled={
-                series === undefined ||
-                series.episodeFileCount === 0 ||
-                !available ||
-                hasTask
-              }
-              icon={faBriefcase}
-              onClick={() => {
-                if (episodes) {
-                  modals.openContextModal(SubtitleToolsModal, {
-                    payload: episodes,
-                  });
-                }
-              }}
-            >
-              Mass Edit
-            </Toolbox.Button>
-            <Toolbox.Button
-              disabled={
-                series === undefined ||
-                series.episodeFileCount === 0 ||
-                series.profileId === null ||
-                !available ||
-                hasTask
-              }
-              icon={faCloudUploadAlt}
-              onClick={() => openDropzone.current?.()}
-            >
-              Upload
-            </Toolbox.Button>
+            {canManage && (
+              <Toolbox.Button
+                icon={faSync}
+                disabled={!available || hasTask}
+                onClick={async () => {
+                  if (series) {
+                    await action({
+                      action: "sync",
+                      seriesid: series.sonarrSeriesId,
+                      arr_instance_id: series.arr_instance_id,
+                    });
+                  }
+                }}
+              >
+                Sync
+              </Toolbox.Button>
+            )}
+            {canWrite && (
+              <>
+                <Toolbox.Button
+                  icon={faSearch}
+                  onClick={async () => {
+                    if (series) {
+                      await action({
+                        action: "search-missing",
+                        seriesid: series.sonarrSeriesId,
+                        arr_instance_id: series.arr_instance_id,
+                      });
+                    }
+                  }}
+                  disabled={
+                    series === undefined ||
+                    series.episodeFileCount === 0 ||
+                    series.profileId === null ||
+                    !available
+                  }
+                  loading={hasTask}
+                >
+                  Search
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faLayerGroup}
+                  disabled={seriesAvailableLangs.length < 2}
+                  onClick={() => {
+                    if (series) {
+                      modals.openContextModal(CombineModal, {
+                        scope: {
+                          kind: "series",
+                          seriesId: series.sonarrSeriesId,
+                          arrInstanceId: series.arr_instance_id ?? undefined,
+                        },
+                        availableLanguages: seriesAvailableLangs,
+                      });
+                    }
+                  }}
+                >
+                  Combine across series
+                </Toolbox.Button>
+                <Toolbox.Button
+                  disabled={
+                    series === undefined ||
+                    series.episodeFileCount === 0 ||
+                    !available ||
+                    hasTask
+                  }
+                  icon={faBriefcase}
+                  onClick={() => {
+                    if (episodes) {
+                      modals.openContextModal(SubtitleToolsModal, {
+                        payload: episodes,
+                      });
+                    }
+                  }}
+                >
+                  Mass Edit
+                </Toolbox.Button>
+                <Toolbox.Button
+                  disabled={
+                    series === undefined ||
+                    series.episodeFileCount === 0 ||
+                    series.profileId === null ||
+                    !available ||
+                    hasTask
+                  }
+                  icon={faCloudUploadAlt}
+                  onClick={() => openDropzone.current?.()}
+                >
+                  Upload
+                </Toolbox.Button>
+              </>
+            )}
             <Toolbox.Button
               disabled={
                 series === undefined ||
@@ -395,14 +408,16 @@ const SeriesEpisodesView: FunctionComponent = () => {
             </Toolbox.Button>
             {series && (
               <>
-                <PluginMediaActionsMenu
-                  mediaType="episode"
-                  targets={pluginEpisodeTargets}
-                  itemLabel={series.title}
-                  scopeLabel="episodes"
-                  variant="toolbox"
-                  disabled={hasTask || !available}
-                />
+                {canWrite && (
+                  <PluginMediaActionsMenu
+                    mediaType="episode"
+                    targets={pluginEpisodeTargets}
+                    itemLabel={series.title}
+                    scopeLabel="episodes"
+                    variant="toolbox"
+                    disabled={hasTask || !available}
+                  />
+                )}
                 <PlayOnMenu
                   mediaType="series"
                   id={series.id}
@@ -423,53 +438,57 @@ const SeriesEpisodesView: FunctionComponent = () => {
             >
               {isAllRowExpanded ? "Collapse All" : "Expand All"}
             </Toolbox.Button>
-            <Menu shadow="md" width={200}>
-              <Menu.Target>
-                <div>
-                  <Toolbox.Button icon={faEllipsisVertical}>
-                    More
-                  </Toolbox.Button>
-                </div>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faHardDrive} size="sm" />}
-                  disabled={!available || hasTask}
-                  onClick={() => {
-                    if (series) {
-                      // Queued as a backend job: the request returns at once and the
-                      // scan reports through the jobs drawer. HTTP errors are
-                      // already reported by the API client.
-                      action({
-                        action: "scan-disk",
-                        seriesid: series.sonarrSeriesId,
-                        arr_instance_id: series.arr_instance_id,
-                      }).catch(() => undefined);
+            {canManage && (
+              <Menu shadow="md" width={200}>
+                <Menu.Target>
+                  <div>
+                    <Toolbox.Button icon={faEllipsisVertical}>
+                      More
+                    </Toolbox.Button>
+                  </div>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={
+                      <FontAwesomeIcon icon={faHardDrive} size="sm" />
                     }
-                  }}
-                >
-                  Scan Disk
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
-                  disabled={hasTask}
-                  onClick={() => {
-                    if (series) {
-                      modals.openContextModal(
-                        ItemEditModal,
-                        {
-                          item: series,
-                          mutation,
-                        },
-                        { title: series.title },
-                      );
-                    }
-                  }}
-                >
-                  Edit Series
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+                    disabled={!available || hasTask}
+                    onClick={() => {
+                      if (series) {
+                        // Queued as a backend job: the request returns at once and the
+                        // scan reports through the jobs drawer. HTTP errors are
+                        // already reported by the API client.
+                        action({
+                          action: "scan-disk",
+                          seriesid: series.sonarrSeriesId,
+                          arr_instance_id: series.arr_instance_id,
+                        }).catch(() => undefined);
+                      }
+                    }}
+                  >
+                    Scan Disk
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
+                    disabled={hasTask}
+                    onClick={() => {
+                      if (series) {
+                        modals.openContextModal(
+                          ItemEditModal,
+                          {
+                            item: series,
+                            mutation,
+                          },
+                          { title: series.title },
+                        );
+                      }
+                    }}
+                  >
+                    Edit Series
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            )}
           </Group>
         </Toolbox>
         <Stack>
@@ -482,6 +501,9 @@ const SeriesEpisodesView: FunctionComponent = () => {
               profile={profile}
               seriesWhisperFallback={series?.whisper_fallback}
               disabled={hasTask || !series || series.profileId === null}
+              canWrite={canWrite}
+              canManage={canManage}
+              canTranslate={canTranslate}
               onAllRowsExpandedChanged={setIsAllRowExpanded}
             ></Table>
           </QueryOverlay>
