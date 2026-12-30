@@ -180,7 +180,7 @@ describe("Discover application shell", () => {
     state.sonarr = false;
     const { user, router } = renderShell();
     const nav = await screen.findByRole("navigation", {
-      name: "Main navigation",
+      name: "Main",
     });
     await user.click(within(nav).getByRole("button", { name: "Wanted" }));
     expect(
@@ -210,7 +210,7 @@ describe("Discover application shell", () => {
     state.radarr = false;
     const { user } = renderShell();
     const nav = await screen.findByRole("navigation", {
-      name: "Main navigation",
+      name: "Main",
     });
     // A library that is not attached is not a destination, and it is not a
     // setup entry either: the sidebar describes the install the reader has.

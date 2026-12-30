@@ -34,8 +34,11 @@
      shows and the glow reaching up behind the header is untouched. */
   overflow-x: clip;
   color: var(--bz-text-primary);
-  caret-color: var(--mantine-color-brand-5);
-  accent-color: var(--mantine-color-brand-5);
+  caret-color: var(--bz-focus-ring);
+  accent-color: light-dark(
+    var(--mantine-color-brand-7),
+    var(--mantine-color-brand-5)
+  );
 
   ::selection {
     background: var(--mantine-color-brand-3);
@@ -43,7 +46,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--mantine-color-brand-5);
+    outline: 2px solid var(--bz-focus-ring);
     outline-offset: 3px;
   }
 
@@ -189,10 +192,14 @@
     border-color var(--bz-duration-normal) var(--bz-ease-standard),
     box-shadow var(--bz-duration-normal) var(--bz-ease-standard);
   &:focus-within {
-    border-color: var(--mantine-color-brand-5);
+    border-color: var(--bz-focus-ring);
     box-shadow: 0 0 0 2px var(--discover-bar-focus);
   }
-  :focus-visible {
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--bz-focus-ring);
+    outline-offset: 2px;
+  }
+  input:focus-visible {
     outline: none;
   }
   input,
@@ -238,7 +245,7 @@
     color: var(--bz-text-primary);
   }
   &:focus-visible {
-    outline: 2px solid var(--mantine-color-brand-5);
+    outline: 2px solid var(--bz-focus-ring);
     outline-offset: 2px;
   }
 }
@@ -647,6 +654,7 @@
   }
   > * + *::before {
     content: ",";
+    content: "," / "";
     margin-inline-end: 0.5ch;
   }
 }
@@ -1268,7 +1276,7 @@
     align-items: center;
   }
   a:focus-visible {
-    outline: 2px solid var(--mantine-color-brand-5);
+    outline: 2px solid var(--bz-focus-ring);
     outline-offset: 3px;
   }
 }
@@ -2007,7 +2015,7 @@
   }
   &:focus,
   &:focus-within {
-    border-color: var(--mantine-color-brand-5);
+    border-color: var(--bz-focus-ring);
   }
 }
 

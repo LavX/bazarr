@@ -194,7 +194,7 @@
 .logo,
 .expandedControls {
   &:focus-visible {
-    outline: 2px solid var(--mantine-color-brand-5);
+    outline: 2px solid var(--bz-focus-ring);
     outline-offset: -2px;
   }
 }
@@ -251,33 +251,67 @@
     min-height: 44px;
   }
   :focus-visible {
-    outline: 2px solid var(--mantine-color-brand-5);
+    outline: 2px solid var(--bz-focus-ring);
     outline-offset: -2px;
   }
 }
 .navigationBody {
   overflow: hidden;
 }
+.mobileSearchToggle {
+  display: none;
+}
+
 @media (max-width: 47.99em) {
   .headerLayout {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 8px;
-    padding: 10px 18px;
+    padding: 8px 14px;
   }
   .headerIdentity {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  .headerIdentity button {
+  .headerIdentity button,
+  .mobileSearchToggle {
     min-width: 44px;
     min-height: 44px;
   }
+  .mobileSearchToggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    background: transparent;
+    border: 1px solid var(--bz-border-input);
+    border-radius: 8px;
+    color: var(--bz-text-primary);
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--bz-focus-ring);
+      outline-offset: 2px;
+    }
+  }
   .pageName {
-    font-size: mantine.rem(22px);
+    font-size: mantine.rem(20px);
   }
   .headerSearch {
-    flex-basis: 100%;
+    display: none;
+  }
+  .headerSearch[data-open="true"] {
+    display: block;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    padding: 8px 14px 12px;
+    background: var(--bz-surface-ground);
+    border-bottom: 1px solid var(--bz-border-interactive);
     max-width: none;
+    z-index: 30;
   }
 }
 @media (pointer: coarse) {
@@ -336,6 +370,16 @@
     var(--mantine-color-gray-5),
     var(--mantine-color-gray-6)
   );
+}
+
+@media (forced-colors: active) {
+  .shell .appHeader {
+    border-bottom: 1px solid CanvasText !important;
+  }
+  .connectionDot {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
 }
 
 .jobsButton {

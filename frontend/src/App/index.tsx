@@ -244,12 +244,19 @@ const App: FunctionComponent = () => {
               breakpoint: "sm",
               collapsed: { mobile: true },
             }}
-            header={{ height: { base: 134, sm: 82 } }}
+            header={{ height: { base: 60, sm: 82 } }}
             padding={0}
           >
+            <a href="#main-content" className="bz-skip-link">
+              Skip to main content
+            </a>
             <AppHeader />
             <AppNavbar></AppNavbar>
-            <AppShell.Main className={shellStyles.main}>
+            <AppShell.Main
+              id="main-content"
+              tabIndex={-1}
+              className={shellStyles.main}
+            >
               {!online && hasConnected && (
                 <Alert
                   color="yellow"

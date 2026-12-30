@@ -80,8 +80,12 @@ const Authentication: FunctionComponent = () => {
     };
   }, [backdrops]);
 
+  useEffect(() => {
+    document.title = "Sign in - Bazarr+";
+  }, []);
+
   return (
-    <div className={styles.page}>
+    <main id="main-content" className={styles.page}>
       <div className={styles.backdrops} aria-hidden="true">
         {backdrops.map((url, index) => (
           <div
@@ -103,9 +107,9 @@ const Authentication: FunctionComponent = () => {
             <img
               className={styles.logo}
               src={`${Environment.baseUrl}/images/logo_no_orb128.png`}
-              alt="Bazarr+"
+              alt=""
             />
-            <Text className={styles.wordmark} component="div">
+            <Text className={styles.wordmark} component="h1">
               Bazarr<span className={styles.accent}>+</span>
             </Text>
             <Text className={styles.subtitle} component="div">
@@ -139,7 +143,7 @@ const Authentication: FunctionComponent = () => {
           </form>
         </Stack>
       </section>
-    </div>
+    </main>
   );
 };
 

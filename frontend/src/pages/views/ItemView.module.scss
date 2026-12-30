@@ -75,7 +75,7 @@
     // 280px tall and pushed the table off the screen.
     &[data-holds="actions"] .head {
       overflow-x: auto;
-      scrollbar-width: none;
+      scrollbar-width: thin;
 
       > * {
         flex-shrink: 0;
