@@ -692,7 +692,9 @@ def test_discover_and_compat_response_mapper_propagate_origin_flags():
     auto_os = subtitle_to_os_entry(auto_sub, 3, "movie", "tt1234567", video=video)[
         "attributes"
     ]
-    assert mt_os["machine_translated"] is True and mt_os["ai_translated"] is False
+    # OS.com compat wire contract passes through both provider flags independently
+    # while still clearing both for user-owned autotranslate/whisperai subtitles.
+    assert mt_os["machine_translated"] is True and mt_os["ai_translated"] is True
     assert ai_os["machine_translated"] is False and ai_os["ai_translated"] is True
     assert auto_os["machine_translated"] is False and auto_os["ai_translated"] is False
 
