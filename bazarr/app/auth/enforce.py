@@ -179,28 +179,46 @@ def _resolve_editor_stream_token_principal() -> Principal | None:
             parsed_arr_id = int(arr_instance_id)
         except (TypeError, ValueError):
             return None
-    if stream_token.verify_stream_token(
+    payload = stream_token.verify_stream_token_payload(
         token,
         view_args.get("media_type"),
         view_args.get("media_id"),
         parsed_arr_id,
         view_args.get("audio_track"),
-    ):
+    )
+    if payload is None:
+        return None
+
+    if "u" in payload:
+        try:
+            uid = int(payload["u"])
+            epoch = int(payload["ep"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        principal = resolve_user_id(uid, via="stream_token")
+        if (
+            principal is None
+            or principal.auth_epoch != epoch
+            or not is_allowed(principal.permissions, frozenset({"subtitles.write"}))
+        ):
+            return None
         g.editor_hls_stream_token = token
-        principal = bootstrap_principal(via="stream_token")
-        if principal is not None:
-            return principal
-        # Minimal fallback when running without a seeded DB in isolated tests.
-        return Principal(
-            user_id=0,
-            username="admin",
-            role_slug="administrator",
-            permissions=frozenset({"subtitles.write"}),
-            auth_epoch=1,
-            is_bootstrap=True,
-            via="stream_token",
-        )
-    return None
+        return principal
+
+    g.editor_hls_stream_token = token
+    principal = bootstrap_principal(via="stream_token")
+    if principal is not None:
+        return principal
+    # Minimal fallback when running without a seeded DB in isolated tests.
+    return Principal(
+        user_id=0,
+        username="admin",
+        role_slug="administrator",
+        permissions=frozenset({"subtitles.write"}),
+        auth_epoch=1,
+        is_bootstrap=True,
+        via="stream_token",
+    )
 
 
 def _resolve_browser_principal() -> Principal | None:

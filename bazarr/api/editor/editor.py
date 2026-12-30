@@ -1413,6 +1413,12 @@ class EditorStreamToken(Resource):
                 pass
 
         lifetime = stream_token_lifetime(duration)
+        principal = getattr(g, "principal", None)
+        user_binding = (
+            {"user_id": principal.user_id, "auth_epoch": principal.auth_epoch}
+            if principal is not None and getattr(principal, "user_id", 0) > 0
+            else {}
+        )
         token = mint_stream_token(
             media_type,
             media_id,
@@ -1420,6 +1426,7 @@ class EditorStreamToken(Resource):
             audio_track,
             lifetime,
             **({"source_scope": source_scope} if source_scope is not None else {}),
+            **user_binding,
         )
         return _token_route_response({"token": token, "lifetime": lifetime})
 

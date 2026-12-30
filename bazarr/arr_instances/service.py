@@ -460,6 +460,13 @@ def list_instances(session, kind=None):
     return [to_safe_dict(i) for i in repo.list(kind=kind)], 200
 
 
+def list_instance_labels(session, kind=None):
+    repo = ArrInstanceRepository(session)
+    return [
+        {"id": i.id, "kind": i.kind, "name": i.name} for i in repo.list(kind=kind)
+    ], 200
+
+
 def get_instance(session, instance_id):
     repo = ArrInstanceRepository(session)
     row = repo.get(instance_id)

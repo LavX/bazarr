@@ -256,6 +256,15 @@ class ArrInstanceItem(Resource):
         return body, status
 
 
+@api_ns_system_arr_instances.route("/system/arr-instances/labels")
+class ArrInstanceLabels(Resource):
+    @authenticate
+    def get(self):
+        kind = request.args.get("kind") or None
+        body, status = service.list_instance_labels(database, kind)
+        return body, status
+
+
 @api_ns_system_arr_instances.route("/system/arr-instances/test")
 class ArrInstanceTest(Resource):
     @authenticate

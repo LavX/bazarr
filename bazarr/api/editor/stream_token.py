@@ -99,14 +99,14 @@ def mint_stream_token(
     lifetime_seconds,
     *,
     source_scope=None,
+    user_id=None,
+    auth_epoch=None,
 ):
-    """Mint a token binding one media item, arr instance and audio track.
+    """Mint a token binding one media item, arr instance, audio track, and caller.
 
-    The start time and the player parameter are not bound, so a new
-    start-time session on the same track reuses the token. Nothing here
-    logs; a token grants one media item's stream on one audio track for
-    its lifetime and nothing else, but it is still a credential, and the
-    formatter redacts only apikey values.
+    When ``user_id`` is provided, ``u`` and ``ep`` bind the token to that user
+    row and their current ``auth_epoch`` so a disable, role change, password
+    change, or key rotation refuses outstanding tokens immediately.
     """
     payload = {
         "k": TOKEN_TYPE,
@@ -118,6 +118,9 @@ def mint_stream_token(
     }
     if source_scope is not None:
         payload["s"] = source_scope
+    if user_id is not None:
+        payload["u"] = int(user_id)
+        payload["ep"] = 1 if auth_epoch is None else int(auth_epoch)
     p_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     sig = hmac.new(_signing_key(), p_bytes, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(p_bytes + b"." + sig).decode().rstrip("=")
@@ -154,6 +157,29 @@ def parse_stream_token(token):
     return payload
 
 
+def verify_stream_token_payload(
+    token, media_type, media_id, arr_instance_id, audio_track
+):
+    """Return the verified token payload for this media, instance and track, or None."""
+    payload = parse_stream_token(token)
+    if payload is None:
+        return None
+    try:
+        minted_instance = payload.get("a")
+        scope_instance = None if arr_instance_id is None else int(arr_instance_id)
+        if (
+            payload.get("m") == media_type
+            and int(payload.get("i")) == int(media_id)
+            and (None if minted_instance is None else int(minted_instance))
+            == scope_instance
+            and int(payload.get("t")) == int(audio_track)
+        ):
+            return payload
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def verify_stream_token(token, media_type, media_id, arr_instance_id, audio_track):
     """Whether the token was minted for exactly this media, instance and track.
 
@@ -161,18 +187,9 @@ def verify_stream_token(token, media_type, media_id, arr_instance_id, audio_trac
     expired token and one minted for another media item, arr instance or
     audio track are all refused.
     """
-    payload = parse_stream_token(token)
-    if payload is None:
-        return False
-    try:
-        minted_instance = payload.get("a")
-        scope_instance = None if arr_instance_id is None else int(arr_instance_id)
-        return (
-            payload.get("m") == media_type
-            and int(payload.get("i")) == int(media_id)
-            and (None if minted_instance is None else int(minted_instance))
-            == scope_instance
-            and int(payload.get("t")) == int(audio_track)
+    return (
+        verify_stream_token_payload(
+            token, media_type, media_id, arr_instance_id, audio_track
         )
-    except (TypeError, ValueError):
-        return False
+        is not None
+    )

@@ -388,13 +388,33 @@ def authenticate_header_or_stream_token(actual_method):
                     arr_instance_id = int(arr_instance_id)
                 except (TypeError, ValueError):
                     return _editor_unauthorized_response()
-            if stream_token.verify_stream_token(
+            payload = stream_token.verify_stream_token_payload(
                 token,
                 kwargs.get("media_type"),
                 kwargs.get("media_id"),
                 arr_instance_id,
                 kwargs.get("audio_track"),
-            ):
+            )
+            if payload is not None:
+                if "u" in payload:
+                    from app.auth.store import resolve_user_id
+                    from app.authz import is_allowed
+
+                    try:
+                        uid = int(payload["u"])
+                        epoch = int(payload["ep"])
+                    except (KeyError, TypeError, ValueError):
+                        return _editor_unauthorized_response()
+                    bound = resolve_user_id(uid, via="stream_token")
+                    if (
+                        bound is None
+                        or bound.auth_epoch != epoch
+                        or not is_allowed(
+                            bound.permissions, frozenset({"subtitles.write"})
+                        )
+                    ):
+                        return _editor_unauthorized_response()
+                    g.principal = bound
                 # The token was verified against this route's own scope, so
                 # the handler may echo it into the playlist it returns. Only
                 # the verified token reaches it: a st that merely rode along

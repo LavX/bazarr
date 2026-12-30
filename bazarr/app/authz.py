@@ -501,6 +501,7 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "system/lapse/test": {"POST": _ADMIN},
     "system/webhooks/test": {"POST": _ADMIN},
     "system/arr-instances": {"GET": _ADMIN, "POST": _ADMIN},
+    "system/arr-instances/labels": {"GET": _LIB_READ},
     "system/arr-instances/<int:instance_id>": {
         "GET": _ADMIN,
         "PATCH": _ADMIN,
