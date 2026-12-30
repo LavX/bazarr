@@ -479,3 +479,47 @@ it("spins on the clicked row while its download runs, and only there", async () 
   const [, untouched] = screen.getAllByLabelText("Download");
   expect(untouched).toBeEnabled();
 });
+
+describe("ManualSearchModal: origin badges", () => {
+  it("renders MT and AI badges for third-party providers and exempts user-owned providers", async () => {
+    const user = userEvent.setup();
+    const results = [
+      makeSearchResult({
+        provider: "subtitlecat",
+        machine_translated: true,
+        ai_translated: true,
+        score: 85,
+      }),
+      makeSearchResult({
+        provider: "opensubtitlescom",
+        url: "https://www.opensubtitles.com/en/subtitles/5678",
+        ai_translated: true,
+        machine_translated: false,
+        score: 80,
+      }),
+      makeSearchResult({
+        provider: "autotranslate",
+        url: undefined,
+        ai_translated: true,
+        machine_translated: true,
+        score: 75,
+      }),
+    ];
+
+    renderModal(results);
+    await user.click(screen.getByRole("button", { name: /^search$/i }));
+
+    expect(
+      await screen.findByLabelText("Machine-translated by provider"),
+    ).toHaveTextContent("MT");
+    expect(
+      screen.getByLabelText("AI-translated by provider"),
+    ).toHaveTextContent("AI");
+    expect(
+      screen.getAllByLabelText("Machine-translated by provider"),
+    ).toHaveLength(1);
+    expect(screen.getAllByLabelText("AI-translated by provider")).toHaveLength(
+      1,
+    );
+  });
+});

@@ -90,7 +90,9 @@ it("filters history and cancels, reopens, then excludes only the selected owner"
   );
   customRender(<SportsHistoryView />);
   await screen.findByText("Final", undefined, { timeout: 8000 });
-  expect(screen.getByLabelText("AI-translated")).toHaveTextContent("AI");
+  expect(screen.getByLabelText("AI-translated by provider")).toHaveTextContent(
+    "AI",
+  );
   await user.type(screen.getByRole("textbox", { name: "Language" }), "en");
   await waitFor(() => expect(filtered).toBe(true));
   await user.click(screen.getByRole("button", { name: "Exclude" }));

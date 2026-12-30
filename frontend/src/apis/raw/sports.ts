@@ -133,6 +133,7 @@ export interface SportsRecord extends SportsSourceFields {
   subs_id: string | null;
   action?: number;
   ai_translated?: boolean;
+  machine_translated?: boolean;
   description?: string;
   score?: number | null;
   score_out_of?: number | null;

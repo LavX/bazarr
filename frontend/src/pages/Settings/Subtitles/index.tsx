@@ -405,13 +405,13 @@ const SettingsSubtitlesView: FunctionComponent = () => {
             on.
           </Message>
           <Check
-            label="Upgrade Translated Subtitles"
+            label="Upgrade Bazarr+ Translated Subtitles"
             settingKey="settings-general-upgrade_translated"
           ></Check>
           <Message>
-            Upgrade subtitles that were produced by translation. Off by default,
-            including on existing installs. A real provider subtitle can still
-            replace a translation when this is on.
+            Upgrade subtitles created by Bazarr+ Translation or Auto Translate
+            when a matching provider subtitle becomes available. Off by default,
+            including on existing installs.
           </Message>
         </CollapseBox>
       </Section>

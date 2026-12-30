@@ -64,7 +64,9 @@ describe("History Movies", () => {
 
     expect(screen.getByText("Name")).toBeInTheDocument();
     expect(screen.getByText("Language")).toBeInTheDocument();
-    expect(screen.getByLabelText("AI-translated")).toHaveTextContent("AI");
+    expect(
+      screen.getByLabelText("AI-translated by provider"),
+    ).toHaveTextContent("AI");
     expect(screen.getByText("Score")).toBeInTheDocument();
     expect(screen.getByText("Match")).toBeInTheDocument();
     expect(screen.getByText("Date")).toBeInTheDocument();

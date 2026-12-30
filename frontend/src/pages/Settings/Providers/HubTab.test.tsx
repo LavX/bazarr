@@ -91,8 +91,12 @@ it("saves the AI subtitle penalty as a bounded integer setting", async () => {
     </AllProviders>,
   );
   const user = userEvent.setup();
+  const blockSwitch = await screen.findByLabelText(
+    "Block machine-translated subtitles from providers",
+  );
+  expect(blockSwitch).toBeInTheDocument();
   const input = await screen.findByLabelText(
-    "AI-translated subtitle penalty (%)",
+    "Provider AI subtitle score penalty (%)",
   );
   await user.clear(input);
   await user.type(input, "10");

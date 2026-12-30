@@ -22,6 +22,10 @@ import {
   HistoryUpgrade,
 } from "@/pages/History/HistoryCells";
 import {
+  HistoryOriginFilter,
+  matchesHistoryOriginAndProvider,
+} from "@/pages/History/HistoryOriginFilter";
+import {
   useHistorySourcePresentation,
   useHistorySources,
 } from "@/pages/History/sourceHistory";
@@ -45,6 +49,8 @@ const EpisodePlayCell = ({
 const SeriesHistoryView: FunctionComponent = () => {
   const addToBlacklist = useEpisodeAddBlacklist();
   const [includeEmbedded, setIncludeEmbedded] = useState(false);
+  const [providerFilter, setProviderFilter] = useState<string | null>(null);
+  const [originFilter, setOriginFilter] = useState<string | null>(null);
   const sources = useHistorySources("sonarr");
   const query = useEpisodeHistoryPagination(
     includeEmbedded,
@@ -59,7 +65,27 @@ const SeriesHistoryView: FunctionComponent = () => {
   } = useHistorySourcePresentation(sources, query);
   const { names: arrNames, defaultId: defaultArr } = sources.arrOwners;
   const showBadge = !nativeFallback;
-  const rows = presentedQuery.data?.data;
+  const rawRows = presentedQuery.data?.data;
+  const availableProviders = useMemo(
+    () =>
+      (rawRows ?? [])
+        .map((r) => r.provider)
+        .filter((p): p is string => Boolean(p)),
+    [rawRows],
+  );
+  const filteredQuery = useMemo(() => {
+    if ((!providerFilter && !originFilter) || !presentedQuery.data) {
+      return presentedQuery;
+    }
+    const filtered = presentedQuery.data.data.filter((row) =>
+      matchesHistoryOriginAndProvider(row, providerFilter, originFilter),
+    );
+    return {
+      ...presentedQuery,
+      data: { ...presentedQuery.data, data: filtered, total: filtered.length },
+    };
+  }, [originFilter, presentedQuery, providerFilter]);
+  const rows = filteredQuery.data?.data;
   const anchors = useMemo(() => historyAnchors(rows ?? []), [rows]);
 
   const columns = useMemo<ColumnDef<History.EpisodeRow>[]>(
@@ -144,6 +170,7 @@ const SeriesHistoryView: FunctionComponent = () => {
           <HistoryProvider
             provider={original.provider}
             aiTranslated={original.ai_translated}
+            machineTranslated={original.machine_translated}
             action={original.action}
           />
         ),
@@ -252,24 +279,34 @@ const SeriesHistoryView: FunctionComponent = () => {
   return (
     <HistoryView
       name="Series"
-      query={presentedQuery}
+      query={filteredQuery}
       columns={columns}
       toolbar={
-        <Group justify="flex-end" mb="xs">
-          <SourceFilter
-            labels={labels}
-            value={selected}
-            onChange={sources.onChange}
-            includeSources={!nativeFallback}
-            showSingleOwner={!sources.sourceOnly && labels.size > 0}
+        <Group justify="space-between" mb="xs" wrap="wrap">
+          <HistoryOriginFilter
+            mediaType="episode"
+            providers={availableProviders}
+            providerFilter={providerFilter}
+            onProviderChange={setProviderFilter}
+            originFilter={originFilter}
+            onOriginChange={setOriginFilter}
           />
-          <Switch
-            label="Show Embedded Source records"
-            checked={includeEmbedded}
-            onChange={(event) =>
-              setIncludeEmbedded(event.currentTarget.checked)
-            }
-          ></Switch>
+          <Group gap="sm">
+            <SourceFilter
+              labels={labels}
+              value={selected}
+              onChange={sources.onChange}
+              includeSources={!nativeFallback}
+              showSingleOwner={!sources.sourceOnly && labels.size > 0}
+            />
+            <Switch
+              label="Show Embedded Source records"
+              checked={includeEmbedded}
+              onChange={(event) =>
+                setIncludeEmbedded(event.currentTarget.checked)
+              }
+            ></Switch>
+          </Group>
         </Group>
       }
     ></HistoryView>

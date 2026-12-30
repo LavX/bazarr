@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { Link } from "react-router";
 import {
+  Anchor,
   Badge,
   Button,
   Drawer,
@@ -1416,7 +1418,10 @@ const ProviderTool: FunctionComponent<ProviderToolProps> = ({
             </Fragment>,
           );
           return;
-        case "switch":
+        case "switch": {
+          const globalBlocksMt =
+            settings?.general?.block_provider_machine_translated !== false;
+          const isMtToggle = key === "include_machine_translated";
           elements.push(
             <Fragment key={BuildKey(itemKey, key)}>
               <Check
@@ -1424,10 +1429,19 @@ const ProviderTool: FunctionComponent<ProviderToolProps> = ({
                 label={label}
                 settingKey={`settings-${itemKey}-${key}`}
               ></Check>
+              {isMtToggle && globalBlocksMt && (
+                <MantineText size="xs" c="dimmed">
+                  Automatic searches are currently overridden by the global
+                  Subtitle Hub setting (Block machine-translated subtitles from
+                  providers). Machine-translated results still appear in manual
+                  search with an MT label.
+                </MantineText>
+              )}
               {error}
             </Fragment>,
           );
           return;
+        }
         case "select":
           elements.push(
             <Fragment key={BuildKey(itemKey, key)}>
@@ -1643,10 +1657,20 @@ const ProviderTool: FunctionComponent<ProviderToolProps> = ({
               )}
               {payload &&
                 settingsKey === "settings-general-enabled_providers" && (
-                  <MantineText size="xs" c="dimmed">
-                    Disable keeps this provider's settings and tuning. Remove
-                    deletes it from this list and deletes its tuning.
-                  </MantineText>
+                  <Stack gap={6}>
+                    <Anchor
+                      component={Link}
+                      to={`/subtitles?provider=${encodeURIComponent(payload.key)}`}
+                      size="xs"
+                      onClick={onClose}
+                    >
+                      Manage existing {displayName || payload.key} subtitles
+                    </Anchor>
+                    <MantineText size="xs" c="dimmed">
+                      Disable keeps this provider's settings and tuning. Remove
+                      deletes it from this list and deletes its tuning.
+                    </MantineText>
+                  </Stack>
                 )}
             </Stack>
           </div>

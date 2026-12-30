@@ -351,6 +351,7 @@ declare namespace History {
     Partial<ItemHistoryType> & {
       action: number;
       ai_translated?: boolean;
+      machine_translated?: boolean;
       blacklisted: boolean;
       score?: string;
       subs_id?: string;
@@ -610,6 +611,8 @@ interface SearchResultType {
   subtitle: unknown;
   uploader?: string;
   url?: string;
+  ai_translated?: boolean;
+  machine_translated?: boolean;
   original_format: PythonBoolean;
 }
 

@@ -126,6 +126,7 @@ declare namespace Settings {
     provider_languages?: Record<string, string[]> | string;
     provider_score_modifiers?: Record<string, number> | string;
     ai_translated_score_penalty?: number;
+    block_provider_machine_translated?: boolean;
     wanted_search_frequency: number;
     wanted_search_frequency_movie: number;
     wanted_search_frequency_sports: number;
