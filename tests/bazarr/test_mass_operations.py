@@ -3257,3 +3257,52 @@ def test_the_failure_summary_counts_what_the_collection_left_out_in_its_total(
         )
 
     assert "Mass sync: 1 of 5 items failed (1 done, 3 skipped)" in str(raised.value)
+
+
+def test_plugin_mass_batch_raises_job_failed_when_items_fail(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.jobs_queue import JobFailed
+    from provider_hub import contributions, host_ops
+    from subtitles import mass_operations
+
+    monkeypatch.setattr(
+        mass_operations,
+        "jobs_queue",
+        SimpleNamespace(
+            update_job_progress=lambda **kwargs: None,
+            update_job_name=lambda **kwargs: None,
+            raise_if_cancelled=lambda job_id: None,
+        ),
+    )
+    monkeypatch.setattr(
+        contributions,
+        "get_plugin_contributions",
+        lambda pid: {
+            "subtitle_actions": [{"id": "repair", "op": "process", "label": "Repair"}]
+        },
+    )
+
+    calls = []
+
+    def fake_run(plugin_id, op, req_body, job_id=None):
+        calls.append(req_body["target"]["id"])
+        if req_body["target"]["id"] == 2:
+            raise RuntimeError("worker refused")
+
+    monkeypatch.setattr(host_ops, "run_queued_plugin_job", fake_run)
+
+    with pytest.raises(JobFailed) as raised:
+        mass_operations.mass_batch_operation(
+            [
+                {"type": "movie", "radarrId": 1},
+                {"type": "movie", "radarrId": 2},
+            ],
+            "plugin_action",
+            options={"plugin_id": "pp", "action_id": "repair", "language": "en"},
+            job_id=9,
+        )
+
+    assert calls == [1, 2]
+    assert "1 of 2 items failed (1 done, 0 skipped)" in str(raised.value)
+    assert "movie:2: worker refused" in str(raised.value)

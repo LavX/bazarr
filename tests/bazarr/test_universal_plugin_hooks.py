@@ -1086,15 +1086,17 @@ class TestPluginActionsApi:
         monkeypatch.setattr(plugin_host, "context", lambda pid: ctx)
         monkeypatch.setattr(plugin_host, "effective_config", lambda _ctx: ({}, {}))
         monkeypatch.setattr(plugin_host, "_secrets_for", lambda *a, **kw: {})
-        monkeypatch.setattr(
-            plugin_host,
-            "call_plugin",
-            lambda pid, op, params, **kw: {
+        seen_calls = []
+
+        def fake_call_plugin(pid, op, params, **kw):
+            seen_calls.append((pid, op, params))
+            return {
                 "summary": "1 fixed",
                 "diff": [],
                 "content": "hi",
-            },
-        )
+            }
+
+        monkeypatch.setattr(plugin_host, "call_plugin", fake_call_plugin)
 
         r = client.post(
             "/api/subtitles/plugin-action/preview",
@@ -1109,6 +1111,7 @@ class TestPluginActionsApi:
         )
         assert r.status_code == 200
         assert r.get_json()["summary"] == "1 fixed"
+        assert seen_calls[-1][2]["request"]["action_id"] == "repair"
 
         # Invalid base64 -> 400
         r = client.post(
@@ -2072,6 +2075,112 @@ class TestReviewRegressions:
                 rt, {"language": "en", "file_version": "1:2:3:4:5"}
             )
         assert exc.value.code == "conflict"
+
+    def test_i18_find_indexed_subtitle_disambiguates_by_filename_and_rejects_ambiguous(
+        self, monkeypatch
+    ):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+
+        rt = host_ops.ResolvedTarget(
+            media_type="movie",
+            item_id=1,
+            arr_instance_id=None,
+            video_path="/movies/movie.mkv",
+            db_path="/movies/movie.mkv",
+            title="Movie",
+            year=2024,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        )
+        monkeypatch.setattr(
+            host_ops,
+            "_subtitle_entries",
+            lambda _rt: [
+                (
+                    {
+                        "language": "en",
+                        "hi": False,
+                        "forced": False,
+                        "embedded": False,
+                        "format": "srt",
+                        "filename": "movie.en.srt",
+                        "file_version": "1:1:1:1:1",
+                    },
+                    "/movies/movie.en.srt",
+                ),
+                (
+                    {
+                        "language": "en",
+                        "hi": False,
+                        "forced": False,
+                        "embedded": False,
+                        "format": "ass",
+                        "filename": "movie.en.ass",
+                        "file_version": "2:2:2:2:2",
+                    },
+                    "/movies/movie.en.ass",
+                ),
+            ],
+        )
+
+        # Ambiguous ref without filename or format must be refused.
+        with pytest.raises(HostCallError) as ambiguous:
+            host_ops._find_indexed_subtitle(
+                rt, {"language": "en", "hi": False, "forced": False}
+            )
+        assert ambiguous.value.code == "invalid"
+
+        # Disambiguated by filename resolves exact selected subtitle.
+        desc, mapped = host_ops._find_indexed_subtitle(
+            rt,
+            {
+                "language": "en",
+                "hi": False,
+                "forced": False,
+                "filename": "movie.en.ass",
+            },
+        )
+        assert mapped == "/movies/movie.en.ass"
+        assert desc["format"] == "ass"
+
+        # Traversal or path separators in filename are refused.
+        with pytest.raises(HostCallError) as traversal:
+            host_ops._find_indexed_subtitle(
+                rt, {"language": "en", "filename": "../movie.en.ass"}
+            )
+        assert traversal.value.code == "invalid"
+
+    def test_read_regular_file_capped_with_version_captures_atomic_version_and_detects_race(
+        self, tmp_path, monkeypatch
+    ):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+        from subtitles.tools import subsync_engines
+
+        sub = tmp_path / "movie.en.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nOriginal\n", encoding="utf-8")
+
+        data, version = host_ops._read_regular_file_capped_with_version(str(sub))
+        assert b"Original" in data
+        assert version == host_ops._serialize_version(
+            subsync_engines.regular_subtitle_version(str(sub))
+        )
+
+        # Simulate concurrent replacement of path while reading.
+        real_version = subsync_engines.regular_subtitle_version
+        monkeypatch.setattr(
+            subsync_engines,
+            "regular_subtitle_version",
+            lambda p: (999, 999, 999, 999, 999) if p == str(sub) else real_version(p),
+        )
+        with pytest.raises(HostCallError) as conflict:
+            host_ops._read_regular_file_capped_with_version(str(sub))
+        assert conflict.value.code == "conflict"
 
     def test_v1_inline_over_512k_and_v2_spillover_over_512k(
         self, tmp_path, monkeypatch

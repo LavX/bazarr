@@ -1203,22 +1203,18 @@ class Dispatcher:
         )
 
         def _fits_tight_budget(item) -> bool:
-            if not _is_free(item):
-                return False
-            if (
-                not override_model_norm
-                or item is None
-                or override_model_norm == item.model
-            ):
+            if item is None:
                 return True
-            if self.resolve_model_pricing is None:
-                return False
-            prices = self.resolve_model_pricing(item, override_model_norm)
-            return (
-                prices is not None
-                and math.isclose(float(prices[0]), 0.0, abs_tol=1e-12)
-                and math.isclose(float(prices[1]), 0.0, abs_tol=1e-12)
-            )
+            if override_model_norm and override_model_norm != item.model:
+                if self.resolve_model_pricing is None:
+                    return False
+                prices = self.resolve_model_pricing(item, override_model_norm)
+                return (
+                    prices is not None
+                    and math.isclose(float(prices[0]), 0.0, abs_tol=1e-12)
+                    and math.isclose(float(prices[1]), 0.0, abs_tol=1e-12)
+                )
+            return _is_free(item)
 
         if budget_tight and candidates:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs

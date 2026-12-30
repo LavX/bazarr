@@ -758,5 +758,86 @@ describe("SubtitleToolsMenu OCR to text", () => {
       );
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
+
+    it("preserves selected subtitle filename in plugin action subtitleRef", async () => {
+      const user = userEvent.setup();
+      const listSpy = vi.spyOn(api.pluginTools, "list").mockResolvedValue({
+        // eslint-disable-next-line camelcase -- API fixture
+        subtitle_actions: [
+          {
+            // eslint-disable-next-line camelcase -- API fixture
+            plugin_id: "ai_repair",
+            id: "repair",
+            label: "Repair subtitle",
+            description: "Fix timing",
+            op: "process",
+            // eslint-disable-next-line camelcase -- API fixture
+            media_types: ["movie"],
+            // eslint-disable-next-line camelcase -- API fixture
+            requires_existing_subtitle: true,
+            group: "AI Repair",
+            // eslint-disable-next-line camelcase -- API fixture
+            supports_preview: false,
+            formats: ["srt", "ass"],
+            profiles: [],
+          },
+        ],
+        // eslint-disable-next-line camelcase -- API fixture
+        media_actions: [],
+        // eslint-disable-next-line camelcase -- API fixture
+        selectable_options: {},
+        // eslint-disable-next-line camelcase -- API fixture
+        option_slots: {},
+      });
+      const runSpy = vi
+        .spyOn(api.pluginTools, "run")
+        // eslint-disable-next-line camelcase -- API fixture
+        .mockResolvedValue({ job_id: 77 });
+
+      try {
+        customRender(
+          <SubtitleToolsMenu
+            selections={[selection("/movies/movie.en.ass")]}
+            mediaId={5}
+            mediaType="movie"
+          >
+            <Button>Tools</Button>
+          </SubtitleToolsMenu>,
+        );
+
+        await user.click(screen.getByRole("button", { name: "Tools" }));
+        await user.hover(
+          await screen.findByRole("menuitem", {
+            name: "AI Repair",
+            hidden: true,
+          }),
+        );
+        await user.click(
+          await screen.findByRole("menuitem", {
+            name: "Repair subtitle",
+            hidden: true,
+          }),
+        );
+        const dialog = await screen.findByRole("dialog");
+        await user.click(
+          within(dialog).getByRole("button", { name: "Confirm" }),
+        );
+        await waitFor(() => expect(runSpy).toHaveBeenCalledTimes(1));
+        expect(runSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            // eslint-disable-next-line camelcase -- API payload
+            subtitle_ref: {
+              language: "en",
+              hi: false,
+              forced: false,
+              filename: "movie.en.ass",
+            },
+          }),
+        );
+      } finally {
+        listSpy.mockRestore();
+        runSpy.mockRestore();
+      }
+    });
   });
 });

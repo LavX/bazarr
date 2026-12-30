@@ -2295,6 +2295,9 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
             except Exception as exc:
                 errs.append(f"{etype}:{mid}: {exc}")
             jobs_queue.update_job_progress(job_id=job_id, progress_value=idx)
+        _raise_for_batch_failures(
+            action, errs, len(expanded) + skipped_n, processed, skipped_n
+        )
         return {"queued": processed, "skipped": skipped_n, "errors": errs}
 
     # Subtitle actions: collect subtitle files, then process them

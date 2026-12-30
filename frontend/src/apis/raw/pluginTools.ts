@@ -57,6 +57,7 @@ export interface PluginSubtitleRef {
   language: string;
   hi: boolean;
   forced: boolean;
+  filename?: string;
 }
 
 export interface PluginActionRunRequest {
