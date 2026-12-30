@@ -487,6 +487,8 @@ const PluginHubView: FunctionComponent = () => {
     onInstall: install,
     onUpdate: update,
     updating: flow.updating,
+    backgroundIds: flow.backgroundIds,
+    isBackgroundRunning: flow.isBackgroundRunning,
     needsConsent,
     openJobs: open,
     working,

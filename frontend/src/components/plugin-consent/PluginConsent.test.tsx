@@ -1,5 +1,6 @@
 /* eslint-disable camelcase -- transport names. */
 import { FunctionComponent, useState } from "react";
+import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { readFileSync } from "node:fs";
@@ -942,6 +943,240 @@ describe("running an install job in the background", () => {
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("tracks plugin ids in backgroundIds from Run in background until the job settles", async () => {
+    let jobStatus: "running" | "completed" = "running";
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        record("post", "install", await request.json());
+        return HttpResponse.json({ job_id: 506 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 506,
+              job_name: "Installing plugin AI Subtitle Translator",
+              status: jobStatus,
+              is_progress: true,
+              progress_value: jobStatus === "completed" ? 6 : 2,
+              progress_max: 6,
+              progress_message:
+                jobStatus === "completed" ? "Installed" : "Installing",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const FlowHost = () => {
+      const flow = usePluginConsentFlow();
+      return (
+        <>
+          <button type="button" onClick={() => void flow.begin(installTarget)}>
+            Start
+          </button>
+          <span data-testid="bg-ids">{[...flow.backgroundIds].join(",")}</span>
+          {flow.dialog}
+        </>
+      );
+    };
+
+    const user = userEvent.setup();
+    customRender(<FlowHost />);
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    const dialog = await screen.findByRole("dialog");
+    const install = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(install).toBeEnabled());
+    await user.click(install);
+
+    const backgroundBtn = await within(dialog).findByRole("button", {
+      name: "Run in background",
+    });
+    await user.click(backgroundBtn);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("bg-ids")).toHaveTextContent("ai_translator");
+
+    jobStatus = "completed";
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 506,
+          job_name: "Installing plugin AI Subtitle Translator",
+          status: "completed",
+          is_progress: true,
+          progress_value: 6,
+          progress_max: 6,
+          progress_message: "Installed",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("bg-ids")).toHaveTextContent(""),
+    );
+  });
+
+  it("clears backgroundIds when a background job fails", async () => {
+    let jobStatus: "running" | "failed" = "running";
+    server.use(
+      http.post("/api/plugins/installations", () =>
+        HttpResponse.json({ job_id: 507 }, { status: 202 }),
+      ),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 507,
+              job_name: "Installing plugin AI Subtitle Translator",
+              status: jobStatus,
+              is_progress: true,
+              progress_value: 1,
+              progress_max: 6,
+              progress_message: "Downloading",
+              error:
+                jobStatus === "failed"
+                  ? { reason: "failed", message: "Download failed" }
+                  : undefined,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const FlowHost = () => {
+      const flow = usePluginConsentFlow();
+      return (
+        <>
+          <button type="button" onClick={() => void flow.begin(installTarget)}>
+            Start
+          </button>
+          <span data-testid="bg-ids">{[...flow.backgroundIds].join(",")}</span>
+          {flow.dialog}
+        </>
+      );
+    };
+
+    const user = userEvent.setup();
+    customRender(<FlowHost />);
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    const dialog = await screen.findByRole("dialog");
+    const install = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(install).toBeEnabled());
+    await user.click(install);
+
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("bg-ids")).toHaveTextContent("ai_translator"),
+    );
+
+    jobStatus = "failed";
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 507,
+          job_name: "Installing plugin AI Subtitle Translator",
+          status: "failed",
+          is_progress: true,
+          progress_value: 1,
+          progress_max: 6,
+          progress_message: "Downloading",
+          error: { reason: "failed", message: "Download failed" },
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("bg-ids")).toHaveTextContent(""),
+    );
+  });
+
+  it("ignores rapid double-clicks on Run in background without leaking backgroundIds", async () => {
+    server.use(
+      http.post("/api/plugins/installations", () =>
+        HttpResponse.json({ job_id: 508 }, { status: 202 }),
+      ),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 508,
+              job_name: "Installing plugin AI Subtitle Translator",
+              status: "running",
+              is_progress: true,
+              progress_value: 2,
+              progress_max: 6,
+              progress_message: "Installing",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const FlowHost = () => {
+      const flow = usePluginConsentFlow();
+      return (
+        <>
+          <button type="button" onClick={() => void flow.begin(installTarget)}>
+            Start
+          </button>
+          <span data-testid="bg-ids">{[...flow.backgroundIds].join(",")}</span>
+          {flow.dialog}
+        </>
+      );
+    };
+
+    const user = userEvent.setup();
+    customRender(<FlowHost />);
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    const dialog = await screen.findByRole("dialog");
+    const install = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(install).toBeEnabled());
+    await user.click(install);
+
+    const backgroundBtn = await within(dialog).findByRole("button", {
+      name: "Run in background",
+    });
+    // Two synchronous clicks before React commits close must register only one run.
+    fireEvent.click(backgroundBtn);
+    fireEvent.click(backgroundBtn);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("bg-ids")).toHaveTextContent("ai_translator");
+
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 508,
+          job_name: "Installing plugin AI Subtitle Translator",
+          status: "completed",
+          is_progress: true,
+          progress_value: 6,
+          progress_max: 6,
+          progress_message: "Installed",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("bg-ids")).toHaveTextContent(""),
     );
   });
 });

@@ -32,21 +32,47 @@ export function mediaPanelsQueryKey(mediaType: MediaPanelType) {
  * the Translation page offers and the plugin settings pages, so all of them are asked again once one has
  * settled.
  */
-function useRefreshAfterChange() {
+function useRefreshAfterChange({
+  awaitInstallState = false,
+}: { awaitInstallState?: boolean } = {}) {
   const client = useQueryClient();
   return () => {
+    const installationsRefresh = client.invalidateQueries({
+      queryKey: [...pluginsKey, "installations"],
+    });
+    const jobsRefresh = client.invalidateQueries({
+      queryKey: [...pluginsKey, QueryKeys.Jobs],
+    });
+    const providerHubProvidersRefresh = client.invalidateQueries({
+      queryKey: [QueryKeys.ProviderHub],
+      exact: true,
+    });
     // What a dialog is showing is not asked again behind it: it was read for one set, and the dialog
     // asks again itself when the server says that set changed.
     void client.invalidateQueries({
       queryKey: pluginsKey,
-      predicate: (query) => query.queryKey[1] !== CONSENT,
+      predicate: (query) =>
+        query.queryKey[1] !== CONSENT &&
+        query.queryKey[1] !== "installations" &&
+        query.queryKey[1] !== QueryKeys.Jobs,
     });
-    void client.invalidateQueries({ queryKey: [QueryKeys.ProviderHub] });
+    void client.invalidateQueries({
+      queryKey: [QueryKeys.ProviderHub],
+      predicate: (query) => query.queryKey.length > 1,
+    });
     void client.invalidateQueries({ queryKey: [QueryKeys.Translation] });
     void client.invalidateQueries({ queryKey: [QueryKeys.PluginSettings] });
     void client.invalidateQueries({
       queryKey: [QueryKeys.System, "status"],
     });
+    if (!awaitInstallState) {
+      return;
+    }
+    return Promise.all([
+      installationsRefresh,
+      jobsRefresh,
+      providerHubProvidersRefresh,
+    ]).then(() => undefined);
   };
 }
 
@@ -308,7 +334,7 @@ export function usePluginInstall({
   onJobQueued?: (jobId: number) => void;
 } = {}) {
   const client = useQueryClient();
-  const refresh = useRefreshAfterChange();
+  const refresh = useRefreshAfterChange({ awaitInstallState: true });
   return useMutation({
     mutationKey: [...pluginsKey, QueryKeys.Actions, "install"],
     mutationFn: inlineWhen(
@@ -333,7 +359,7 @@ export function usePluginInstallLocal({
   onJobQueued?: (jobId: number) => void;
 } = {}) {
   const client = useQueryClient();
-  const refresh = useRefreshAfterChange();
+  const refresh = useRefreshAfterChange({ awaitInstallState: true });
   return useMutation({
     mutationKey: [...pluginsKey, QueryKeys.Actions, "install-local"],
     mutationFn: inlineWhen(
@@ -358,7 +384,7 @@ export function usePluginApplyUpdate({
   onJobQueued?: (jobId: number) => void;
 } = {}) {
   const client = useQueryClient();
-  const refresh = useRefreshAfterChange();
+  const refresh = useRefreshAfterChange({ awaitInstallState: true });
   return useMutation({
     mutationKey: [...pluginsKey, QueryKeys.Actions, "apply-update"],
     mutationFn: inlineWhen(

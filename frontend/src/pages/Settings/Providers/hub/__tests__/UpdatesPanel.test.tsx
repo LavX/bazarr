@@ -15,6 +15,8 @@
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import queryClient from "@/apis/queries";
+import { QueryKeys } from "@/apis/queries/keys";
 import type {
   ProviderHubCatalog,
   ProviderHubInstallation,
@@ -330,6 +332,186 @@ describe("UpdatesPanel and provider update consent", () => {
       expect(applied.sort()).toEqual(["legacy", "no-delta", "same"]),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps a background schema 2 update spinning and skips it in Apply all", async () => {
+    const user = userEvent.setup();
+    const previewed: string[] = [];
+    const legacyApplied = mockApplyUpdate();
+    server.use(
+      http.get("/api/plugins/updates/consent", ({ request }) => {
+        const id = new URL(request.url).searchParams.get("id") ?? "";
+        previewed.push(id);
+        if (id === "bgsub") {
+          return HttpResponse.json({
+            ...updateDelta,
+            plugin: {
+              ...updateDelta.plugin,
+              id: "bgsub",
+              name: "BG Sub",
+            },
+          });
+        }
+        return HttpResponse.json(quietDelta);
+      }),
+      http.get("/api/plugins/installations/:id", ({ params }) =>
+        HttpResponse.json(installed(String(params.id))),
+      ),
+      http.post("/api/plugins/updates/apply", () =>
+        HttpResponse.json({ job_id: 808 }, { status: 202 }),
+      ),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 808,
+              job_name: "Updating provider BG Sub",
+              status: "running",
+              is_progress: true,
+              progress_value: 2,
+              progress_max: 5,
+              progress_message: "Staging update",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const providers = [
+      { ...installed("bgsub"), name: "BG Sub" },
+      { ...installed("other"), name: "Other Sub" },
+    ];
+    customRender(
+      <UpdatesPanel
+        providers={providers}
+        catalog={schemaTwoCatalog([], ["bgsub", "other"])}
+      />,
+    );
+
+    const applyButtons = await screen.findAllByRole("button", {
+      name: /apply update/i,
+    });
+    await user.click(applyButtons[0]);
+    const dialog = await screen.findByRole("dialog");
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    // BG Sub keeps spinning without data-disabled; Apply all skips it and updates only Other Sub.
+    expect(applyButtons[0]).toHaveAttribute("data-loading", "true");
+    expect(applyButtons[0]).not.toHaveAttribute("data-disabled", "true");
+    previewed.length = 0;
+
+    await user.click(screen.getByRole("button", { name: /apply all/i }));
+    await waitFor(() => expect(legacyApplied).toEqual(["other"]));
+    expect(previewed).toEqual(["other"]);
+
+    // Settling the background job clears the spinner on BG Sub.
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 808,
+          job_name: "Updating provider BG Sub",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Updated",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(applyButtons[0]).not.toHaveAttribute("data-loading", "true"),
+    );
+  });
+
+  it("disables Apply all when every available update is already running in the background", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/plugins/updates/consent", () =>
+        HttpResponse.json({
+          ...updateDelta,
+          plugin: { ...updateDelta.plugin, id: "onlysub", name: "Only Sub" },
+        }),
+      ),
+      http.get("/api/plugins/installations/:id", ({ params }) =>
+        HttpResponse.json(installed(String(params.id))),
+      ),
+      http.post("/api/plugins/updates/apply", () =>
+        HttpResponse.json({ job_id: 809 }, { status: 202 }),
+      ),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 809,
+              job_name: "Updating provider Only Sub",
+              status: "running",
+              is_progress: true,
+              progress_value: 1,
+              progress_max: 5,
+              progress_message: "Staging update",
+            },
+          ],
+        }),
+      ),
+    );
+
+    customRender(
+      <UpdatesPanel
+        providers={[{ ...installed("onlysub"), name: "Only Sub" }]}
+        catalog={schemaTwoCatalog([], ["onlysub"])}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /apply update/i }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Update",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    expect(screen.getByRole("button", { name: /apply all/i })).toBeDisabled();
+
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 809,
+          job_name: "Updating provider Only Sub",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Updated",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /apply all/i })).toBeEnabled(),
+    );
   });
 });
 

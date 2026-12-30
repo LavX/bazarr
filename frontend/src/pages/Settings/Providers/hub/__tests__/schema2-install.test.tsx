@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
+import { QueryKeys } from "@/apis/queries/keys";
 import type { PluginConsentSummary } from "@/apis/raw/plugins";
 import type { ProviderHubInstallation } from "@/apis/raw/providerHub";
 import {
@@ -592,6 +593,189 @@ describe("a second install while one is going ahead", () => {
           "Another plugin is being changed. Wait for it to finish.",
         ),
       ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps the card Install button spinning after Run in background until the job completes", async () => {
+    let jobStatus: "running" | "completed" = "running";
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        calls.push({ path: "plugin-install", body: await request.json() });
+        return HttpResponse.json({ job_id: 707 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 707,
+              job_name: "Installing provider Provider relay",
+              status: jobStatus,
+              is_progress: true,
+              progress_value: jobStatus === "completed" ? 5 : 2,
+              progress_max: 5,
+              progress_message:
+                jobStatus === "completed" ? "Installed" : "Installing",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <MarketplacePanel catalog={catalog("relay", 2)} providers={[]} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^install$/i }));
+    const dialog = await screen.findByRole("dialog");
+    const agree = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
+
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    const cardBtn = screen.getByRole("button", { name: /^install$/i });
+    expect(cardBtn).toHaveAttribute("data-loading", "true");
+    expect(cardBtn).toBeDisabled();
+
+    jobStatus = "completed";
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 707,
+          job_name: "Installing provider Provider relay",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Installed",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(cardBtn).not.toHaveAttribute("data-loading", "true"),
+    );
+  });
+
+  it("keeps a background-installing card spinning without installBlocked when opening another card's dialog, and isolates duplicate provider ids by source", async () => {
+    const communitySource = {
+      ...officialSource,
+      id: "community",
+      name: "Community",
+      trusted: false,
+      official: false,
+    };
+    const communityRelay = {
+      ...entry("relay", 2),
+      source: "community",
+      source_name: "Community",
+      trusted: false,
+    };
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        calls.push({ path: "plugin-install", body: await request.json() });
+        return HttpResponse.json({ job_id: 708 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 708,
+              job_name: "Installing provider Provider relay",
+              status: "running",
+              is_progress: true,
+              progress_value: 2,
+              progress_max: 5,
+              progress_message: "Installing",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(
+      <MarketplacePanel
+        catalog={{
+          sources: [officialSource, communitySource],
+          entries: [entry("relay", 2), communityRelay, entry("other", 2)],
+        }}
+        providers={[]}
+      />,
+    );
+
+    const buttons = await screen.findAllByRole("button", {
+      name: /^install$/i,
+    });
+    expect(buttons).toHaveLength(3);
+
+    // Install relay from Official and send to background.
+    await user.click(buttons[0]);
+    const firstDialog = await screen.findByRole("dialog");
+    const agree = await within(firstDialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(agree).toBeEnabled());
+    await user.click(agree);
+    await user.click(
+      await within(firstDialog).findByRole("button", {
+        name: "Run in background",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    // Official relay spins; Community relay (same id, different source) is blocked without spinning; other stays ready.
+    expect(buttons[0]).toHaveAttribute("data-loading", "true");
+    expect(buttons[0]).not.toHaveAttribute("data-disabled", "true");
+    expect(buttons[1]).not.toHaveAttribute("data-loading", "true");
+    expect(buttons[1]).toHaveAttribute("aria-disabled", "true");
+    expect(buttons[2]).toBeEnabled();
+
+    // Opening consent for "other" must NOT put installBlocked/aria-disabled onto the already-spinning card.
+    await user.click(buttons[2]);
+    const secondDialog = await screen.findByRole("dialog");
+    expect(buttons[0]).toHaveAttribute("data-loading", "true");
+    expect(buttons[0]).not.toHaveAttribute("aria-disabled", "true");
+    expect(buttons[0]).not.toHaveAttribute(
+      "title",
+      "Another plugin is being changed. Wait for it to finish.",
+    );
+
+    await user.click(
+      within(secondDialog).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        {
+          job_id: 708,
+          job_name: "Installing provider Provider relay",
+          status: "completed",
+          is_progress: true,
+          progress_value: 5,
+          progress_max: 5,
+          progress_message: "Installed",
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(buttons[0]).not.toHaveAttribute("data-loading", "true"),
     );
   });
 });

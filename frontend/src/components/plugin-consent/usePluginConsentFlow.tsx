@@ -1,4 +1,4 @@
-import { ReactElement, useCallback, useRef, useState } from "react";
+import { ReactElement, useCallback, useMemo, useRef, useState } from "react";
 import { showNotification } from "@mantine/notifications";
 import { isAxiosError } from "axios";
 import { usePluginApplyUpdate } from "@/apis/hooks/plugins";
@@ -9,6 +9,11 @@ import { notification } from "@/modules/notification";
 import { PluginCostCaps } from "./InstallSummary";
 import PluginConsent, { PluginConsentTarget, wordingOf } from "./PluginConsent";
 import { needsPassword, reasonOf } from "./refusal";
+
+export interface BackgroundPluginRun {
+  pluginId: string;
+  source?: string;
+}
 
 export interface PluginConsentFlow {
   /**
@@ -23,6 +28,10 @@ export interface PluginConsentFlow {
   updating: string | null;
   /** The plugin id that currently owns the flow (dialog open or request in flight). */
   activePluginId: string | null;
+  /** Plugin ids whose install or update was sent to run in the background and has not settled yet. */
+  backgroundIds: ReadonlySet<string>;
+  /** Whether a specific plugin (and optional catalog source) is currently running in the background. */
+  isBackgroundRunning: (pluginId: string, source?: string | null) => boolean;
   /**
    * Whether the flow is in the middle of something a page must not be left during: a request going
    * ahead, or the dialog open, from the first press until it is confirmed, cancelled or refused and
@@ -49,6 +58,9 @@ export function usePluginConsentFlow({
 } = {}): PluginConsentFlow {
   const [target, setTarget] = useState<PluginConsentTarget | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [backgroundRuns, setBackgroundRuns] = useState<
+    ReadonlyMap<number, BackgroundPluginRun>
+  >(() => new Map());
   const running = useRef(false);
   const runGated = useGatedAction();
   const applyUpdate = usePluginApplyUpdate({ inlineErrors: true });
@@ -132,6 +144,58 @@ export function usePluginConsentFlow({
     [applyUpdate, gated, onDone, onUpdateWithoutPreview],
   );
 
+  const onBackgroundStart = useCallback(
+    (runId: number, item: PluginConsentTarget) => {
+      if (item.action === "install_local") {
+        return;
+      }
+      setBackgroundRuns((prev) => {
+        const next = new Map(prev);
+        next.set(runId, {
+          pluginId: item.pluginId,
+          ...(item.action === "install" ? { source: item.source } : {}),
+        });
+        return next;
+      });
+    },
+    [],
+  );
+
+  const onBackgroundEnd = useCallback((runId: number) => {
+    setBackgroundRuns((prev) => {
+      if (!prev.has(runId)) {
+        return prev;
+      }
+      const next = new Map(prev);
+      next.delete(runId);
+      return next;
+    });
+  }, []);
+
+  const backgroundIds = useMemo(
+    () => new Set(Array.from(backgroundRuns.values(), (run) => run.pluginId)),
+    [backgroundRuns],
+  );
+
+  const isBackgroundRunning = useCallback(
+    (pluginId: string, source?: string | null) => {
+      for (const run of backgroundRuns.values()) {
+        if (run.pluginId !== pluginId) {
+          continue;
+        }
+        if (
+          run.source === undefined ||
+          source === undefined ||
+          run.source === source
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+    [backgroundRuns],
+  );
+
   const dialog = (
     <PluginConsent
       target={target}
@@ -139,6 +203,8 @@ export function usePluginConsentFlow({
       onClose={() => setTarget(null)}
       onClosed={onClosed}
       onDone={onDone}
+      onBackgroundStart={onBackgroundStart}
+      onBackgroundEnd={onBackgroundEnd}
     />
   );
   return {
@@ -146,6 +212,8 @@ export function usePluginConsentFlow({
     dialog,
     updating,
     activePluginId: updating ?? target?.pluginId ?? null,
+    backgroundIds,
+    isBackgroundRunning,
     busy: updating !== null || target !== null,
   };
 }

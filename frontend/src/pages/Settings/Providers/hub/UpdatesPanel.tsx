@@ -59,15 +59,23 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
     },
     [applyUpdate, runGated],
   );
-  const { begin, dialog, updating, busy } = usePluginConsentFlow({
-    onUpdateWithoutPreview: applyWithoutPreview,
-  });
+  const { begin, dialog, updating, backgroundIds, busy } = usePluginConsentFlow(
+    {
+      onUpdateWithoutPreview: applyWithoutPreview,
+    },
+  );
+
+  const eligibleCandidateIds = useMemo(
+    () =>
+      availableRows
+        .map((row) => row.provider_id)
+        .filter((id) => !applyingIds.has(id) && !backgroundIds.has(id)),
+    [availableRows, applyingIds, backgroundIds],
+  );
 
   // One password confirmation covers the batch. Each update that adds access needs individual consent.
   const applyAll = useCallback(async () => {
-    const candidates = availableRows
-      .map((row) => row.provider_id)
-      .filter((id) => !applyingIds.has(id));
+    const candidates = eligibleCandidateIds;
     if (candidates.length === 0) return;
     setApplyingAll(true);
     try {
@@ -131,7 +139,7 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
     } finally {
       setApplyingAll(false);
     }
-  }, [applyUpdate, applyingIds, availableRows, runGated]);
+  }, [applyUpdate, eligibleCandidateIds, runGated]);
 
   const empty = stagedRows.length === 0 && availableRows.length === 0;
   const changeCount = availableRows.length + stagedRows.length;
@@ -202,7 +210,7 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
                   size="xs"
                   variant="light"
                   loading={applyingAll}
-                  disabled={busy}
+                  disabled={busy || eligibleCandidateIds.length === 0}
                   onClick={applyAll}
                   leftSection={<FontAwesomeIcon icon={faRotate} />}
                 >
@@ -210,29 +218,32 @@ export const UpdatesPanel: FunctionComponent<UpdatesPanelProps> = ({
                 </Button>
               </Group>
               <div className={styles.cardGrid}>
-                {availableRows.map((provider) => (
-                  <UpdateCard
-                    key={provider.provider_id}
-                    provider={provider}
-                    latest={getLatestCatalogEntry(
-                      catalog,
-                      provider.provider_id,
-                      provider.source_id ?? null,
-                    )}
-                    onApply={(id) =>
-                      void begin({
-                        action: "update",
-                        pluginId: id,
-                        name: provider.name,
-                      })
-                    }
-                    isApplying={
-                      applyingIds.has(provider.provider_id) ||
-                      updating === provider.provider_id
-                    }
-                    disabled={applyingAll || busy}
-                  />
-                ))}
+                {availableRows.map((provider) => {
+                  const isApplying =
+                    applyingIds.has(provider.provider_id) ||
+                    updating === provider.provider_id ||
+                    backgroundIds.has(provider.provider_id);
+                  return (
+                    <UpdateCard
+                      key={provider.provider_id}
+                      provider={provider}
+                      latest={getLatestCatalogEntry(
+                        catalog,
+                        provider.provider_id,
+                        provider.source_id ?? null,
+                      )}
+                      onApply={(id) =>
+                        void begin({
+                          action: "update",
+                          pluginId: id,
+                          name: provider.name,
+                        })
+                      }
+                      isApplying={isApplying}
+                      disabled={!isApplying && (applyingAll || busy)}
+                    />
+                  );
+                })}
               </div>
             </Stack>
           )}
