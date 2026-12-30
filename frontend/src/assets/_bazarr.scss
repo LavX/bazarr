@@ -1,53 +1,52 @@
-@use "mantine" as *;
+.table-long-break {
+  overflow-wrap: anywhere;
+}
 
-$color-brand-0: #fff8e1;
-$color-brand-1: #ffecb3;
-$color-brand-2: #ffe082;
-$color-brand-3: #ffd54f;
-$color-brand-4: #ffca28;
-$color-brand-5: #e68a00;
-$color-brand-6: #b36b00;
-$color-brand-7: #995c00;
-$color-brand-8: #7a4900;
-$color-brand-9: #5c3700;
+.table-primary {
+  display: inline-block;
 
-$header-height: 76px;
+  font-size: var(--mantine-font-size-sm);
 
-:global {
-  .table-long-break {
-    overflow-wrap: anywhere;
-  }
-
-  .table-primary {
-    display: inline-block;
-
-    font-size: var(--mantine-font-size-sm);
-
-    @include smaller-than($mantine-breakpoint-sm) {
-      min-width: 12rem;
-    }
-  }
-
-  .table-no-wrap {
-    white-space: nowrap;
-  }
-
-  .table-select {
-    display: inline-block;
-
-    @include smaller-than($mantine-breakpoint-sm) {
-      min-width: 10rem;
-    }
-  }
-  .mantine-Slider-root {
-    margin-bottom: var(--mantine-spacing-md);
+  @include mantine.smaller-than(mantine.$mantine-breakpoint-sm) {
+    min-width: 12rem;
   }
 }
 
+.table-no-wrap {
+  white-space: nowrap;
+}
+
+.table-select {
+  display: inline-block;
+
+  @include mantine.smaller-than(mantine.$mantine-breakpoint-sm) {
+    min-width: 10rem;
+  }
+}
+
+.mantine-Slider-root {
+  margin-bottom: var(--mantine-spacing-md);
+}
+
 :root {
-  @include dark {
+  @include mantine.dark {
     --mantine-color-body: var(--mantine-color-dark-9);
   }
+}
+
+:root,
+body,
+code,
+pre,
+kbd,
+samp {
+  font-size-adjust: from-font;
+}
+
+.mantine-Title-root,
+.mantine-Modal-title,
+th {
+  text-wrap: balance;
 }
 
 // Grain texture overlay (z-index above content, pointer-events:none)
@@ -62,7 +61,7 @@ body::before {
   background-repeat: repeat;
   background-size: 256px 256px;
 
-  @include light {
+  @include mantine.light {
     opacity: 0.035;
     mix-blend-mode: multiply;
   }
@@ -92,7 +91,7 @@ body::after {
       transparent 60%
     );
 
-  @include light {
+  @include mantine.light {
     display: none;
   }
 }
@@ -146,6 +145,9 @@ body::after {
   --bz-action-bg: var(--mantine-color-brand-5);
   --bz-action-hover: var(--mantine-color-brand-4);
   --bz-action-fg: var(--mantine-color-dark-9);
+  --bz-btn-success-bg: #059669;
+  --bz-btn-danger-bg: #dc2626;
+  --bz-btn-solid-fg: #ffffff;
   --bz-surface-ground: #121125;
   --bz-surface-base: #121125;
   --bz-surface-raised: #1a1a2e;
@@ -190,6 +192,9 @@ body::after {
   --bz-action-bg: var(--mantine-color-brand-7);
   --bz-action-hover: var(--mantine-color-brand-8);
   --bz-action-fg: #ffffff;
+  --bz-btn-success-bg: #2b8a3e;
+  --bz-btn-danger-bg: #c92a2a;
+  --bz-btn-solid-fg: #ffffff;
   --bz-text-primary: #12121f;
   --bz-text-secondary: #343a40;
   --bz-text-tertiary: #656d76;
@@ -226,36 +231,34 @@ body::after {
 }
 
 // Floaty main content area
-:global {
-  .mantine-AppShell-main {
-    background: var(--bz-surface-base);
-    margin: 0 8px 0 0;
-    border-radius: var(--bz-radius-xl) var(--bz-radius-xl) 0 0;
-    border: 1px solid var(--bz-border-card);
-    border-bottom: none;
-  }
-
-  .mantine-AppShell-root {
-    background: var(--bz-surface-ground);
-  }
-
-  .mantine-AppShell-navbar {
-    background: transparent;
-    border-right: none;
-  }
-
-  select option,
-  select optgroup {
-    background-color: var(--bz-surface-card);
-    color: var(--bz-text-primary);
-  }
-
-  // The header's background is deliberately not styled here. It belongs to the
-  // module that also owns the at-rest state and the fade between the two
-  // (App/AppShell.module.scss). A rule here cannot outrank a two-class module
-  // selector, so the last one written against content showing through the band
-  // lost silently and the symptom came back.
+.mantine-AppShell-main {
+  background: var(--bz-surface-base);
+  margin: 0 8px 0 0;
+  border-radius: var(--bz-radius-xl) var(--bz-radius-xl) 0 0;
+  border: 1px solid var(--bz-border-card);
+  border-bottom: none;
 }
+
+.mantine-AppShell-root {
+  background: var(--bz-surface-ground);
+}
+
+.mantine-AppShell-navbar {
+  background: transparent;
+  border-right: none;
+}
+
+select option,
+select optgroup {
+  background-color: var(--bz-surface-card);
+  color: var(--bz-text-primary);
+}
+
+// The header's background is deliberately not styled here. It belongs to the
+// module that also owns the at-rest state and the fade between the two
+// (App/AppShell.module.scss). A rule here cannot outrank a two-class module
+// selector, so the last one written against content showing through the band
+// lost silently and the symptom came back.
 
 // Two Mantine colours that fall under 4.5:1 for the small text they paint. An
 // app-wide contrast change on purpose, not a setup-only one: the same text
@@ -281,137 +284,131 @@ body::after {
 // brand-8 in dark mode and under the 3:1 a focus indicator needs (WCAG 2.2 SC
 // 1.4.11). The ring takes its own token instead, so the filled buttons keep
 // their shade. Unlayered, so it outranks Mantine's layered rules.
-:global {
-  .mantine-focus-auto:focus-visible,
-  .mantine-focus-always:focus,
-  .mantine-Switch-input:focus-visible + .mantine-Switch-track,
-  .mantine-Chip-input:focus-visible + .mantine-Chip-label {
-    outline-color: var(--bz-focus-ring);
-  }
+.mantine-focus-auto:focus-visible,
+.mantine-focus-always:focus,
+.mantine-Switch-input:focus-visible + .mantine-Switch-track,
+.mantine-Chip-input:focus-visible + .mantine-Chip-label {
+  outline-color: var(--bz-focus-ring);
+}
 
-  // SegmentedControl draws its ring through a variable on the label instead.
-  .mantine-SegmentedControl-input:focus-visible
-    + .mantine-SegmentedControl-label {
-    --segmented-control-outline: 2px solid var(--bz-focus-ring);
-  }
+// SegmentedControl draws its ring through a variable on the label instead.
+.mantine-SegmentedControl-input:focus-visible
+  + .mantine-SegmentedControl-label {
+  --segmented-control-outline: 2px solid var(--bz-focus-ring);
 }
 
 // Global Paper/Card styling
-:global {
-  .mantine-Paper-root {
-    border-radius: var(--bz-radius-lg);
+.mantine-Paper-root {
+  border-radius: var(--bz-radius-lg);
 
-    &[data-with-border] {
-      border-color: var(--bz-border-card);
-    }
-  }
-
-  .mantine-Alert-root {
-    border-radius: var(--bz-radius-lg);
-  }
-
-  .mantine-Card-root {
-    background: var(--bz-surface-card);
-    border-radius: var(--bz-radius-lg);
-    border: 1px solid var(--bz-border-card);
-    box-shadow: none;
-    transition:
-      background var(--bz-duration-normal) var(--bz-ease-standard),
-      border-color var(--bz-duration-normal) var(--bz-ease-standard);
-
-    &:hover {
-      border-color: var(--bz-border-hover);
-    }
-  }
-
-  // Tabs styling
-  .mantine-Tabs-tab {
-    transition:
-      background var(--bz-duration-normal) var(--bz-ease-standard),
-      color var(--bz-duration-normal) var(--bz-ease-standard),
-      border-color var(--bz-duration-normal) var(--bz-ease-standard);
-  }
-
-  // Switch styling
-  .mantine-Switch-track {
-    transition:
-      background-color var(--bz-duration-normal) var(--bz-ease-standard),
-      border-color var(--bz-duration-normal) var(--bz-ease-standard);
-  }
-
-  // Checkbox styling
-  .mantine-Checkbox-input {
-    border-radius: var(--bz-radius-xs);
-    transition:
-      background-color var(--bz-duration-normal) var(--bz-ease-standard),
-      border-color var(--bz-duration-normal) var(--bz-ease-standard);
-  }
-
-  // Anchor/link styling
-  .mantine-Anchor-root {
-    transition: color var(--bz-duration-normal) var(--bz-ease-standard);
-  }
-
-  // Tooltip styling
-  .mantine-Tooltip-tooltip {
-    background: var(--bz-surface-overlay);
-    border: 1px solid var(--bz-border-card);
-    border-radius: var(--bz-radius-sm);
-    color: var(--bz-text-primary);
-    box-shadow: var(--bz-shadow-float);
-  }
-
-  // Popover styling
-  .mantine-Popover-dropdown {
-    background: var(--bz-surface-overlay);
-    border: 1px solid var(--bz-border-card);
-    border-radius: var(--bz-radius-lg);
-    box-shadow: var(--bz-shadow-float);
+  &[data-with-border] {
+    border-color: var(--bz-border-card);
   }
 }
 
+.mantine-Alert-root {
+  border-radius: var(--bz-radius-lg);
+}
+
+.mantine-Card-root {
+  background: var(--bz-surface-card);
+  border-radius: var(--bz-radius-lg);
+  border: 1px solid var(--bz-border-card);
+  box-shadow: none;
+  transition:
+    background var(--bz-duration-normal) var(--bz-ease-standard),
+    border-color var(--bz-duration-normal) var(--bz-ease-standard);
+
+  &:hover {
+    border-color: var(--bz-border-hover);
+  }
+}
+
+// Tabs styling
+.mantine-Tabs-tab {
+  transition:
+    background var(--bz-duration-normal) var(--bz-ease-standard),
+    color var(--bz-duration-normal) var(--bz-ease-standard),
+    border-color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+// Switch styling
+.mantine-Switch-track {
+  transition:
+    background-color var(--bz-duration-normal) var(--bz-ease-standard),
+    border-color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+// Checkbox styling
+.mantine-Checkbox-input {
+  border-radius: var(--bz-radius-xs);
+  transition:
+    background-color var(--bz-duration-normal) var(--bz-ease-standard),
+    border-color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+// Anchor/link styling
+.mantine-Anchor-root {
+  transition: color var(--bz-duration-normal) var(--bz-ease-standard);
+}
+
+// Tooltip styling
+.mantine-Tooltip-tooltip {
+  background: var(--bz-surface-overlay);
+  border: 1px solid var(--bz-border-card);
+  border-radius: var(--bz-radius-sm);
+  color: var(--bz-text-primary);
+  box-shadow: var(--bz-shadow-float);
+}
+
+// Popover styling
+.mantine-Popover-dropdown {
+  background: var(--bz-surface-overlay);
+  border: 1px solid var(--bz-border-card);
+  border-radius: var(--bz-radius-lg);
+  box-shadow: var(--bz-shadow-float);
+}
+
 // Global dropdown/menu/combobox styling
-:global {
-  .mantine-Menu-dropdown,
-  .mantine-Combobox-dropdown,
-  .mantine-Select-dropdown,
-  .mantine-MultiSelect-dropdown,
-  .mantine-Autocomplete-dropdown {
-    background: var(--bz-surface-overlay);
-    border: 1px solid var(--bz-border-card);
-    border-radius: var(--bz-radius-lg);
-    box-shadow: var(--bz-shadow-float);
+.mantine-Menu-dropdown,
+.mantine-Combobox-dropdown,
+.mantine-Select-dropdown,
+.mantine-MultiSelect-dropdown,
+.mantine-Autocomplete-dropdown {
+  background: var(--bz-surface-overlay);
+  border: 1px solid var(--bz-border-card);
+  border-radius: var(--bz-radius-lg);
+  box-shadow: var(--bz-shadow-float);
+}
+
+.mantine-Menu-item {
+  border-radius: var(--bz-radius-sm);
+  color: var(--bz-text-primary);
+  transition: background var(--bz-duration-normal) var(--bz-ease-standard);
+
+  &:hover,
+  &[data-hovered] {
+    background: var(--bz-hover-bg);
   }
+}
 
-  .mantine-Menu-item {
-    border-radius: var(--bz-radius-sm);
-    color: var(--bz-text-primary);
-    transition: background var(--bz-duration-normal) var(--bz-ease-standard);
+.mantine-Combobox-option {
+  border-radius: var(--bz-radius-sm);
+  transition: background var(--bz-duration-normal) var(--bz-ease-standard);
 
-    &:hover,
-    &[data-hovered] {
-      background: var(--bz-hover-bg);
-    }
+  &:hover,
+  &[data-combobox-selected],
+  &[data-hovered] {
+    background: var(--bz-hover-bg);
   }
+}
 
-  .mantine-Combobox-option {
-    border-radius: var(--bz-radius-sm);
-    transition: background var(--bz-duration-normal) var(--bz-ease-standard);
+.mantine-Menu-label {
+  color: var(--bz-text-disabled);
+}
 
-    &:hover,
-    &[data-combobox-selected],
-    &[data-hovered] {
-      background: var(--bz-hover-bg);
-    }
-  }
-
-  .mantine-Menu-label {
-    color: var(--bz-text-disabled);
-  }
-
-  .mantine-Menu-divider {
-    border-color: var(--bz-border-divider);
-  }
+.mantine-Menu-divider {
+  border-color: var(--bz-border-divider);
 }
 
 // Card reveal entry animation
@@ -427,29 +424,26 @@ body::after {
 }
 
 // Apply card reveal to Mantine Cards and bordered Papers
-:global {
-  .mantine-Card-root {
+.mantine-Card-root {
+  animation: bz-card-reveal var(--bz-duration-card) var(--bz-ease-enter) both;
+}
+
+// Stagger cards inside Stack/SimpleGrid containers
+.mantine-Stack-root,
+.mantine-SimpleGrid-root {
+  > .mantine-Card-root,
+  > .mantine-Paper-root[data-with-border] {
     animation: bz-card-reveal var(--bz-duration-card) var(--bz-ease-enter) both;
-  }
 
-  // Stagger cards inside Stack/SimpleGrid containers
-  .mantine-Stack-root,
-  .mantine-SimpleGrid-root {
-    > .mantine-Card-root,
-    > .mantine-Paper-root[data-with-border] {
-      animation: bz-card-reveal var(--bz-duration-card) var(--bz-ease-enter)
-        both;
-
-      @for $i from 1 through 6 {
-        &:nth-child(#{$i}) {
-          animation-delay: calc(#{$i - 1} * var(--bz-stagger-delay));
-        }
+    @for $i from 1 through 6 {
+      &:nth-child(#{$i}) {
+        animation-delay: calc(#{$i - 1} * var(--bz-stagger-delay));
       }
+    }
 
-      // Items beyond 6th appear without extra stagger
-      &:nth-child(n + 7) {
-        animation-delay: calc(5 * var(--bz-stagger-delay));
-      }
+    // Items beyond 6th appear without extra stagger
+    &:nth-child(n + 7) {
+      animation-delay: calc(5 * var(--bz-stagger-delay));
     }
   }
 }

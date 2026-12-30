@@ -11,7 +11,7 @@ $tones: (
 
 /* Eyebrow + title pattern used by panel section headers. */
 .eyebrow {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -30,7 +30,7 @@ $tones: (
 }
 
 .panelTitle {
-  font-size: 20px;
+  font-size: mantine.rem(20px);
   font-weight: 600;
   color: var(--bz-text-primary);
   line-height: 1.25;
@@ -38,7 +38,7 @@ $tones: (
 }
 
 .panelDescription {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-tertiary);
   margin-top: 4px;
   max-width: 60ch;
@@ -52,7 +52,7 @@ $tones: (
   height: 22px;
   padding: 0 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -68,7 +68,7 @@ $tones: (
 }
 
 .pillIcon {
-  font-size: 10px;
+  font-size: mantine.rem(10px);
 }
 
 @each $name, $color in $tones {
@@ -96,7 +96,7 @@ $tones: (
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   line-height: 1.5;
 }
 
@@ -139,7 +139,7 @@ $tones: (
 
 .bannerIcon {
   flex: 0 0 auto;
-  font-size: 18px;
+  font-size: mantine.rem(18px);
   margin-top: 2px;
 }
 
@@ -149,14 +149,14 @@ $tones: (
 }
 
 .bannerTitle {
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
   line-height: 1.3;
 }
 
 .bannerSubtitle {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-secondary);
   margin-top: 2px;
   line-height: 1.4;
@@ -220,7 +220,7 @@ $tones: (
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   font-weight: 600;
   color: var(--bz-text-primary);
   line-height: 1.3;
@@ -231,13 +231,13 @@ $tones: (
 
 .hubCardMeta {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
   line-height: 1.4;
 }
 
 .hubCardDescription {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-secondary);
   line-height: 1.5;
   overflow: hidden;
@@ -248,7 +248,7 @@ $tones: (
 }
 
 .hubCardNote {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-secondary);
   line-height: 1.45;
   flex: 0 0 auto;
@@ -307,7 +307,7 @@ $tones: (
   align-items: center;
   min-height: 30px;
   color: var(--bz-text-tertiary);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -361,19 +361,19 @@ $tones: (
   justify-content: center;
   background: var(--bz-hover-bg);
   color: var(--bz-text-secondary);
-  font-size: 24px;
+  font-size: mantine.rem(24px);
   margin-bottom: 16px;
 }
 
 .emptyStateTitle {
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   font-weight: 600;
   color: var(--bz-text-primary);
   margin-bottom: 4px;
 }
 
 .emptyStateBody {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-tertiary);
   max-width: 40ch;
   line-height: 1.5;
@@ -406,7 +406,7 @@ $tones: (
 
 .activityRowIcon {
   flex: 0 0 18px;
-  font-size: 16px;
+  font-size: mantine.rem(16px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -429,14 +429,14 @@ $tones: (
 }
 
 .activityRowAction {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 500;
   color: var(--bz-text-primary);
   line-height: 1.3;
 }
 
 .activityRowTarget {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -445,7 +445,7 @@ $tones: (
 }
 
 .activityRowDuration {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--bz-text-tertiary);
   display: inline-flex;
   align-items: center;
@@ -454,7 +454,7 @@ $tones: (
 }
 
 .activityRowMessage {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -463,14 +463,14 @@ $tones: (
 
 .activityRowTime {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
 }
 
 .activityRowChevron {
   flex: 0 0 auto;
   color: var(--bz-text-disabled);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   transition: transform var(--bz-duration-normal) var(--bz-ease-standard);
 }
 
@@ -480,7 +480,7 @@ $tones: (
 
 .activityDetail {
   padding: 12px 16px 16px 44px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-secondary);
   background: var(--bz-hover-bg);
   border-radius: 0 0 var(--bz-radius-sm) var(--bz-radius-sm);
@@ -494,7 +494,7 @@ $tones: (
 .activityDetailRow {
   display: flex;
   gap: 8px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
 }
 
 .activityDetailLabel {
@@ -515,7 +515,7 @@ $tones: (
   color: var(--bz-stat-failed);
   border-radius: var(--bz-radius-sm);
   font-family: var(--bz-font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
@@ -552,19 +552,24 @@ $tones: (
 }
 
 .sourceCardName {
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
 }
 
 .sourceCardMeta {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
   word-break: break-all;
   line-height: 1.4;
 }
 
 /* Provider Priority - tile grid */
+.providerTileGridContainer {
+  container-type: inline-size;
+  width: 100%;
+}
+
 .providerTileGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -572,13 +577,13 @@ $tones: (
   width: 100%;
 }
 
-@media (max-width: 1279px) {
+@container (max-width: 56rem) {
   .providerTileGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 767px) {
+@container (max-width: 34rem) {
   .providerTileGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -640,7 +645,7 @@ $tones: (
   width: 38px;
   height: 38px;
   border-radius: var(--bz-radius-md);
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #ffffff;
@@ -682,7 +687,7 @@ $tones: (
 }
 
 .providerTileName {
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
   line-height: 1.25;
@@ -694,7 +699,7 @@ $tones: (
 }
 
 .providerTileDesc {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
   line-height: 1.45;
   display: -webkit-box;
@@ -718,7 +723,7 @@ $tones: (
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 500;
   line-height: 1.4;
   color: var(--bz-text-secondary);
@@ -754,7 +759,7 @@ $tones: (
   position: absolute;
   top: 6px;
   right: 14px;
-  font-size: 42px;
+  font-size: mantine.rem(42px);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
@@ -792,7 +797,7 @@ $tones: (
   background: transparent;
   color: var(--bz-text-secondary);
   cursor: pointer;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 500;
   transition:
     background var(--bz-duration-normal) var(--bz-ease-standard),
@@ -821,13 +826,13 @@ $tones: (
   border-radius: var(--bz-radius-md);
   background: var(--bz-hover-bg);
   color: var(--bz-text-primary);
-  font-size: 14px;
+  font-size: mantine.rem(14px);
 }
 
 .providerEmptyHint {
   grid-column: 1 / -1;
   text-align: center;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
   padding: 4px 0 0;
 }
@@ -939,7 +944,7 @@ $tones: (
 }
 
 .providerPickerName {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 600;
   color: var(--bz-text-primary);
   line-height: 1.4;
@@ -949,7 +954,7 @@ $tones: (
 }
 
 .providerPickerDesc {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-secondary);
   line-height: 1.4;
   display: -webkit-box;
@@ -969,7 +974,7 @@ $tones: (
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   line-height: 1.4;
   color: var(--bz-text-secondary);
   background: var(--bz-hover-bg);
@@ -999,7 +1004,7 @@ $tones: (
   border: 1px solid var(--bz-border-card);
   background: transparent;
   color: var(--bz-text-secondary);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -1031,7 +1036,7 @@ $tones: (
 }
 
 .providerPickerFilterCount {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 500;
   color: var(--bz-text-tertiary);
   font-variant-numeric: tabular-nums;

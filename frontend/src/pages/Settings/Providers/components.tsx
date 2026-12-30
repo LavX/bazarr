@@ -595,38 +595,40 @@ export const ProviderView: FunctionComponent<ProviderViewProps> = ({
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={itemIds} strategy={rectSortingStrategy}>
-          <div className={styles.providerTileGrid}>
-            {sortedItems.map(({ v, priority }, idx) => (
-              <SortableProviderTile
-                key={v.key}
-                provider={v}
-                disabled={
-                  settingsKey === "settings-general-enabled_providers" &&
-                  !providers?.includes(v.key)
-                }
-                priority={priority}
-                rank={idx + 1}
-                onSelect={() => select(v)}
-              />
-            ))}
-            <UnstyledButton
-              className={styles.providerAddTile}
-              onClick={() => select()}
-              aria-label={addLabel ?? "Add provider"}
-            >
-              <span className={styles.providerAddTileIcon} aria-hidden="true">
-                <FontAwesomeIcon icon={faPlus} />
-              </span>
-              <span>{addLabel ?? "Add search provider"}</span>
-            </UnstyledButton>
-            {providers !== undefined &&
-              sortedItems.length === 0 &&
-              emptyHint !== null && (
-                <p className={styles.providerEmptyHint}>
-                  {emptyHint ??
-                    "Add your first search provider to start downloading subtitles."}
-                </p>
-              )}
+          <div className={styles.providerTileGridContainer}>
+            <div className={styles.providerTileGrid}>
+              {sortedItems.map(({ v, priority }, idx) => (
+                <SortableProviderTile
+                  key={v.key}
+                  provider={v}
+                  disabled={
+                    settingsKey === "settings-general-enabled_providers" &&
+                    !providers?.includes(v.key)
+                  }
+                  priority={priority}
+                  rank={idx + 1}
+                  onSelect={() => select(v)}
+                />
+              ))}
+              <UnstyledButton
+                className={styles.providerAddTile}
+                onClick={() => select()}
+                aria-label={addLabel ?? "Add provider"}
+              >
+                <span className={styles.providerAddTileIcon} aria-hidden="true">
+                  <FontAwesomeIcon icon={faPlus} />
+                </span>
+                <span>{addLabel ?? "Add search provider"}</span>
+              </UnstyledButton>
+              {providers !== undefined &&
+                sortedItems.length === 0 &&
+                emptyHint !== null && (
+                  <p className={styles.providerEmptyHint}>
+                    {emptyHint ??
+                      "Add your first search provider to start downloading subtitles."}
+                  </p>
+                )}
+            </div>
           </div>
         </SortableContext>
       </DndContext>

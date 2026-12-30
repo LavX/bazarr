@@ -32,7 +32,7 @@ const dotStyle: React.CSSProperties = {
   width: 6,
   height: 6,
   borderRadius: "50%",
-  background: "#f59e0b",
+  background: "var(--bz-stat-processing)",
   flexShrink: 0,
 };
 
@@ -41,7 +41,12 @@ function computeCps(cue: Cue): { value: number | null; color: string } {
   if (durationMs <= 0) return { value: null, color: "var(--bz-text-tertiary)" };
   const chars = stripTags(cue.text).replace(/\n/g, "").length;
   const cps = chars / (durationMs / 1000);
-  const color = cps > 25 ? "#EF4444" : cps > 18 ? "#fbbf24" : "#22c55e";
+  const color =
+    cps > 25
+      ? "var(--bz-stat-failed)"
+      : cps > 18
+        ? "var(--bz-stat-processing)"
+        : "var(--bz-stat-completed)";
   return { value: cps, color };
 }
 
@@ -68,10 +73,14 @@ export default function StatusBar({
         </span>
       )}
       {multiSelectCount > 0 && (
-        <span style={{ color: "#60a5fa" }}>{multiSelectCount} selected</span>
+        <span style={{ color: "var(--bz-stat-queued)" }}>
+          {multiSelectCount} selected
+        </span>
       )}
       {bookmarkCount > 0 && (
-        <span style={{ color: "#fbbf24" }}>{bookmarkCount} bookmarked</span>
+        <span style={{ color: "var(--bz-stat-processing)" }}>
+          {bookmarkCount} bookmarked
+        </span>
       )}
       <span style={{ flex: 1 }} />
       <span>{format.toUpperCase()}</span>

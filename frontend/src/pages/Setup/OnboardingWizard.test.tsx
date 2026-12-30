@@ -750,12 +750,12 @@ interface CssRule {
 
 function compileScss(file: string): string {
   const root = process.cwd();
-  const inject = `@use "${root}/src/assets/_mantine" as mantine;\n@use "${root}/src/assets/_bazarr" as bazarr;\n`;
+  const inject = `@use "${root}/src/assets/_mantine" as mantine;\n@use "${root}/src/assets/_tokens" as bazarr;\n`;
   const source = readFileSync(file, "utf8");
-  return compileString(
-    file.endsWith("_bazarr.scss") ? source : inject + source,
-    { url: pathToFileURL(resolve(root, file)), style: "expanded" },
-  ).css;
+  return compileString(inject + source, {
+    url: pathToFileURL(resolve(root, file)),
+    style: "expanded",
+  }).css;
 }
 
 function parseRules(css: string, at: string[] = []): CssRule[] {
@@ -799,7 +799,7 @@ const inputRules = parseRules(compileScss("src/assets/input.module.scss"));
 const wizardRules = parseRules(
   compileScss("src/pages/Setup/OnboardingWizard.module.scss"),
 );
-const brandSource = readFileSync("src/assets/_bazarr.scss", "utf8");
+const brandSource = readFileSync("src/assets/_tokens.scss", "utf8");
 
 function rulesFor(rules: CssRule[], selector: string): CssRule[] {
   return rules.filter((rule) => rule.selectors.includes(selector));
@@ -905,8 +905,8 @@ describe("focus indicators", () => {
   it.each(FOCUS_SELECTORS)(
     "%s draws its ring in the token, outside any layer",
     (selector) => {
-      // Global by design: _bazarr.scss is compiled into every module.
-      const rule = rulesFor(themeRules, `:global ${selector}`).find(
+      // Global stylesheet imported once in ThemeProvider.tsx.
+      const rule = rulesFor(themeRules, selector).find(
         (candidate) => candidate.decls["outline-color"] !== undefined,
       );
       expect(rule?.decls["outline-color"]).toBe("var(--bz-focus-ring)");
@@ -921,7 +921,7 @@ describe("focus indicators", () => {
     expect(
       declared(
         themeRules,
-        ":global .mantine-SegmentedControl-input:focus-visible + .mantine-SegmentedControl-label",
+        ".mantine-SegmentedControl-input:focus-visible + .mantine-SegmentedControl-label",
         "--segmented-control-outline",
       ),
     ).toBe("2px solid var(--bz-focus-ring)");

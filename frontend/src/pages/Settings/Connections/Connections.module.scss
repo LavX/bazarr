@@ -9,6 +9,7 @@
 }
 
 .card {
+  container-type: inline-size;
   position: relative;
   border-radius: var(--bz-radius-lg);
   border: 1px solid var(--bz-border-card);
@@ -120,7 +121,7 @@
 .cardActions {
   flex-shrink: 0;
 }
-@media (max-width: 48em) {
+@container (max-width: 34rem) {
   .cardLayout {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -76,7 +76,7 @@ const HiddenTracks: FunctionComponent<Props> = ({
           Hidden tracks ({tracks.length})
         </Button>
       </Popover.Target>
-      <Popover.Dropdown maw="calc(100vw - 32px)">
+      <Popover.Dropdown maw="calc(100dvw - 32px)">
         <Stack gap="xs" maw={360}>
           <Text size="xs" c="dimmed">
             Bazarr+ does not list these embedded tracks for this title. They are

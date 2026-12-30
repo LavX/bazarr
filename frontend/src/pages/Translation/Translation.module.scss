@@ -1,6 +1,7 @@
 /* Translation page. Tokens only, so both colour schemes follow the app. */
 
 .page {
+  container-type: inline-size;
   padding-bottom: 48px;
   font-variant-numeric: tabular-nums;
 }
@@ -22,7 +23,7 @@
   background: var(--bz-surface-card);
 }
 
-@media (min-width: 62em) {
+@container (min-width: 54rem) {
   .band {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
@@ -38,7 +39,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-secondary);
 }
 
@@ -51,7 +52,7 @@
 }
 
 .factStrong {
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
 }
@@ -96,7 +97,7 @@
   align-items: start;
 }
 
-@media (min-width: 75em) {
+@container (min-width: 64rem) {
   .layout {
     grid-template-columns: minmax(320px, 400px) minmax(0, 880px);
     gap: 40px;
@@ -118,7 +119,7 @@
 
 .sectionTitle {
   margin: 0;
-  font-size: 16px;
+  font-size: mantine.rem(16px);
   font-weight: 600;
   line-height: 1.3;
   color: var(--bz-text-primary);
@@ -127,7 +128,7 @@
 .sectionHint {
   margin: 4px 0 0;
   max-width: 62ch;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.5;
   color: var(--bz-text-tertiary);
 }
@@ -143,7 +144,7 @@
 
 .powerLabel {
   padding-inline-start: 8px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 500;
   color: var(--bz-text-secondary);
 }
@@ -155,7 +156,7 @@
   gap: 8px 10px;
   min-width: 0;
   margin: 0;
-  font-size: 20px;
+  font-size: mantine.rem(20px);
   font-weight: 600;
   line-height: 1.25;
   color: var(--bz-text-primary);
@@ -172,7 +173,7 @@
 }
 
 .version {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 400;
   color: var(--bz-text-tertiary);
 }
@@ -242,7 +243,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   line-height: 1.35;
   color: var(--bz-text-primary);
@@ -271,7 +272,7 @@
 
 .engineText {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.45;
   color: var(--bz-text-tertiary);
 }
@@ -297,7 +298,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 600;
   line-height: 1;
   color: var(--mantine-color-brand-5);
@@ -311,7 +312,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 600;
   line-height: 1;
   color: var(--bz-text-secondary);
@@ -326,7 +327,7 @@
   min-height: 22px;
   padding: 0 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 500;
   line-height: 1;
   color: var(--bz-stat-queued);
@@ -378,7 +379,7 @@
   height: 22px;
   margin-top: 3px;
   border-radius: 50%;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 600;
   line-height: 22px;
   text-align: center;
@@ -395,7 +396,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   line-height: 1.5;
   color: var(--bz-text-primary);
@@ -403,7 +404,7 @@
 
 .backendMeta {
   margin: 0;
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   line-height: 1.5;
   color: var(--bz-text-tertiary);
   overflow-wrap: anywhere;
@@ -419,7 +420,7 @@
   margin: 0 6px 0 0;
 }
 
-@media (max-width: 47.99em) {
+@container (max-width: 40rem) {
   .backendMeta span {
     display: block;
   }
@@ -449,7 +450,7 @@
   margin: 12px 4px 4px 36px;
 }
 
-@media (max-width: 47.99em) {
+@container (max-width: 40rem) {
   .detail {
     margin-left: 4px;
   }
@@ -472,7 +473,7 @@
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--bz-radius-sm);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.45;
 }
 
@@ -548,14 +549,14 @@
 
 .attentionText {
   margin: 0;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.5;
   color: var(--bz-text-secondary);
 }
 
 .conflictTitle {
   margin: 0 0 2px;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
 }
@@ -563,14 +564,14 @@
 .conflictText {
   margin: 0 0 10px;
   max-width: 62ch;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.5;
   color: var(--bz-text-secondary);
 }
 
 .conflictProblem {
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.5;
   color: var(--bz-stat-failed);
 }
@@ -586,14 +587,14 @@
   padding: 20px;
   border: 1px dashed var(--bz-border-card);
   border-radius: var(--bz-radius-md);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.5;
   color: var(--bz-text-tertiary);
 }
 
 .quietTitle {
   margin: 0 0 2px;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   color: var(--bz-text-primary);
 }
@@ -606,7 +607,7 @@
 
 .startTitle {
   margin: 0;
-  font-size: 26px;
+  font-size: mantine.rem(26px);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -617,7 +618,7 @@
 .startLead {
   margin: 8px 0 24px;
   max-width: 60ch;
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   line-height: 1.55;
   color: var(--bz-text-secondary);
 }
@@ -647,7 +648,7 @@
   align-items: center;
   gap: 6px 10px;
   margin: 0;
-  font-size: 16px;
+  font-size: mantine.rem(16px);
   font-weight: 600;
   color: var(--bz-text-primary);
 }
@@ -655,7 +656,7 @@
 .startOptionText {
   margin: 4px 0 0;
   max-width: 60ch;
-  font-size: 13.5px;
+  font-size: mantine.rem(13.5px);
   line-height: 1.5;
   color: var(--bz-text-tertiary);
 }
@@ -683,12 +684,13 @@
 
 .startFoot {
   margin-top: 20px;
-  font-size: 13.5px;
+  font-size: mantine.rem(13.5px);
   color: var(--bz-text-tertiary);
 }
 
 /* Defaults. */
 .defaults {
+  container-type: inline-size;
   display: grid;
   gap: 28px;
   max-width: 640px;
@@ -706,7 +708,7 @@
   gap: 14px;
 }
 
-@media (min-width: 36em) {
+@container (min-width: 32rem) {
   .fieldPair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: auto auto auto auto;
@@ -779,7 +781,7 @@
 
 .activeTitleText {
   margin: 0;
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   font-weight: 600;
   line-height: 1.3;
   color: var(--bz-text-primary);
@@ -790,7 +792,7 @@
 
 .activeMeta {
   margin-top: 3px;
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   line-height: 1.4;
   color: var(--bz-text-tertiary);
   overflow-wrap: anywhere;
@@ -805,14 +807,14 @@
 }
 
 .activeRightMetric {
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   font-weight: 600;
   color: var(--bz-text-primary);
   font-variant-numeric: tabular-nums;
 }
 
 .activeRightTime {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
 }
 
@@ -839,7 +841,7 @@
 
 .activeFactLabel {
   display: block;
-  font-size: 11.5px;
+  font-size: mantine.rem(11.5px);
   font-weight: 500;
   color: var(--bz-text-tertiary);
 }
@@ -847,7 +849,7 @@
 .activeFactValue {
   display: block;
   margin-top: 2px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 500;
   color: var(--bz-text-primary);
   overflow: hidden;
@@ -858,7 +860,7 @@
 .activeFactSub {
   display: block;
   margin-top: 1px;
-  font-size: 11.5px;
+  font-size: mantine.rem(11.5px);
   color: var(--bz-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -870,7 +872,7 @@
   gap: 4px;
   padding-top: 10px;
   border-top: 1px solid var(--bz-border-divider);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-secondary);
 }
 
@@ -888,7 +890,7 @@
 }
 
 .sectionCount {
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   font-weight: 500;
   color: var(--bz-text-tertiary);
 }
@@ -909,7 +911,7 @@
 }
 
 .jobProgressText {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-secondary);
 }
 
@@ -921,7 +923,7 @@
   margin-bottom: 8px;
   padding: 8px 12px;
   border-radius: var(--bz-radius-sm);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   line-height: 1.45;
   color: var(--bz-text-primary);
   background: color-mix(in srgb, var(--bz-stat-failed) 10%, transparent);
@@ -981,7 +983,7 @@
 }
 
 .menuModel {
-  font-size: 11.5px;
+  font-size: mantine.rem(11.5px);
   color: var(--bz-text-tertiary);
 }
 
@@ -997,11 +999,11 @@
 
 .actionError {
   display: block;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-stat-failed);
 }
 
-@media (max-width: 47.99em) {
+@container (max-width: 40rem) {
   .waiting {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -1013,7 +1015,7 @@
 }
 
 /* Its status lines up with the status column of the lists around it. */
-@media (min-width: 62em) {
+@container (min-width: 54rem) {
   .waiting {
     padding-right: 36px;
   }
@@ -1045,7 +1047,7 @@
   outline-offset: -2px;
 }
 
-@media (min-width: 62em) {
+@container (min-width: 54rem) {
   .jobButton {
     grid-template-columns:
       minmax(0, 2.1fr) minmax(0, 1.5fr) 84px 88px 80px 128px
@@ -1055,7 +1057,7 @@
 
 .jobTitle {
   min-width: 0;
-  font-size: 13.5px;
+  font-size: mantine.rem(13.5px);
   font-weight: 500;
   color: var(--bz-text-primary);
   overflow: hidden;
@@ -1065,7 +1067,7 @@
 
 .jobSub {
   display: block;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 400;
   color: var(--bz-text-tertiary);
   overflow: hidden;
@@ -1075,7 +1077,7 @@
 
 .jobCell {
   min-width: 0;
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   color: var(--bz-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1083,7 +1085,7 @@
 }
 
 .jobNumber {
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   color: var(--bz-text-secondary);
   text-align: right;
   white-space: nowrap;
@@ -1095,7 +1097,7 @@
 }
 
 .jobChevron {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--bz-text-disabled);
   transition: transform var(--bz-duration-normal) var(--bz-ease-standard);
 }
@@ -1108,7 +1110,7 @@
   display: none;
 }
 
-@media (max-width: 61.99em) {
+@container (max-width: 53.99rem) {
   .wide {
     display: none;
   }
@@ -1127,7 +1129,7 @@
   display: none;
 }
 
-@media (min-width: 62em) {
+@container (min-width: 54rem) {
   .jobsHead {
     display: grid;
     grid-template-columns:
@@ -1136,7 +1138,7 @@
     gap: 16px;
     padding: 0 12px 8px;
     border-bottom: 1px solid var(--bz-border-divider);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     font-weight: 600;
     color: var(--bz-text-tertiary);
   }
@@ -1153,7 +1155,7 @@
   padding: 12px 14px;
   border-radius: var(--bz-radius-sm);
   background: var(--bz-hover-bg);
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   line-height: 1.5;
   color: var(--bz-text-secondary);
 }

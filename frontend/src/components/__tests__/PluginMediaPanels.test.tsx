@@ -194,7 +194,7 @@ describe("PluginMediaPanels", () => {
     expect(
       screen.queryByRole("button", { name: /Context Memory/i }),
     ).not.toBeInTheDocument();
-    expect(PluginMediaPanelsModal.settings?.size).toBe("calc(100vw - 4rem)");
+    expect(PluginMediaPanelsModal.settings?.size).toBe("calc(100dvw - 4rem)");
     expect(PluginMediaPanelsModal.settings?.xOffset).toBe("2rem");
     expect(PluginMediaPanelsModal.settings?.yOffset).toBe("2rem");
     expect(PluginMediaPanelsModal.settings?.padding).toBe(0);

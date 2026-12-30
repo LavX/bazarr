@@ -110,9 +110,9 @@ const styles = {
   } satisfies CSSProperties,
 
   btnPrimary: {
-    background: "var(--mantine-color-brand-5)",
-    border: "1px solid var(--mantine-color-brand-5)",
-    color: "#fff",
+    background: "var(--bz-action-bg)",
+    border: "1px solid var(--bz-action-bg)",
+    color: "var(--bz-action-fg)",
     borderRadius: 4,
     padding: "5px 14px",
     cursor: "pointer",
@@ -123,9 +123,9 @@ const styles = {
   } satisfies CSSProperties,
 
   btnSuccess: {
-    background: "#059669",
-    border: "1px solid #059669",
-    color: "#fff",
+    background: "var(--bz-btn-success-bg)",
+    border: "1px solid var(--bz-btn-success-bg)",
+    color: "var(--bz-btn-solid-fg)",
     borderRadius: 4,
     padding: "5px 14px",
     cursor: "pointer",
@@ -136,9 +136,9 @@ const styles = {
   } satisfies CSSProperties,
 
   btnDanger: {
-    background: "#dc2626",
-    border: "1px solid #dc2626",
-    color: "#fff",
+    background: "var(--bz-btn-danger-bg)",
+    border: "1px solid var(--bz-btn-danger-bg)",
+    color: "var(--bz-btn-solid-fg)",
     borderRadius: 4,
     padding: "4px 10px",
     cursor: "pointer",
@@ -158,7 +158,7 @@ const styles = {
   progressFill: {
     height: "100%",
     borderRadius: 3,
-    background: "var(--mantine-color-brand-5)",
+    background: "var(--bz-action-bg)",
     transition: "width 0.3s ease",
   } satisfies CSSProperties,
 
@@ -169,18 +169,18 @@ const styles = {
 
   errorText: {
     fontSize: 11,
-    color: "#f87171",
+    color: "var(--bz-stat-failed)",
     lineHeight: 1.4,
   } satisfies CSSProperties,
 
   successText: {
     fontSize: 11,
-    color: "#34d399",
+    color: "var(--bz-stat-completed)",
   } satisfies CSSProperties,
 
   infoText: {
     fontSize: 11,
-    color: "#fbbf24",
+    color: "var(--bz-stat-processing)",
     lineHeight: 1.4,
   } satisfies CSSProperties,
 };
@@ -555,11 +555,11 @@ export default function TranslatePanel({
                 cursor: opt.disabled ? "not-allowed" : "pointer",
                 background:
                   translateSource === opt.value
-                    ? "var(--mantine-color-brand-5)"
+                    ? "var(--bz-action-bg)"
                     : "var(--bz-surface-raised)",
                 color:
                   translateSource === opt.value
-                    ? "#fff"
+                    ? "var(--bz-action-fg)"
                     : "var(--bz-text-secondary)",
                 opacity: opt.disabled ? 0.4 : 1,
                 fontWeight: translateSource === opt.value ? 600 : 400,

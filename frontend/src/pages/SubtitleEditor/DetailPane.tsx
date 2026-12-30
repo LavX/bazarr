@@ -318,6 +318,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
             gap: 6,
             flexShrink: 0,
             overflow: "auto",
+            overscrollBehavior: "contain",
             flex: 1,
             minHeight: 0,
           }}
@@ -525,6 +526,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
           gap: 6,
           flexShrink: 0,
           overflow: "auto",
+          overscrollBehavior: "contain",
           flex: 1,
           minHeight: 0,
         }}

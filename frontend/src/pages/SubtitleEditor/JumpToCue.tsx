@@ -103,7 +103,9 @@ export default function JumpToCue({
         onKeyDown={handleKeyDown}
         style={{
           ...inputStyle,
-          borderColor: isValid ? "var(--bz-border-interactive)" : "#EF4444",
+          borderColor: isValid
+            ? "var(--bz-border-interactive)"
+            : "var(--bz-stat-failed)",
         }}
         placeholder={`1\u2013${cueCount}`}
       />

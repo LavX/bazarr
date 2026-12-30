@@ -14,6 +14,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
@@ -31,7 +32,7 @@
 }
 
 .groupLabel {
-  font-size: 10px;
+  font-size: mantine.rem(10px);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -110,7 +111,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 450;
   color: var(--bz-text-tertiary);
 }
@@ -131,7 +132,7 @@
 }
 
 .subGroupLabel {
-  font-size: 9px;
+  font-size: mantine.rem(9px);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -147,7 +148,7 @@
   flex-shrink: 0;
   text-decoration: none;
   border-radius: var(--bz-radius-sm);
-  font-size: 10px;
+  font-size: mantine.rem(10px);
   font-weight: 600;
   box-shadow: none;
   display: inline-flex;

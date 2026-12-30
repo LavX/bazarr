@@ -15,6 +15,7 @@ import ThemeLoader from "@/App/ThemeLoader";
 import { isTestEnv } from "@/utilities/env";
 import "@mantine/core/styles.layer.css";
 import "@mantine/notifications/styles.layer.css";
+import "@/assets/_bazarr.scss";
 import styleVars from "@/assets/_variables.module.scss";
 import actionIconClasses from "@/assets/action_icon.module.scss";
 import badgeClasses from "@/assets/badge.module.scss";

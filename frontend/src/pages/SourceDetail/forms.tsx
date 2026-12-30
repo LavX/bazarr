@@ -247,7 +247,7 @@ function SourceSearchForm({
 export const SourceManualSearchModal = withModal(
   SourceSearchForm,
   "source-manual-search",
-  { title: "Search Subtitles", size: "calc(100vw - 4rem)" },
+  { title: "Search Subtitles", size: "calc(100dvw - 4rem)" },
 );
 
 function useSourceSubtitleUpload(item: SourceItemTarget) {

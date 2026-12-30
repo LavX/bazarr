@@ -71,7 +71,7 @@
   }
 
   h1 {
-    font-size: clamp(1.625rem, 3vw, 2rem);
+    font-size: clamp(1.625rem, 1.25rem + 1.2vw, 2rem);
     letter-spacing: -0.03em;
     font-weight: 650;
     line-height: 1.1;
@@ -1626,11 +1626,11 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin: 14px 0;
+  margin-top: 14px;
 }
 
-.arrivalList > .arrival:last-child {
-  margin-bottom: 0;
+.arrivalList > .arrival:not(:last-child) {
+  margin-bottom: 14px;
 }
 
 // Arrivals carry no artwork in the summary, so the tile is a quiet neutral,
@@ -2521,7 +2521,7 @@
     background: transparent;
     box-shadow: none;
     color: var(--bz-text-secondary);
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     font-weight: 550;
     white-space: nowrap;
     svg {
@@ -2557,7 +2557,7 @@
       min-width: 0;
       padding-inline: 8px;
       gap: 7px;
-      font-size: 12px;
+      font-size: mantine.rem(12px);
     }
   }
 }
@@ -2612,7 +2612,7 @@
     margin: 6px 0 0;
     max-width: 52ch;
     color: var(--bh-muted);
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     line-height: 1.45;
   }
 }
@@ -2690,7 +2690,7 @@
 .discover .spotlight .featureMeta {
   display: block;
   margin: 12px 0 16px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 400;
   letter-spacing: 0;
   color: #e1dcd5;
@@ -2752,13 +2752,13 @@
 }
 
 .discover .sectionMeta {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--bh-muted);
 }
 
 .discover .feedFreshness {
   margin: 0;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--bh-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2767,7 +2767,7 @@
   border: 0;
   background: transparent;
   color: var(--bh-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 500;
   min-height: 36px;
   padding-inline: 8px;
@@ -2803,7 +2803,7 @@
   }
   > .captionValues {
     margin-top: 4px;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     color: var(--bh-muted);
   }
 }
@@ -2819,7 +2819,7 @@
   height: 24px;
   padding-inline: 6px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
 }
 
 // Episode and digital release cards share compact rows and release order.
@@ -2848,7 +2848,7 @@
     border-color: var(--bh-accent);
   }
   strong {
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2870,7 +2870,7 @@
 }
 .discover .compactFeed .episodeFacts {
   gap: 5px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   line-height: 1.4;
   color: var(--bh-muted);
   strong {
@@ -2924,7 +2924,7 @@
 .discover .regionSelect {
   gap: 8px;
   label {
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     font-weight: 500;
     color: var(--bh-muted);
   }
@@ -2998,7 +2998,7 @@
 .discover {
   min-height: 100dvh;
   background: var(--bh-bg);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   .homepageSearch {
     margin-bottom: 0;
   }
@@ -3008,7 +3008,7 @@
   }
   .detailBack[data-variant="subtle"] {
     padding-inline: 0;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     font-weight: 400;
   }
   .detailOptions {
@@ -3024,7 +3024,7 @@
   }
   .detailOverview {
     margin-top: 10px;
-    font-size: 13px;
+    font-size: mantine.rem(13px);
   }
   .retrievalPanel {
     margin-top: 26px;
@@ -3034,7 +3034,7 @@
     align-items: end;
   }
   .selectDescription {
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
   .status:empty {
     display: none;
@@ -3044,7 +3044,7 @@
   }
   .readiness {
     margin: 14px 0 0;
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     color: var(--bh-muted);
   }
   .readiness a {
@@ -3058,18 +3058,18 @@
     color: var(--bh-muted);
   }
   .feedFreshness {
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
   .showMore {
     display: block;
     margin-left: auto;
     padding: 0;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     min-height: 30px;
     font-weight: 400;
   }
   .feedDates {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     margin-top: 0;
     color: var(--bh-muted);
   }
@@ -3084,18 +3084,18 @@
     min-height: 32px;
     align-content: center;
     cursor: pointer;
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   .digitalDisclosure[open] > summary {
     margin-bottom: -24px;
     font-size: 0;
   }
   .digitalDisclosure[open] > summary::marker {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   .attribution {
     max-width: none;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     margin-block: 12px 0;
   }
   .attribution summary {
@@ -3108,19 +3108,19 @@
   }
   .pageFooter {
     margin-top: 22px;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     padding-top: 14px;
   }
   .providerDisclosure > summary {
     cursor: pointer;
     min-height: 32px;
     align-content: center;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     color: var(--bh-muted);
   }
   .titleNotes {
     margin-top: 12px;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     color: var(--bh-muted);
   }
   .headActions {
@@ -3138,17 +3138,17 @@
     padding-bottom: 22px;
   }
   .workingTitle {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   .workingTitle span {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   .wantedDetails:not([open]) {
     border: 0;
   }
   .copyDisclosure {
     margin-block: 12px;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
 }
 @media (max-width: 900px) {
@@ -3196,12 +3196,12 @@
 }
 .discover .cueTime {
   color: var(--bh-accent);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-variant-numeric: tabular-nums;
 }
 .discover .cueText {
   white-space: pre-wrap;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   line-height: 1.6;
 }
 .discover .primaryRow {
@@ -3213,13 +3213,13 @@
   padding-inline: 14px;
 }
 .discover .primaryRow .select label {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 500;
   margin-bottom: 5px;
 }
 .discover .primaryRow .select :global(.mantine-InputWrapper-description) {
   margin-top: 12px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
 }
 .discover .trending {
   position: relative;
@@ -3230,7 +3230,7 @@
 
 .discover .previewNote {
   color: var(--bh-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
 }
 .discover .arrivalArt img {
   width: 100%;
@@ -3245,7 +3245,7 @@
 .discover .resultPreview[data-variant="subtle"] {
   background: transparent;
   color: var(--bh-accent);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 400;
   padding-inline: 12px;
 }
@@ -3282,9 +3282,10 @@
   top: 100%;
   right: 0;
   z-index: 30;
-  width: min(320px, calc(100vw - 40px));
+  width: min(320px, calc(100dvw - 40px));
   max-height: 60dvh;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 16px;
   border: 1px solid var(--bh-line);
   border-radius: 8px;
@@ -3332,7 +3333,7 @@
 }
 .retrievalPanel > .readiness {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--bz-text-tertiary);
 }
 @media (max-width: 35em) {
@@ -3369,17 +3370,17 @@
     padding: 48px 34px 34px;
     h2 {
       max-width: 640px;
-      font-size: clamp(2rem, 3vw, 3rem);
+      font-size: clamp(2rem, 1.25rem + 2vw, 3rem);
       font-weight: 620;
     }
   }
   .spotlight .featureMeta {
-    font-size: 13px;
+    font-size: mantine.rem(13px);
   }
   .spotlight .featureCta {
     height: 44px;
     padding-inline: 18px;
-    font-size: 13px;
+    font-size: mantine.rem(13px);
   }
 }
 
@@ -3394,7 +3395,7 @@
   gap: 16px;
   margin-bottom: 16px;
   h2 {
-    font-size: 20px;
+    font-size: mantine.rem(20px);
     font-weight: 650;
     margin: 0;
     line-height: 1.3;
@@ -3402,11 +3403,11 @@
   p {
     margin: 5px 0 0;
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   > a {
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     white-space: nowrap;
     text-decoration: none;
   }
@@ -3466,11 +3467,11 @@
   align-items: flex-start;
   min-width: 0;
   gap: 5px;
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--bh-muted);
   > strong {
     color: var(--bh-ink);
-    font-size: 14px;
+    font-size: mantine.rem(14px);
     font-weight: 600;
   }
   > strong,
@@ -3482,7 +3483,7 @@
     overflow-wrap: anywhere;
   }
   time {
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
   .libraryLanguage {
     color: var(--bz-text-secondary);
@@ -3496,7 +3497,7 @@
   border: 1px solid var(--bz-border-card);
   border-radius: 10px;
   background: var(--bz-surface-raised);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   > svg {
     color: var(--bh-accent);
     width: 20px;
@@ -3567,7 +3568,7 @@
     height: 75px;
   }
   .libraryHeading h2 {
-    font-size: 18px;
+    font-size: mantine.rem(18px);
   }
   .libraryEmpty {
     flex-wrap: wrap;
@@ -3588,7 +3589,7 @@
   gap: 8px 18px;
   a {
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     text-decoration: none;
   }
   a:hover {
@@ -3615,7 +3616,7 @@
     display: flex;
     align-items: center;
     gap: 9px;
-    font-size: 17px;
+    font-size: mantine.rem(17px);
     font-weight: 620;
     svg {
       width: 14px;
@@ -3646,7 +3647,7 @@
       color-mix(in srgb, var(--bh-accent) 70%, transparent);
   }
   .poster strong {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     font-weight: 600;
   }
   .weeklyRank {
@@ -3654,7 +3655,7 @@
     z-index: 1;
     bottom: 7px;
     left: 10px;
-    font-size: clamp(26px, 2.3vw, 38px);
+    font-size: clamp(1.625rem, 1.25rem + 1.2vw, 2.375rem);
     font-weight: 800;
     line-height: 1;
     font-style: italic;
@@ -3779,7 +3780,7 @@
     gap: 22px;
   }
   .detailTitle {
-    font-size: clamp(30px, 2.6vw, 46px);
+    font-size: clamp(1.875rem, 1.35rem + 1.5vw, 2.875rem);
     line-height: 1.12;
     letter-spacing: -0.025em;
     font-weight: 650;
@@ -3788,13 +3789,13 @@
   }
   .detailMeta {
     margin-top: 12px;
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     color: var(--detail-muted);
   }
   .detailOverview {
     margin: 0;
     max-width: 960px;
-    font-size: 14px;
+    font-size: mantine.rem(14px);
     line-height: 1.65;
     color: var(--detail-muted);
   }
@@ -3818,7 +3819,7 @@
   min-height: 42px;
   padding: 6px 12px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 600;
   color: var(--detail-muted);
   background: var(--bz-hover-bg);
@@ -3842,7 +3843,7 @@
 .discover .openLibrary {
   min-height: 42px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
 }
 .seerrStatus {
   font-size: var(--mantine-font-size-sm);
@@ -3859,7 +3860,7 @@
   min-height: 42px;
   padding-inline: 12px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--detail-muted);
   background: var(--bz-hover-bg);
   border: 1px solid var(--bz-border-interactive);
@@ -3935,18 +3936,18 @@
       z-index: 1;
     }
     .detailTitle {
-      font-size: 26px;
+      font-size: mantine.rem(26px);
     }
     .detailMeta {
       margin-top: 10px;
-      font-size: 12px;
+      font-size: mantine.rem(12px);
     }
     .detailOverview,
     .detailAvailability {
       grid-column: 1 / -1;
     }
     .detailOverview {
-      font-size: 13px;
+      font-size: mantine.rem(13px);
     }
     .detailAvailability {
       gap: 12px;
@@ -4003,7 +4004,7 @@
   border-radius: 8px;
   background: var(--bz-surface-raised);
   color: var(--bz-text-primary);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 600;
   svg {
     width: 12px;
@@ -4043,7 +4044,7 @@
   border-radius: 5px;
   background: rgba(18, 17, 25, 0.9);
   color: #ffd18a;
-  font-size: 10px;
+  font-size: mantine.rem(10px);
   line-height: 1.2;
   font-weight: 650;
 }
@@ -4051,10 +4052,10 @@
 .discover .resultsPanel {
   max-width: none;
   .resultsTitle {
-    font-size: 20px;
+    font-size: mantine.rem(20px);
   }
   .resultsNote {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
 }
 .discover .results {
@@ -4082,7 +4083,7 @@
     min-height: 44px;
   }
   .release h3 {
-    font-size: 14px;
+    font-size: mantine.rem(14px);
     line-height: 1.5;
     font-weight: 600;
   }
@@ -4094,7 +4095,7 @@
     display: none;
   }
   .resultDetails dl {
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     margin-block: 16px;
   }
   .resultDetails dl > div {
@@ -4140,7 +4141,7 @@
   gap: 6px;
   margin-top: 10px;
   color: var(--bh-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   > span {
     padding: 3px 7px;
     border-radius: 4px;
@@ -4157,7 +4158,7 @@
   gap: 7px;
   margin-top: 10px;
   color: var(--bh-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   svg {
     width: 9px;
     height: 9px;
@@ -4169,7 +4170,7 @@
   height: 44px;
   padding-inline: 13px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 600;
   svg {
     width: 14px;
@@ -4212,7 +4213,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 17px;
+    font-size: mantine.rem(17px);
   }
   .previewHeadingText svg {
     color: var(--bh-accent);
@@ -4221,12 +4222,12 @@
   .previewSource {
     margin: 6px 0 0 30px;
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   .previewRelease {
     padding: 0 20px 16px;
     color: var(--bz-text-secondary);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     overflow-wrap: anywhere;
   }
   .previewStats {
@@ -4238,7 +4239,7 @@
     padding: 10px 20px;
     border-block: 1px solid var(--bz-border-card);
     color: var(--bh-muted);
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     background: var(--bz-hover-bg);
   }
   .previewStats > :first-child {
@@ -4251,6 +4252,8 @@
     margin: 0;
     max-height: min(52dvh, 440px);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--bz-text-tertiary) transparent;
   }
@@ -4260,10 +4263,9 @@
     align-items: start;
     gap: 20px;
     padding: 15px 0;
-    border-bottom: 1px solid var(--bz-border-card);
   }
-  .cueRow:last-child {
-    border: 0;
+  .cueRow:not(:last-child) {
+    border-bottom: 1px solid var(--bz-border-card);
   }
   .cueTime {
     display: flex;
@@ -4271,16 +4273,16 @@
     gap: 6px;
     padding-top: 2px;
     font-family: var(--mantine-font-family-monospace);
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     color: var(--bh-accent);
     font-variant-numeric: tabular-nums;
   }
   .cueNumber {
     color: var(--bh-muted);
-    font-size: 10px;
+    font-size: mantine.rem(10px);
   }
   .cueText {
-    font-size: 16px;
+    font-size: mantine.rem(16px);
     line-height: 1.65;
     color: var(--bh-ink);
     overflow-wrap: anywhere;
@@ -4289,7 +4291,7 @@
     padding: 12px 20px;
     margin: 0;
     border-top: 1px solid var(--bz-border-card);
-    font-size: 11px;
+    font-size: mantine.rem(11px);
     color: var(--bh-muted);
   }
 }
@@ -4332,7 +4334,7 @@
       gap: 12px;
     }
     .cueText {
-      font-size: 14px;
+      font-size: mantine.rem(14px);
     }
     .previewNote {
       padding-inline: 14px;
@@ -4364,7 +4366,7 @@
     var(--bz-surface-raised)
   );
   color: var(--bh-ink);
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 650;
   svg {
     width: 17px;
@@ -4404,12 +4406,12 @@
   }
   strong {
     color: var(--bz-text-primary);
-    font-size: 15px;
+    font-size: mantine.rem(15px);
   }
   p {
     max-width: none;
     margin-block: 12px 0;
-    font-size: 13px;
+    font-size: mantine.rem(13px);
   }
   progress {
     display: block;
@@ -4434,7 +4436,7 @@
 }
 .providerSummary {
   color: var(--bz-text-secondary);
-  font-size: 13px;
+  font-size: mantine.rem(13px);
 }
 .providerGroup {
   margin-top: 16px;
@@ -4461,7 +4463,7 @@
   position: relative;
   margin-bottom: 24px;
   h2 {
-    font-size: 15px;
+    font-size: mantine.rem(15px);
     font-weight: 650;
     margin: 0 0 10px;
     color: var(--bh-ink);
@@ -4488,7 +4490,7 @@
       color-mix(in srgb, var(--bz-warning, #e5a13a) 28%, var(--bz-border-card));
     border-radius: 10px;
     background: var(--bz-surface-raised);
-    font-size: 13px;
+    font-size: mantine.rem(13px);
   }
   li[data-severity="error"] {
     border-color: color-mix(
@@ -4511,7 +4513,7 @@
     white-space: nowrap;
     color: var(--discover-link, var(--bh-muted));
     text-decoration: none;
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     svg {
       width: 11px;
       margin-left: 5px;
@@ -4529,7 +4531,7 @@
   }
   span {
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     line-height: 1.35;
   }
 }
@@ -4546,7 +4548,7 @@
   gap: 16px;
   margin-bottom: 14px;
   h2 {
-    font-size: 20px;
+    font-size: mantine.rem(20px);
     font-weight: 650;
     margin: 0;
     line-height: 1.3;
@@ -4554,11 +4556,11 @@
   p {
     margin: 5px 0 0;
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
   > a {
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     white-space: nowrap;
     text-decoration: none;
     svg {
@@ -4588,7 +4590,7 @@
   margin-bottom: 8px;
   h3 {
     margin: 0;
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     font-weight: 650;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -4596,7 +4598,7 @@
   }
   a {
     color: var(--bh-muted);
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     white-space: nowrap;
     text-decoration: none;
     svg {
@@ -4643,7 +4645,7 @@
   color: var(--bh-ink);
   text-decoration: none;
   strong {
-    font-size: 15px;
+    font-size: mantine.rem(15px);
     font-weight: 600;
     line-height: var(--wanted-title-line);
     overflow: hidden;
@@ -4678,7 +4680,7 @@
     background: transparent;
     color: var(--bh-ink);
     font: inherit;
-    font-size: 12.5px;
+    font-size: mantine.rem(12.5px);
     cursor: pointer;
     white-space: nowrap;
     svg {
@@ -4704,7 +4706,7 @@
   border: 1px dashed var(--bz-border-card);
   border-radius: 999px;
   color: var(--bh-muted);
-  font-size: 12.5px;
+  font-size: mantine.rem(12.5px);
   white-space: nowrap;
 }
 
@@ -4712,7 +4714,7 @@
 .wantedMore {
   margin: 0;
   color: var(--bh-muted);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
 }
 .wantedMore {
   margin-top: 10px;
@@ -4805,7 +4807,7 @@
   border-radius: 999px;
   background: rgba(255, 248, 240, 0.12);
   color: #fff8f0;
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   font-weight: 600;
   letter-spacing: 0.01em;
   max-width: 100%;
@@ -4891,7 +4893,7 @@
     letter-spacing: -0.02em;
   }
   span {
-    font-size: 11.5px;
+    font-size: mantine.rem(11.5px);
     color: rgba(255, 248, 240, 0.78);
   }
   /* An unreadable count must not wear the typography of a measured one. */
@@ -4903,7 +4905,7 @@
 }
 .heroSchedule {
   color: rgba(255, 248, 240, 0.7);
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4917,7 +4919,7 @@
   margin-top: 14px;
   a {
     color: rgba(255, 248, 240, 0.82);
-    font-size: 13px;
+    font-size: mantine.rem(13px);
     text-decoration: none;
     white-space: nowrap;
     svg {
@@ -4989,7 +4991,7 @@
   gap: 16px;
   a {
     color: var(--bh-muted);
-    font-size: 12px;
+    font-size: mantine.rem(12px);
     white-space: nowrap;
     text-decoration: none;
     svg {

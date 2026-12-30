@@ -63,8 +63,8 @@ describe("CPS computation", () => {
     expect(container.textContent).toContain("-- CPS");
   });
 
-  it("shows green color for CPS < 18", () => {
-    // 10 chars in 1 second = 10.0 CPS (green)
+  it("uses the completed token color for CPS < 18", () => {
+    // 10 chars in 1 second = 10.0 CPS (completed)
     const cue = makeCue({ text: "0123456789", startMs: 0, endMs: 1000 });
     const { container } = render(
       <StatusBar {...defaultProps} selectedCue={cue} />,
@@ -73,11 +73,11 @@ describe("CPS computation", () => {
       el.textContent?.includes("10.0 CPS"),
     );
     expect(cpsSpan).toBeDefined();
-    expect(cpsSpan!.style.color).toBe("rgb(34, 197, 94)");
+    expect(cpsSpan!.style.color).toBe("var(--bz-stat-completed)");
   });
 
-  it("shows yellow color for CPS between 18 and 25", () => {
-    // 20 chars in 1 second = 20.0 CPS (yellow)
+  it("uses the processing token color for CPS between 18 and 25", () => {
+    // 20 chars in 1 second = 20.0 CPS (processing)
     const cue = makeCue({
       text: "01234567890123456789",
       startMs: 0,
@@ -90,11 +90,11 @@ describe("CPS computation", () => {
       el.textContent?.includes("20.0 CPS"),
     );
     expect(cpsSpan).toBeDefined();
-    expect(cpsSpan!.style.color).toBe("rgb(251, 191, 36)");
+    expect(cpsSpan!.style.color).toBe("var(--bz-stat-processing)");
   });
 
-  it("shows red color for CPS > 25", () => {
-    // 30 chars in 1 second = 30.0 CPS (red)
+  it("uses the failed token color for CPS > 25", () => {
+    // 30 chars in 1 second = 30.0 CPS (failed)
     const cue = makeCue({
       text: "012345678901234567890123456789",
       startMs: 0,
@@ -107,7 +107,7 @@ describe("CPS computation", () => {
       el.textContent?.includes("30.0 CPS"),
     );
     expect(cpsSpan).toBeDefined();
-    expect(cpsSpan!.style.color).toBe("rgb(239, 68, 68)");
+    expect(cpsSpan!.style.color).toBe("var(--bz-stat-failed)");
   });
 
   it("does not render CPS when no cue is selected", () => {
