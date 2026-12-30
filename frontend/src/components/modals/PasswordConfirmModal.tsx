@@ -2,10 +2,20 @@ import {
   FormEvent,
   FunctionComponent,
   useCallback,
+  useEffect,
   useRef,
   useState,
 } from "react";
-import { Button, Group, PasswordInput, Stack, Text } from "@mantine/core";
+import {
+  Button,
+  Divider,
+  Group,
+  PasswordInput,
+  Stack,
+  Text,
+} from "@mantine/core";
+import { faKey } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useSession, useSystemSettings } from "@/apis/hooks";
 import api from "@/apis/raw";
 import { useModals, withModal } from "@/modules/modals";
@@ -13,6 +23,11 @@ import {
   markPasswordConfirmed,
   passwordConfirmWindowLive,
 } from "@/modules/passwordConfirm";
+import {
+  isWebAuthnAvailable,
+  parseRequestOptions,
+  serializeCredential,
+} from "@/utilities/passkeys";
 
 export interface PasswordConfirmViewProps {
   /** The gated action, named so the prompt says what the confirmation unlocks. */
@@ -32,6 +47,68 @@ export const PasswordConfirmView: FunctionComponent<
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | undefined>(initialError);
   const [submitting, setSubmitting] = useState(false);
+  const [passkeyOptions, setPasskeyOptions] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
+  const [passkeySubmitting, setPasskeySubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isWebAuthnAvailable()) {
+      return;
+    }
+    let cancelled = false;
+    void api.passkeys
+      .beginReauth()
+      .then((opts) => {
+        if (
+          !cancelled &&
+          Array.isArray(opts.allowCredentials) &&
+          opts.allowCredentials.length > 0
+        ) {
+          setPasskeyOptions(opts);
+        }
+      })
+      .catch(() => {
+        // User has no passkeys or passkey reauth is unavailable; password stays active.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const confirmWithPasskey = async () => {
+    if (passkeySubmitting || !passkeyOptions) return;
+    setPasskeySubmitting(true);
+    setError(undefined);
+    try {
+      const publicKey = parseRequestOptions(passkeyOptions);
+      const credential = await navigator.credentials.get({ publicKey });
+      const payload = serializeCredential(credential);
+      await api.passkeys.confirmWithPasskey(payload);
+      markPasswordConfirmed();
+      onConfirmed();
+      closeSelf();
+    } catch (err) {
+      const name = (err as { name?: string })?.name;
+      if (name === "NotAllowedError") {
+        setError("Passkey confirmation was cancelled.");
+      } else {
+        setError(
+          "Passkey confirmation failed. Try again or use your password.",
+        );
+      }
+      // Refresh options so a retry uses a fresh single-use server challenge.
+      try {
+        const refreshed = await api.passkeys.beginReauth();
+        setPasskeyOptions(refreshed);
+      } catch {
+        setPasskeyOptions(null);
+      }
+    } finally {
+      setPasskeySubmitting(false);
+    }
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -94,6 +171,20 @@ export const PasswordConfirmView: FunctionComponent<
             Confirm
           </Button>
         </Group>
+        {passkeyOptions && (
+          <>
+            <Divider label="or" labelPosition="center" />
+            <Button
+              variant="light"
+              fullWidth
+              leftSection={<FontAwesomeIcon icon={faKey} />}
+              loading={passkeySubmitting}
+              onClick={() => void confirmWithPasskey()}
+            >
+              Confirm with passkey
+            </Button>
+          </>
+        )}
       </Stack>
     </form>
   );

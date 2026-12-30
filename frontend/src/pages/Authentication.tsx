@@ -1,8 +1,27 @@
 import { FunctionComponent, useEffect, useRef, useState } from "react";
-import { Button, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
+import {
+  Alert,
+  Button,
+  Divider,
+  PasswordInput,
+  Stack,
+  Text,
+  TextInput,
+} from "@mantine/core";
 import { useForm } from "@mantine/form";
+import { faKey } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useSystem } from "@/apis/hooks";
+import api from "@/apis/raw";
 import { Environment } from "@/utilities";
+import {
+  getPasskeyCapabilities,
+  isWebAuthnAvailable,
+  parseRequestOptions,
+  type PasskeyCapabilities,
+  serializeCredential,
+  signalUnknownCredential,
+} from "@/utilities/passkeys";
 import styles from "./Authentication.module.scss";
 
 interface BackdropsResponse {
@@ -17,12 +36,57 @@ const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+interface UnknownCredentialPayload {
+  code?: string;
+  message?: string;
+  credential_id?: string;
+  rp_id?: string;
+}
+
+function extractPasskeyError(err: unknown): {
+  status?: number;
+  data?: UnknownCredentialPayload;
+  message: string;
+} {
+  const axiosLike = err as {
+    response?: { status?: number; data?: UnknownCredentialPayload };
+    name?: string;
+    message?: string;
+  };
+  const status = axiosLike?.response?.status;
+  const data = axiosLike?.response?.data;
+  if (typeof data?.message === "string" && data.message) {
+    return { status, data, message: data.message };
+  }
+  if (axiosLike?.name === "NotAllowedError") {
+    return {
+      status,
+      data,
+      message: "Passkey sign-in was cancelled or timed out.",
+    };
+  }
+  return {
+    status,
+    data,
+    message: axiosLike?.message || "Passkey sign-in failed.",
+  };
+}
+
 const Authentication: FunctionComponent = () => {
   const { login } = useSystem();
 
   const [backdrops, setBackdrops] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const rotateRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const conditionalAbortRef = useRef<AbortController | null>(null);
+
+  const [passkeyCaps, setPasskeyCaps] = useState<PasskeyCapabilities>({
+    supported: false,
+    conditionalMediation: false,
+    conditionalCreate: false,
+  });
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
 
   const form = useForm({
     initialValues: {
@@ -110,6 +174,109 @@ const Authentication: FunctionComponent = () => {
     document.title = "Sign in - Bazarr+";
   }, []);
 
+  // Detect WebAuthn capabilities cleanly (degrades to password-only on plain HTTP LAN).
+  useEffect(() => {
+    if (!isWebAuthnAvailable()) {
+      return;
+    }
+    let cancelled = false;
+    void getPasskeyCapabilities().then((caps) => {
+      if (!cancelled) {
+        setPasskeyCaps(caps);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const verifyAssertionAndRedirect = async (credential: Credential | null) => {
+    const payload = serializeCredential(credential);
+    try {
+      await api.passkeys.finishAuthentication(payload);
+      window.location.assign(Environment.baseUrl || "/");
+    } catch (err) {
+      const parsed = extractPasskeyError(err);
+      if (
+        parsed.status === 404 &&
+        parsed.data?.code === "unknown_credential" &&
+        parsed.data.rp_id &&
+        parsed.data.credential_id
+      ) {
+        await signalUnknownCredential(
+          parsed.data.rp_id,
+          parsed.data.credential_id,
+        );
+        setPasskeyError(
+          "This passkey is no longer registered on this server. Sign in with your password or choose another passkey.",
+        );
+      } else {
+        setPasskeyError(parsed.message);
+      }
+    }
+  };
+
+  // Conditional UI autofill passkey prompt when supported in a secure context.
+  useEffect(() => {
+    if (!passkeyCaps.conditionalMediation) {
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    conditionalAbortRef.current = controller;
+
+    void (async () => {
+      try {
+        const optionsJson = await api.passkeys.beginAuthentication();
+        if (cancelled || controller.signal.aborted) return;
+        const publicKey = parseRequestOptions(optionsJson);
+        const credential = await navigator.credentials.get({
+          publicKey,
+          mediation: "conditional",
+          signal: controller.signal,
+        });
+        if (cancelled || !credential) return;
+        setPasskeyBusy(true);
+        await verifyAssertionAndRedirect(credential);
+      } catch (err) {
+        const name = (err as { name?: string })?.name;
+        if (!cancelled && name !== "AbortError" && name !== "NotAllowedError") {
+          // Conditional UI failures stay silent so password sign-in is unaffected.
+        }
+      } finally {
+        if (!cancelled) {
+          setPasskeyBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (conditionalAbortRef.current === controller) {
+        conditionalAbortRef.current = null;
+      }
+    };
+  }, [passkeyCaps.conditionalMediation]);
+
+  const handlePasskeySignIn = async () => {
+    if (passkeyBusy) return;
+    setPasskeyError(null);
+    setPasskeyBusy(true);
+    conditionalAbortRef.current?.abort();
+    try {
+      const optionsJson = await api.passkeys.beginAuthentication();
+      const publicKey = parseRequestOptions(optionsJson);
+      const credential = await navigator.credentials.get({ publicKey });
+      await verifyAssertionAndRedirect(credential);
+    } catch (err) {
+      const parsed = extractPasskeyError(err);
+      setPasskeyError(parsed.message);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
   return (
     <main id="main-content" className={styles.page}>
       <div className={styles.backdrops} aria-hidden="true">
@@ -142,6 +309,11 @@ const Authentication: FunctionComponent = () => {
               Sign in to your library
             </Text>
           </div>
+          {passkeyError && (
+            <Alert color="red" role="alert">
+              {passkeyError}
+            </Alert>
+          )}
           <form
             onSubmit={form.onSubmit((values) => {
               login(values);
@@ -152,28 +324,48 @@ const Authentication: FunctionComponent = () => {
                 name="username"
                 label="Username"
                 placeholder="Username"
-                autoComplete="username"
+                description={
+                  passkeyCaps.supported
+                    ? "Enter your username or pick a saved passkey."
+                    : "Enter your Bazarr+ username."
+                }
+                autoComplete="username webauthn"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
                 enterKeyHint="next"
+                autoFocus
                 required
                 {...form.getInputProps("username")}
-              ></TextInput>
+              />
               <PasswordInput
                 name="password"
                 label="Password"
+                placeholder="Password"
                 autoComplete="current-password"
                 enterKeyHint="done"
                 required
-                placeholder="Password"
                 {...form.getInputProps("password")}
-              ></PasswordInput>
+              />
               <Button className={styles.submit} fullWidth mt="sm" type="submit">
                 Login
               </Button>
             </Stack>
           </form>
+          {passkeyCaps.supported && (
+            <>
+              <Divider label="or" labelPosition="center" />
+              <Button
+                variant="default"
+                fullWidth
+                leftSection={<FontAwesomeIcon icon={faKey} />}
+                loading={passkeyBusy}
+                onClick={() => void handlePasskeySignIn()}
+              >
+                Sign in with passkey
+              </Button>
+            </>
+          )}
         </Stack>
       </section>
     </main>

@@ -439,6 +439,43 @@ class TableUsers(Base):
     last_used_at = mapped_column(DateTime, nullable=True)
 
 
+class TablePasskeyCredentials(Base):
+    __tablename__ = "passkey_credentials"
+    __table_args__ = (
+        Index("ix_passkey_credentials_user_id", "user_id"),
+        Index("ix_passkey_credentials_passkey_user_id", "passkey_user_id"),
+        CheckConstraint(
+            "credential_backed_up IN (0, 1)",
+            name="ck_passkey_credentials_backed_up",
+        ),
+        CheckConstraint(
+            "counter >= 0",
+            name="ck_passkey_credentials_counter",
+        ),
+    )
+
+    id = mapped_column(Text, primary_key=True)
+    user_id = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    passkey_user_id = mapped_column(Text, nullable=False)
+    credential_public_key = mapped_column(LargeBinary, nullable=False)
+    credential_device_type = mapped_column(
+        Text, nullable=False, default="single_device", server_default="single_device"
+    )
+    credential_backed_up = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    aaguid = mapped_column(Text, nullable=False, default="", server_default="")
+    transports = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    counter = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    nickname = mapped_column(Text, nullable=False, default="", server_default="")
+    registered_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    last_used_at = mapped_column(DateTime, nullable=True)
+
+
 class TableCompatApiKeys(Base):
     # Distribution Hub: named API keys for the OpenSubtitles-compat endpoint.
     # The full token is never stored - only its sha256 (key_hash) and an

@@ -9,6 +9,7 @@ import mediaServerLinks from "./mediaServerLinks";
 import mediaServers from "./mediaServers";
 import mediaSources from "./mediaSources";
 import movies from "./movies";
+import passkeys from "./passkeys";
 import plex from "./plex";
 import plugins from "./plugins";
 import pluginSettings from "./pluginSettings";
@@ -50,6 +51,7 @@ const api = {
   seerr,
   translation,
   users,
+  passkeys,
 };
 
 export default api;

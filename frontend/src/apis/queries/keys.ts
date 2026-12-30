@@ -39,6 +39,7 @@ export enum QueryKeys {
   Translation = "translation",
   Users = "users",
   Roles = "roles",
+  Passkeys = "passkeys",
 }
 
 // Separate from the Series prefix: library-wide series events must not reload
