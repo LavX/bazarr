@@ -307,7 +307,7 @@ export default function EditableCueTable({
     // Insert ghost cues at their correct positions
     // ghostCue.afterIndex means it goes between cues[afterIndex] and cues[afterIndex+1]
     // We insert them in reverse order so splice indices stay valid
-    const ghostsSorted = [...ghostCues].sort(
+    const ghostsSorted = ghostCues.toSorted(
       (a, b) => a.afterIndex - b.afterIndex,
     );
 

@@ -114,7 +114,7 @@ export const isPrimaryAiEngine = (item: {
 
 /** The primary AI engine first, then other official engines, then the rest in install order. */
 export const orderedEngines = (engines: TranslationEngine[]) =>
-  [...engines].sort(
+  engines.toSorted(
     (a, b) =>
       Number(isPrimaryAiEngine(b)) - Number(isPrimaryAiEngine(a)) ||
       Number(b.official) - Number(a.official) ||

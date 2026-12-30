@@ -65,6 +65,7 @@ export default function overrideEnv(env: Record<string, string>) {
     } catch (err) {
       throw new Error(
         `No API key found, please run the backend first, (error: ${err.message})`,
+        { cause: err },
       );
     }
   }
@@ -83,6 +84,7 @@ export default function overrideEnv(env: Record<string, string>) {
     } catch (err) {
       throw new Error(
         `No proxy url found, please run the backend first, (error: ${err.message})`,
+        { cause: err },
       );
     }
   }

@@ -22,6 +22,21 @@ export function readableTime(value: string): string {
       });
 }
 
+type TemporalPlainDateLike = {
+  toLocaleString: (
+    locales?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ) => string;
+};
+
+type GlobalWithTemporalPlainDate = typeof globalThis & {
+  Temporal?: {
+    PlainDate?: {
+      from: (value: string) => TemporalPlainDateLike;
+    };
+  };
+};
+
 /**
  * A calendar day from a feed record ("2026-09-09") in the reader's own date
  * words ("Sep 9, 2026"). Parsed as a local day so timezones cannot move it,
@@ -29,8 +44,22 @@ export function readableTime(value: string): string {
  * reading of an unknown value would be worse than the raw one.
  */
 export function readableFeedDate(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
   if (!match) return value;
+
+  const plainDateNs = (globalThis as GlobalWithTemporalPlainDate).Temporal
+    ?.PlainDate;
+  if (typeof plainDateNs?.from === "function") {
+    try {
+      return plainDateNs.from(trimmed).toLocaleString(undefined, {
+        dateStyle: "medium",
+      });
+    } catch {
+      return value;
+    }
+  }
+
   const day = new Date(
     Number(match[1]),
     Number(match[2]) - 1,

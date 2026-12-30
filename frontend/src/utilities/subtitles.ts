@@ -274,7 +274,7 @@ export function getSyncEngineLabel(modifier: string | null | undefined) {
 }
 
 export function sortSyncOutputSubtitles(subtitles: Subtitle[]) {
-  return [...subtitles].sort((left, right) => {
+  return subtitles.toSorted((left, right) => {
     const leftIndex = syncEngineOrder.indexOf(left.modifier ?? "");
     const rightIndex = syncEngineOrder.indexOf(right.modifier ?? "");
     return (

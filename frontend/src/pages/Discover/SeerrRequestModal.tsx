@@ -196,7 +196,7 @@ export default function SeerrRequestModal({
           ) : (
             <Button
               disabled={chosen.length === 0}
-              onClick={() => onSubmit(body([...chosen].sort((a, b) => a - b)))}
+              onClick={() => onSubmit(body(chosen.toSorted((a, b) => a - b)))}
             >
               {`Request ${chosen.length} season${chosen.length === 1 ? "" : "s"}`}
             </Button>

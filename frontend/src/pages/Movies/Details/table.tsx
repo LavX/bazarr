@@ -59,6 +59,7 @@ import {
   sortSyncOutputSubtitles,
   subtitleCodecLabel,
 } from "@/utilities/subtitles";
+import { sortHistoryNewestFirst } from "@/utilities/time";
 import styles from "./table.module.scss";
 
 const missingText = "Missing Subtitles";
@@ -95,16 +96,7 @@ const ScoreBadge: React.FC<{ score?: string | number | null }> = ({
 // microsecond precision. Display timestamps are localized and cannot be used
 // to order file mutations.
 function newestFirst(history: History.Movie[] | undefined) {
-  return [...(history ?? [])].sort((a, b) => {
-    if (
-      a.timestamp_iso &&
-      b.timestamp_iso &&
-      a.timestamp_iso !== b.timestamp_iso
-    ) {
-      return a.timestamp_iso > b.timestamp_iso ? -1 : 1;
-    }
-    return (b.history_id ?? 0) - (a.history_id ?? 0);
-  });
+  return sortHistoryNewestFirst(history);
 }
 
 // Deletion, the downloads and upgrades, upload, translation and extraction
