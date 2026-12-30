@@ -312,6 +312,8 @@ const panelStyle: CSSProperties = {
   width: 360,
   maxHeight: "calc(100% - 16px)",
   overflowY: "auto",
+  overscrollBehavior: "contain",
+  scrollbarGutter: "stable",
   background: "var(--bz-surface-raised)",
   border: "1px solid var(--bz-border-card)",
   borderRadius: "var(--bz-radius-sm)",

@@ -405,10 +405,10 @@ export function ManualSearchView<T extends SupportType>(props: Props<T>) {
 export const MovieSearchModal = withModal<Props<Item.Movie>>(
   ManualSearchView,
   "movie-manual-search",
-  { title: "Search Subtitles", size: "calc(100vw - 4rem)" },
+  { title: "Search Subtitles", size: "calc(100dvw - 4rem)" },
 );
 export const EpisodeSearchModal = withModal<Props<Item.Episode>>(
   ManualSearchView,
   "episode-manual-search",
-  { title: "Search Subtitles", size: "calc(100vw - 4rem)" },
+  { title: "Search Subtitles", size: "calc(100dvw - 4rem)" },
 );

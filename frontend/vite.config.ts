@@ -108,7 +108,7 @@ export default defineConfig(({ mode, command }) => {
           api: "modern-compiler",
           additionalData: `
             @use "${path.join(process.cwd(), "src/assets/_mantine").replace(/\\/g, "/")}" as mantine;
-            @use "${path.join(process.cwd(), "src/assets/_bazarr").replace(/\\/g, "/")}" as bazarr;
+            @use "${path.join(process.cwd(), "src/assets/_tokens").replace(/\\/g, "/")}" as bazarr;
           `,
         },
       },

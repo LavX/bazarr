@@ -492,6 +492,8 @@ export default function EditableCueTable({
         style={{
           flex: 1,
           overflow: "auto",
+          overscrollBehavior: "contain",
+          scrollbarGutter: "stable",
           minHeight: 0,
         }}
       >

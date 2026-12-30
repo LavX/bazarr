@@ -9,7 +9,7 @@
 
 // Rounded only where it meets the page; the bottom edge is the screen's.
 // Qualified with the Paper class to outrank the global Paper radius in
-// _bazarr.scss, which every module repeats after its own rules.
+// _bazarr.scss.
 .sheet:global(.mantine-Paper-root) {
   border-radius: 16px 16px 0 0;
 }

@@ -105,9 +105,10 @@ const containerStyle: React.CSSProperties = {
   borderRadius: "var(--bz-radius-lg)",
   padding: "24px 28px",
   maxWidth: 680,
-  width: "90vw",
-  maxHeight: "80vh",
+  width: "90dvw",
+  maxHeight: "80dvh",
   overflow: "auto",
+  overscrollBehavior: "contain",
   boxShadow: "var(--bz-shadow-float)",
 };
 
@@ -136,7 +137,7 @@ const categoryTitleStyle: React.CSSProperties = {
   fontWeight: 700,
   textTransform: "uppercase",
   letterSpacing: "0.8px",
-  color: "#e68a00",
+  color: "var(--bz-action-bg)",
   marginBottom: 8,
 };
 

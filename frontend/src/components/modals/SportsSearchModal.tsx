@@ -160,6 +160,6 @@ export const SportsSearchModal = withModal(
   "sports-manual-search",
   {
     title: "Search Subtitles",
-    size: "calc(100vw - 4rem)",
+    size: "calc(100dvw - 4rem)",
   },
 );

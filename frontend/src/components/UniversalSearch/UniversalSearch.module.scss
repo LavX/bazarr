@@ -59,9 +59,8 @@
     box-shadow: none;
     outline: 0 !important;
   }
-  height: 40px;
-  min-height: 40px;
-  font-size: 13px;
+  min-block-size: mantine.rem(40px);
+  font-size: mantine.rem(13px);
   color: var(--search-ink);
 }
 .searchField input::placeholder {
@@ -89,7 +88,7 @@
   height: 14px;
 }
 .searchStatus {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--search-muted);
 }
 .searchStatus:empty {
@@ -104,6 +103,8 @@
   padding: 6px;
   max-height: min(65dvh, 520px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   background: var(--search-panel);
   border: 1px solid var(--search-line);
   border-radius: 10px;
@@ -140,18 +141,18 @@
   object-fit: cover;
 }
 .candidate button {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 600;
   color: var(--search-ink);
 }
 .candidate p {
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   color: var(--search-muted);
 }
 .groupLabel {
   padding: 9px 9px 5px;
   color: var(--search-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
   font-weight: 600;
 }
 .quickMatch {
@@ -168,7 +169,7 @@
   text-align: left;
   text-decoration: none;
   font: inherit;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   cursor: pointer;
   overflow-wrap: anywhere;
   &:hover {
@@ -176,7 +177,7 @@
   }
   small {
     color: var(--search-muted);
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
 }
 .metadataControls {
@@ -184,17 +185,17 @@
   gap: 12px;
 }
 .settingsLink {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   color: var(--search-accent);
 }
 .selectedHint,
 .searchHint {
   color: var(--search-muted);
-  font-size: 11px;
+  font-size: mantine.rem(11px);
 }
 @media (max-width: 600px) {
   .search .searchField input {
-    font-size: 16px;
+    font-size: mantine.rem(16px);
   }
   .search .searchSubmit {
     width: 44px;

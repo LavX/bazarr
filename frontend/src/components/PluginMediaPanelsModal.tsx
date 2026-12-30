@@ -31,7 +31,7 @@ export const PluginMediaPanelsModal = withModal(
   "plugin-media-panels",
   {
     title: "Plugin Panels",
-    size: "calc(100vw - 4rem)",
+    size: "calc(100dvw - 4rem)",
     xOffset: "2rem",
     yOffset: "2rem",
     padding: 0,

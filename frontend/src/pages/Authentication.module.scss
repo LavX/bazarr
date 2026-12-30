@@ -127,7 +127,7 @@ $cream: #fff8e1;
 }
 
 .wordmark {
-  font-size: 26px;
+  font-size: mantine.rem(26px);
   font-weight: 700;
   letter-spacing: 0.5px;
   color: $cream;
@@ -146,7 +146,7 @@ $cream: #fff8e1;
 }
 
 .subtitle {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: rgba(255, 248, 225, 0.6);
   letter-spacing: 0.3px;
 }

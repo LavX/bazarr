@@ -52,7 +52,7 @@
 
 .brandTitle {
   margin: 0;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -74,7 +74,7 @@
 }
 
 .progress {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-secondary);
 }
 
@@ -108,7 +108,7 @@
 }
 
 .railLabel {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   color: var(--bz-text-tertiary);
   white-space: nowrap;
 }
@@ -126,7 +126,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   font-weight: 600;
   background: var(--bz-surface-raised);
   color: var(--bz-text-tertiary);
@@ -197,7 +197,7 @@
 }
 
 .stepNote {
-  font-size: 13px;
+  font-size: mantine.rem(13px);
   text-align: center;
   color: var(--bz-text-tertiary);
 }
@@ -225,7 +225,7 @@
   .dot {
     width: 24px;
     height: 24px;
-    font-size: 12px;
+    font-size: mantine.rem(12px);
   }
 
   .connector {
@@ -238,7 +238,7 @@
   .dot {
     width: 20px;
     height: 20px;
-    font-size: 11px;
+    font-size: mantine.rem(11px);
   }
 
   .connector {

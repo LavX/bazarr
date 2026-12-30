@@ -301,6 +301,7 @@ export default function CueTable({ cues }: CueTableProps) {
         flex: 1,
         minHeight: 0,
         overflow: "auto",
+        overscrollBehavior: "contain",
         border: "1px solid var(--bz-border-divider)",
         borderRadius: "var(--mantine-radius-md)",
         backgroundColor: "var(--bz-surface-base)",
@@ -333,6 +334,8 @@ export default function CueTable({ cues }: CueTableProps) {
         style={{
           flex: 1,
           overflow: "auto",
+          overscrollBehavior: "contain",
+          scrollbarGutter: "stable",
           minHeight: 0,
         }}
       >

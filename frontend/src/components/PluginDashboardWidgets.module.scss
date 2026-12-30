@@ -53,7 +53,7 @@
 
 .tileTitle {
   margin: 0;
-  font-size: 14px;
+  font-size: mantine.rem(14px);
   font-weight: 600;
   line-height: 1.35;
   color: var(--bz-text-primary);
@@ -64,7 +64,7 @@
 }
 
 .tilePlugin {
-  font-size: 12px;
+  font-size: mantine.rem(12px);
   line-height: 1.35;
   color: var(--bz-text-tertiary);
   flex-shrink: 1;

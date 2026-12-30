@@ -15,8 +15,8 @@
 
   @media (max-width: 48em) {
     flex: 0 0 100%;
-    width: 100vw;
-    max-width: 100vw;
+    width: 100dvw;
+    max-width: 100dvw;
     height: 100dvh;
     max-height: 100dvh;
     border: 0;
@@ -38,7 +38,7 @@
 
 .modalTitle {
   font-weight: 600;
-  font-size: 15px;
+  font-size: mantine.rem(15px);
   line-height: 1.35;
   min-width: 0;
   overflow: hidden;

@@ -11,7 +11,7 @@
 
   // Column headers
   :global(.mantine-Table-th) {
-    font-size: 10px;
+    font-size: mantine.rem(10px);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;

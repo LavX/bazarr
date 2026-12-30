@@ -232,7 +232,7 @@ const AppNavbar: FunctionComponent = () => {
           onClose={() => show(false)}
           title="Navigation"
           position="left"
-          size="min(320px, calc(100vw - 32px))"
+          size="min(320px, calc(100dvw - 32px))"
           trapFocus
           returnFocus
           closeOnEscape
