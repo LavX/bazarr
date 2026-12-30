@@ -20,6 +20,8 @@ import time
 from flask import session
 
 SESSION_KEY = "logged_in"
+SESSION_USER_ID_KEY = "uid"
+SESSION_AUTH_EPOCH_KEY = "auth_epoch"
 
 # How long a password confirmation stays live: ten minutes, so one
 # confirmation covers a handful of installs without staying open all day.
@@ -29,48 +31,71 @@ PASSWORD_CONFIRM_WINDOW = 600
 PASSWORD_CONFIRM_KEY = "password_confirmed_until"
 
 
+def session_user_id():
+    """Return the signed-in user's integer id from the session cookie, or None."""
+    value = session.get(SESSION_USER_ID_KEY)
+    if type(value) is int and value > 0:
+        return value
+    return None
+
+
+def session_auth_epoch():
+    """Return the signed-in user's integer auth_epoch from the session cookie, or None."""
+    value = session.get(SESSION_AUTH_EPOCH_KEY)
+    if type(value) is int and value >= 1:
+        return value
+    return None
+
+
 def is_session_authenticated():
     """True only for a session established by a successful login.
 
     A session also has to belong to the current generation (see
     app.auth.generation): a cookie signed before the last logout, password
     change or auth-type change is a valid signature on a revoked session.
+    When the cookie carries a per-user ``uid``, that user must still be enabled
+    and its ``auth_epoch`` must still match the cookie's stamped epoch.
     """
     from .generation import session_generation_is_current
 
-    return session.get(SESSION_KEY) is True and session_generation_is_current()
+    if session.get(SESSION_KEY) is not True or not session_generation_is_current():
+        return False
+
+    if SESSION_USER_ID_KEY in session:
+        uid = session_user_id()
+        epoch = session_auth_epoch()
+        if uid is None or epoch is None:
+            return False
+        from .store import resolve_user_id
+
+        principal = resolve_user_id(uid, via="session")
+        if principal is None or principal.auth_epoch != epoch:
+            return False
+    return True
 
 
-def establish_session(generation):
+def establish_session(generation, *, user_id=None, auth_epoch=None):
     """Mark the current session as signed in under `generation`. True if it holds.
 
     `generation` is the number read before the credentials were checked (see
     app.auth.generation.between_saves). False means it moved while they were
     checked, so the session carries a dead number and is not signed in: the
     caller checks the credentials again against the settings as they are now.
-
-    Every other key is dropped first. Releases before this one parked the
-    admin's plaintext password in the session under _pw_for_upgrade, and that
-    cookie is still in browsers: without clearing, the next login would re-sign
-    it and hand it back with a fresh expiry, so the hole this module exists to
-    close would outlive the fix. Clearing on login is the right default anyway,
-    since nothing in a pre-login session deserves to survive authentication.
-
-    Marking it permanent is what gives the cookie a browser-side expiry, and
-    Flask re-issues it on each request, so the window is an idle timeout rather
-    than an absolute cap: a browser in daily use stays signed in, one left
-    alone for the configured number of days does not. Flask applies the same
-    lifetime as a signature max age either way, so this is about the browser
-    discarding the cookie, not about the server starting to honour it.
     """
     from .generation import stamp_session
 
     session.clear()
     session.permanent = True
     session[SESSION_KEY] = True
+    if user_id is not None and int(user_id) > 0:
+        session[SESSION_USER_ID_KEY] = int(user_id)
+    if auth_epoch is not None and int(auth_epoch) >= 1:
+        session[SESSION_AUTH_EPOCH_KEY] = int(auth_epoch)
     if stamp_session(generation):
         return True
     session.pop(SESSION_KEY, None)
+    session.pop(SESSION_USER_ID_KEY, None)
+    session.pop(SESSION_AUTH_EPOCH_KEY, None)
     return False
 
 
@@ -83,6 +108,8 @@ def clear_authentication():
     whole session, so it does not call this.
     """
     session.pop(SESSION_KEY, None)
+    session.pop(SESSION_USER_ID_KEY, None)
+    session.pop(SESSION_AUTH_EPOCH_KEY, None)
 
 
 def mark_password_confirmed(window=PASSWORD_CONFIRM_WINDOW):

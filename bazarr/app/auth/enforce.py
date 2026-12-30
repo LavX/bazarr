@@ -8,8 +8,18 @@ import logging
 from flask import g, jsonify, request
 
 from app.auth.principal import Principal
-from app.auth.session import is_session_authenticated
-from app.auth.store import bootstrap_principal, resolve_api_key, touch_last_used
+from app.auth.session import (
+    is_session_authenticated,
+    session_auth_epoch,
+    session_user_id,
+)
+from app.auth.store import (
+    authenticate_password,
+    bootstrap_principal,
+    resolve_api_key,
+    resolve_user_id,
+    touch_last_used,
+)
 from app.authz import (
     AUTHENTICATED,
     PUBLIC,
@@ -196,17 +206,34 @@ def _resolve_editor_stream_token_principal() -> Principal | None:
 def _resolve_browser_principal() -> Principal | None:
     auth_type = getattr(settings.auth, "type", None)
     if auth_type == "form":
-        if is_session_authenticated():
-            return bootstrap_principal(via="session") or _fallback_admin("session")
-        return None
+        if not is_session_authenticated():
+            return None
+        uid = session_user_id()
+        epoch = session_auth_epoch()
+        if uid is not None:
+            principal = resolve_user_id(uid, via="session")
+            if principal is None or epoch is None or principal.auth_epoch != epoch:
+                return None
+            return principal
+        return bootstrap_principal(via="session") or _fallback_admin("session")
     if auth_type == "basic":
-        from utilities.helper import check_credentials
-
         auth = request.authorization
-        if auth and check_credentials(
-            auth.username, auth.password, request, log_success=False
+        if not auth or auth.username is None or auth.password is None:
+            return None
+        principal, _upgraded = authenticate_password(
+            auth.username, auth.password, use_basic_cache=True
+        )
+        if principal is not None:
+            return principal
+        if getattr(settings.auth, "username", "") and getattr(
+            settings.auth, "password", ""
         ):
-            return bootstrap_principal(via="basic") or _fallback_admin("basic")
+            from utilities.helper import check_credentials
+
+            if check_credentials(
+                auth.username, auth.password, request, log_success=False
+            ):
+                return bootstrap_principal(via="basic") or _fallback_admin("basic")
         return None
     # No login configured: browser UI routes act as the implicit bootstrap admin.
     return bootstrap_principal(via="implicit") or _fallback_admin("implicit")

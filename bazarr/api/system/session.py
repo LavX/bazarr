@@ -117,6 +117,7 @@ def build_session_payload(principal: Principal) -> dict[str, Any]:
     username = None if is_implicit_admin else (principal.username or None)
     permissions = [perm for perm in PERMISSIONS if perm in principal.permissions]
     return {
+        "authenticated": True,
         "user": {
             "id": int(principal.user_id),
             "username": username,
@@ -168,10 +169,15 @@ class SystemSessionPassword(Resource):
         if was_signed_in:
             generation = current_generation()
             if generation is not None:
-                establish_session(generation)
-            flask_session["auth_epoch"] = new_epoch
-            if principal.user_id > 0:
-                flask_session["user_id"] = principal.user_id
+                establish_session(
+                    generation,
+                    user_id=principal.user_id if principal.user_id > 0 else None,
+                    auth_epoch=new_epoch,
+                )
+            else:
+                flask_session["auth_epoch"] = new_epoch
+                if principal.user_id > 0:
+                    flask_session["uid"] = principal.user_id
         return "", 204
 
 
