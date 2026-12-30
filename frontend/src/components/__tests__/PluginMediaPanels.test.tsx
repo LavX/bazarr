@@ -12,8 +12,11 @@ import {
 import PluginMediaPanels, {
   mediaPanelsQueryKey,
 } from "@/components/PluginMediaPanels";
-import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
-import { customRender, fireEvent, screen, waitFor } from "@/tests";
+import {
+  PluginMediaPanelsActionButton,
+  PluginMediaPanelsModal,
+} from "@/components/PluginMediaPanelsModal";
+import { customRender, fireEvent, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
 import type { BazarrServer } from "@/types/window";
 import * as fileUtils from "@/utilities/files";
@@ -191,6 +194,185 @@ describe("PluginMediaPanels", () => {
     expect(
       screen.queryByRole("button", { name: /Context Memory/i }),
     ).not.toBeInTheDocument();
+    expect(PluginMediaPanelsModal.settings?.size).toBe("calc(100vw - 4rem)");
+    expect(PluginMediaPanelsModal.settings?.xOffset).toBe("2rem");
+    expect(PluginMediaPanelsModal.settings?.yOffset).toBe("2rem");
+    expect(PluginMediaPanelsModal.settings?.padding).toBe(0);
+    expect(PluginMediaPanelsModal.settings?.styles).toMatchObject({
+      content: { background: "var(--bz-surface-base)" },
+      header: { background: "var(--bz-surface-overlay)" },
+      body: { background: "var(--bz-surface-base)", padding: 0 },
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Episode Panels",
+    });
+    expect(dialog).toHaveStyle({ background: "var(--bz-surface-base)" });
+    expect(
+      screen.getByTestId("plugin-media-modal-frame-context_memory"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders horizontal tabs inside PluginMediaPanelsModal when multiple plugins declare media panels", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "context_memory",
+              label: "Context Memory",
+              icon: "database",
+              url: "/api/plugins/context_memory/ui/index.html",
+              media_types: ["episode"],
+              version: "1.0.0",
+            },
+            {
+              plugin_id: "subtitle_audit",
+              label: "Subtitle Audit",
+              icon: "list",
+              url: "/api/plugins/subtitle_audit/ui/index.html",
+              media_types: ["episode"],
+              version: "0.2.0",
+            },
+          ],
+        }),
+      ),
+    );
+
+    customRender(
+      <PluginMediaPanelsActionButton
+        mediaType="episode"
+        itemId={99}
+        title="Tape 7, Side A"
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Plugin panels" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Tape 7, Side A",
+    });
+
+    const tablist = within(dialog).getByRole("tablist", {
+      name: "Plugin panels",
+    });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveAccessibleName("Context Memory");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveAccessibleName("Subtitle Audit");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "false");
+    expect(within(dialog).getByTitle("Context Memory")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByTitle("Subtitle Audit"),
+    ).not.toBeInTheDocument();
+
+    // Switching tabs swaps the active full-height panel without rendering accordions.
+    await user.click(tabs[1]);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "false");
+    expect(within(dialog).getByTitle("Subtitle Audit")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByTitle("Context Memory"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByTestId("plugin-media-modal-frame-subtitle_audit"),
+    ).toBeInTheDocument();
+
+    // Every tab references the mounted tabpanel id cleanly.
+    const tabpanel = within(dialog).getByRole("tabpanel", {
+      name: "Subtitle Audit",
+    });
+    expect(tabs[0]).toHaveAttribute("aria-controls", tabpanel.id);
+    expect(tabs[1]).toHaveAttribute("aria-controls", tabpanel.id);
+
+    // Keyboard navigation moves selection and focus across tabs, including wrap-around.
+    tabs[1].focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveFocus();
+    expect(within(dialog).getByTitle("Context Memory")).toBeInTheDocument();
+
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveFocus();
+    expect(within(dialog).getByTitle("Subtitle Audit")).toBeInTheDocument();
+
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveFocus();
+
+    await user.keyboard("{End}");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveFocus();
+
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveFocus();
+  });
+
+  it("falls back cleanly to the remaining panel when the selected tab disappears", async () => {
+    const user = userEvent.setup();
+    let currentPanels = [
+      {
+        plugin_id: "context_memory",
+        label: "Context Memory",
+        icon: "database",
+        url: "/api/plugins/context_memory/ui/index.html",
+        media_types: ["episode"],
+        version: "1.0.0",
+      },
+      {
+        plugin_id: "subtitle_audit",
+        label: "Subtitle Audit",
+        icon: "list",
+        url: "/api/plugins/subtitle_audit/ui/index.html",
+        media_types: ["episode"],
+        version: "0.2.0",
+      },
+      {
+        plugin_id: "mkv_remux",
+        label: "MKV Remux",
+        icon: "puzzle",
+        url: "/api/plugins/mkv_remux/ui/index.html",
+        media_types: ["episode"],
+        version: "0.1.0",
+      },
+    ];
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({ panels: currentPanels }),
+      ),
+    );
+
+    customRender(
+      <PluginMediaPanels
+        mediaType="episode"
+        itemId={99}
+        defaultExpanded
+        inModal
+      />,
+    );
+
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+    await user.click(tabs[2]);
+    expect(screen.getByTitle("MKV Remux")).toBeInTheDocument();
+
+    // Remove the active plugin from the panel list and refresh the query.
+    currentPanels = currentPanels.slice(0, 2);
+    await queryClient.invalidateQueries({
+      queryKey: mediaPanelsQueryKey("episode"),
+    });
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(screen.getByTitle("Context Memory")).toBeInTheDocument();
+    expect(screen.queryByTitle("MKV Remux")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab")[0]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("renders sandboxed iframes, sends versioned init, and binds target against spoofing", async () => {

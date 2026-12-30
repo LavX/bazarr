@@ -1,8 +1,10 @@
 import {
   FunctionComponent,
+  KeyboardEvent,
   useCallback,
   useId,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
@@ -37,6 +39,7 @@ interface MediaPanelSectionProps {
   contentId: string;
   defaultExpanded: boolean;
   bare?: boolean;
+  fillHeight?: boolean;
 }
 
 const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
@@ -46,6 +49,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   contentId,
   defaultExpanded,
   bare = false,
+  fillHeight = false,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
@@ -90,7 +94,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   if (bare) {
     return (
       <div
-        className={styles.body}
+        className={fillHeight ? styles.modalBody : styles.body}
         data-testid={`plugin-media-panel-${panel.plugin_id}`}
       >
         <PluginIframePanel
@@ -103,7 +107,12 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
           initData={initData}
           target={target}
           allowDirty={false}
-          className={styles.frame}
+          testId={
+            fillHeight
+              ? `plugin-media-modal-frame-${panel.plugin_id}`
+              : undefined
+          }
+          className={fillHeight ? styles.modalFrame : styles.frame}
           onMessage={handleMessage}
         />
       </div>
@@ -164,7 +173,7 @@ interface PluginMediaPanelsProps {
   entity?: "league" | "group";
   /** Whether panels start expanded. Defaults to false for inline detail pages. */
   defaultExpanded?: boolean;
-  /** When true and only one panel exists, omit outer section chrome and collapse toggle. */
+  /** When true, render flush full-height workspace layout (and horizontal tabs when multiple panels exist). */
   inModal?: boolean;
 }
 
@@ -178,6 +187,8 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
   inModal = false,
 }) => {
   const idPrefix = useId();
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const validItemId = typeof itemId === "number" && Number.isFinite(itemId);
 
   const { data: panels } = usePluginMediaPanels(mediaType, validItemId);
@@ -200,17 +211,127 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
     /* eslint-enable camelcase */
   }, [arrInstanceId, entity, itemId, mediaType, validItemId]);
 
+  const handleTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (!panels || panels.length < 2) {
+        return;
+      }
+      const currentIndex = Math.max(
+        0,
+        panels.findIndex((panel) => panel.plugin_id === selectedPluginId),
+      );
+      let nextIndex: number | null = null;
+      if (event.key === "ArrowRight") {
+        nextIndex = (currentIndex + 1) % panels.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIndex = (currentIndex - 1 + panels.length) % panels.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = panels.length - 1;
+      }
+      if (nextIndex === null) {
+        return;
+      }
+      event.preventDefault();
+      const nextPluginId = panels[nextIndex].plugin_id;
+      setSelectedPluginId(nextPluginId);
+      tabRefs.current.get(nextPluginId)?.focus();
+    },
+    [panels, selectedPluginId],
+  );
+
   if (!target || !panels || panels.length === 0) {
     return null;
   }
 
-  const bareSingle = inModal && panels.length === 1;
+  if (inModal) {
+    if (panels.length === 1) {
+      const panel = panels[0];
+      return (
+        <div className={styles.modalRoot} data-testid="plugin-media-panels">
+          <MediaPanelSection
+            key={panel.plugin_id}
+            panel={panel}
+            target={target}
+            headingId={`${idPrefix}-0`}
+            contentId={`${idPrefix}-0-content`}
+            defaultExpanded={defaultExpanded}
+            bare
+            fillHeight
+          />
+        </div>
+      );
+    }
+
+    const activeIndex = Math.max(
+      0,
+      panels.findIndex((panel) => panel.plugin_id === selectedPluginId),
+    );
+    const activePanel = panels[activeIndex];
+    const activeTabId = `${idPrefix}-tab-${activeIndex}`;
+    const tabPanelId = `${idPrefix}-tabpanel`;
+
+    return (
+      <div className={styles.modalRoot} data-testid="plugin-media-panels">
+        <div
+          role="tablist"
+          aria-label="Plugin panels"
+          className={styles.tabList}
+        >
+          {panels.map((panel, index) => {
+            const label = panel.label || panel.plugin_id;
+            const isSelected = index === activeIndex;
+            return (
+              <button
+                key={panel.plugin_id}
+                ref={(node) => {
+                  if (node) {
+                    tabRefs.current.set(panel.plugin_id, node);
+                  } else {
+                    tabRefs.current.delete(panel.plugin_id);
+                  }
+                }}
+                type="button"
+                role="tab"
+                id={`${idPrefix}-tab-${index}`}
+                aria-selected={isSelected}
+                aria-controls={tabPanelId}
+                tabIndex={isSelected ? 0 : -1}
+                className={
+                  isSelected ? `${styles.tab} ${styles.tabActive}` : styles.tab
+                }
+                onKeyDown={handleTabKeyDown}
+                onClick={() => setSelectedPluginId(panel.plugin_id)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <div
+          role="tabpanel"
+          id={tabPanelId}
+          aria-labelledby={activeTabId}
+          className={styles.modalTabPanel}
+        >
+          <MediaPanelSection
+            key={activePanel.plugin_id}
+            panel={activePanel}
+            target={target}
+            headingId={activeTabId}
+            contentId={tabPanelId}
+            defaultExpanded={defaultExpanded}
+            bare
+            fillHeight
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div
-      className={bareSingle ? styles.modalRoot : styles.root}
-      data-testid="plugin-media-panels"
-    >
+    <div className={styles.root} data-testid="plugin-media-panels">
       {panels.map((panel, index) => (
         <MediaPanelSection
           key={panel.plugin_id}
@@ -219,7 +340,6 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
           headingId={`${idPrefix}-${index}`}
           contentId={`${idPrefix}-${index}-content`}
           defaultExpanded={defaultExpanded}
-          bare={bareSingle}
         />
       ))}
     </div>
