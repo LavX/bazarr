@@ -36,9 +36,10 @@ function RoutingSetter() {
   );
 }
 
-const Harness: FunctionComponent<{ onValues: (v: LooseObject) => void }> = ({
-  onValues,
-}) => {
+const Harness: FunctionComponent<{
+  onValues: (v: LooseObject) => void;
+  initialModel?: string;
+}> = ({ onValues, initialModel = "z-ai/glm-5.3-flash" }) => {
   const mantineForm = useForm<FormValues>({
     initialValues: { settings: {}, hooks: {} },
   });
@@ -48,7 +49,7 @@ const Harness: FunctionComponent<{ onValues: (v: LooseObject) => void }> = ({
       value={
         {
           translator: {
-            openrouter_model: "z-ai/glm-5.3-flash",
+            openrouter_model: initialModel,
             openrouter_provider_routing: "throughput",
           },
         } as unknown as Settings
@@ -63,10 +64,11 @@ const Harness: FunctionComponent<{ onValues: (v: LooseObject) => void }> = ({
 };
 
 // Returns the live staged settings the form would submit, refreshed on render.
-function mountSelector() {
+function mountSelector(initialModel?: string) {
   const stagedValues: LooseObject = {};
   customRender(
     <Harness
+      initialModel={initialModel}
       onValues={(v) => {
         Object.keys(stagedValues).forEach((k) => delete stagedValues[k]);
         Object.assign(stagedValues, v);
@@ -348,5 +350,23 @@ describe("AIModelSelector against an explicit SmartFast selection", () => {
     await user.tab();
 
     expect(Object.keys(stagedValues)).toHaveLength(0);
+  });
+
+  it("selects a suggestion from the dropdown and stages nothing when pressing Enter on the active model", async () => {
+    const user = userEvent.setup();
+    const stagedValues = mountSelector("openrouter/auto");
+
+    const input = screen.getByRole("combobox", { name: "AI Model" });
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(Object.keys(stagedValues)).toHaveLength(0);
+
+    await user.click(input);
+    await user.click(
+      await screen.findByRole("option", { name: "openai/gpt-5.4-mini" }),
+    );
+    await waitFor(() => {
+      expect(stagedValues[MODEL_KEY]).toBe("openai/gpt-5.4-mini");
+    });
   });
 });

@@ -1,6 +1,5 @@
 import { FunctionComponent } from "react";
 import {
-  Autocomplete,
   Button,
   Group,
   NumberInput,
@@ -15,6 +14,7 @@ import type {
   PluginFieldValue,
   PluginSettingsField,
 } from "@/apis/raw/pluginSettings";
+import { FreeTextDropdown } from "@/components/inputs/FreeTextDropdown";
 import { Message } from "@/pages/Settings/components";
 
 export interface SecretState {
@@ -97,13 +97,16 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
       if (field.free_text) {
         return (
           <Stack gap={4}>
-            <Autocomplete
+            <FreeTextDropdown
               id={id}
               label={field.label}
-              placeholder={field.placeholder}
+              placeholder={field.placeholder ?? "Select or type an option"}
               required={field.required}
               disabled={disabled}
-              data={(field.options ?? []).map((option) => String(option.value))}
+              options={(field.options ?? []).map((option) => ({
+                value: String(option.value),
+                label: option.label || String(option.value),
+              }))}
               value={asString(value)}
               onChange={onChange}
             />

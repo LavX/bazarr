@@ -320,7 +320,9 @@ describe("WhisperAI settings from its plugin manifest", () => {
     expect(model).toHaveValue("large-v3-turbo-q5_0");
     await waitFor(() => expect(recorded.options).toHaveLength(1));
     expect(
-      await screen.findByText(/large-v3-turbo-q5_0 \(~574 MB\)/),
+      await screen.findByText(/large-v3-turbo-q5_0 \(~574 MB\)/, {
+        selector: "p",
+      }),
     ).toBeVisible();
     expect(screen.getByLabelText(/Beam Size/i)).toBeVisible();
     expect(screen.queryByLabelText(/Endpoint URL/i)).not.toBeInTheDocument();

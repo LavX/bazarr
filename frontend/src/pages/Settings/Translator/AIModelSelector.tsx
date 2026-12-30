@@ -1,5 +1,6 @@
 import { FunctionComponent, useCallback, useState } from "react";
-import { Autocomplete, Text as MantineText } from "@mantine/core";
+import { Text as MantineText } from "@mantine/core";
+import { FreeTextDropdown } from "@/components/inputs/FreeTextDropdown";
 import { useFormActions } from "@/pages/Settings/utilities/FormValues";
 import {
   useBaseInput,
@@ -7,8 +8,6 @@ import {
 } from "@/pages/Settings/utilities/hooks";
 import { aiTranslatorModelOptions } from "./options";
 import { routingLabel, splitRoutingSuffix } from "./routing";
-
-const modelData = aiTranslatorModelOptions.map((o) => o.value);
 
 const ROUTING_KEY = "settings-translator-openrouter_provider_routing";
 
@@ -81,10 +80,10 @@ const AIModelSelector: FunctionComponent = () => {
 
   return (
     <>
-      <Autocomplete
+      <FreeTextDropdown
         label="AI Model"
         description="The suggestions are a sample list. Any model ID from OpenRouter works."
-        data={modelData}
+        options={aiTranslatorModelOptions}
         value={(value as string) ?? ""}
         onChange={onChange}
         onBlur={adopt}

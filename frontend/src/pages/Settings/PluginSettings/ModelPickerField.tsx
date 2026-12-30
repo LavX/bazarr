@@ -6,14 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  Autocomplete,
-  Button,
-  Group,
-  Progress,
-  Select,
-  Stack,
-} from "@mantine/core";
+import { Button, Group, Loader, Progress, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
   faDownload,
@@ -33,6 +26,7 @@ import type {
   PluginSettingsDraft,
   PluginSettingsField,
 } from "@/apis/raw/pluginSettings";
+import { FreeTextDropdown } from "@/components/inputs/FreeTextDropdown";
 import { Message } from "@/pages/Settings/components";
 import { extractErrorMessage, formatBytes, mergeOptions } from "./schema";
 import { useTrackedPluginJob } from "./useTrackedPluginJob";
@@ -307,20 +301,39 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
   const selectedSize = formatBytes(selected?.size_bytes);
 
   const placeholder =
-    field.placeholder ?? (isChoice ? "Select an option" : undefined);
+    field.placeholder ??
+    (field.free_text
+      ? isChoice
+        ? "Select or type an option"
+        : "Select or type a model"
+      : isChoice
+        ? "Select an option"
+        : "Select a model");
+
+  const emptyMessage = loadingOptions
+    ? "Loading options..."
+    : field.options_op
+      ? "No options loaded yet. Click Fetch or type a value."
+      : "No options available";
 
   return (
     <Stack gap={4}>
       <Group align="flex-end" gap="sm" wrap="nowrap">
         {field.free_text ? (
-          <Autocomplete
+          <FreeTextDropdown
             style={{ flex: 1, minWidth: 0 }}
             label={field.label}
             placeholder={placeholder}
             required={field.required}
-            data={options.map((option) => option.value)}
+            disabled={disabled}
+            loading={loadingOptions}
+            options={options.map((option) => ({
+              value: option.value,
+              label: option.label,
+            }))}
             value={current}
             onChange={onChange}
+            emptyMessage={emptyMessage}
           />
         ) : (
           <Select
@@ -328,6 +341,12 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
             label={field.label}
             placeholder={placeholder}
             required={field.required}
+            disabled={disabled}
+            rightSection={
+              loadingOptions ? (
+                <Loader size={14} aria-label="Loading options" />
+              ) : undefined
+            }
             nothingFoundMessage={isChoice ? "No options available" : undefined}
             data={options.map((option) => ({
               value: option.value,
