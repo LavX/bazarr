@@ -238,6 +238,7 @@ def rotate_bootstrap_admin_key(monkeypatch, new_key: str, *, session=None) -> st
             api_key_hash=hash_key(new_key, master_key=master_key),
             api_key_enc=encrypt_key(new_key, master_key=master_key),
             api_key_prefix=key_prefix(new_key),
+            auth_epoch=TableUsers.auth_epoch + 1,
         )
     )
     target_session.flush()

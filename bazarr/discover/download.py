@@ -24,8 +24,11 @@ from .handles import resolve_result
 CACHE_TTL_SECONDS = 120
 CACHE_MAX_ENTRIES = 64
 CACHE_MAX_BYTES = 16 * 1024 * 1024
+SCOPE_MAX_ENTRIES = 16
+SCOPE_MAX_BYTES = 4 * 1024 * 1024
 SUBTITLE_MAX_BYTES = 2 * 1024 * 1024
 FETCH_MAX_CONCURRENT = 4
+PER_USER_MAX_INFLIGHT = 2
 # Provider calls still alive, counting the ones whose waiters all gave up. A
 # call past its deadline gives its FETCH_MAX_CONCURRENT slot back, but its
 # thread runs on until the provider returns, so this is what bounds threads.
@@ -109,6 +112,7 @@ def classify_failure(error):
 class ResultAuthority:
     scope: bytes = field(repr=False)
     is_current: Callable[[], bool] = field(repr=False, compare=False)
+    owner_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -142,7 +146,7 @@ def _record(result_id, search_id, authority):
         raise UnauthorizedResultError("Authentication changed")
     if not isinstance(search_id, str) or not search_id or len(search_id) > 128:
         raise ExpiredResultError("Discover result expired")
-    record = resolve_result(result_id, search_id)
+    record = resolve_result(result_id, search_id, owner_id=authority.owner_id)
     if record is None or record["expires_at"] <= time.time():
         raise ExpiredResultError("Discover result expired")
     return record
@@ -164,13 +168,52 @@ def _evict(key):
     _cache_bytes -= len(entry[1].content)
 
 
-def _make_room(size, *, ticket):
+def _scope_usage(scope):
+    previews = 0
+    tickets = 0
+    total_bytes = 0
+    for key, (_, artifact) in _cache.items():
+        if key[0] == scope:
+            if key[1] == "job":
+                tickets += 1
+            else:
+                previews += 1
+            total_bytes += len(artifact.content)
+    return previews, tickets, total_bytes
+
+
+def _make_room(size, *, ticket, scope=None):
     """Evict, oldest first, until ``size`` more bytes fit, and say whether they do.
 
-    A finished download's file waits up to TICKET_TTL_SECONDS for Save, while
-    every other entry is a short-lived copy that can be fetched again, so those
-    go first. Only a new ticket may evict an older one.
+    A scope over its own budget (SCOPE_MAX_ENTRIES per kind / SCOPE_MAX_BYTES
+    total) evicts its own oldest entries first so one user's previews never
+    push another user's bytes out of the cache. Global ceilings still evict LRU
+    across scopes, non-tickets before tickets.
     """
+    if scope is not None:
+        while True:
+            scope_previews, scope_tickets, scope_bytes = _scope_usage(scope)
+            kind_count = scope_tickets if ticket else scope_previews
+            if kind_count < SCOPE_MAX_ENTRIES and scope_bytes + size <= SCOPE_MAX_BYTES:
+                break
+            if ticket and scope_tickets >= SCOPE_MAX_ENTRIES:
+                victim = next(
+                    (key for key in _cache if key[0] == scope and key[1] == "job"),
+                    None,
+                )
+            else:
+                victim = next(
+                    (key for key in _cache if key[0] == scope and key[1] != "job"),
+                    None,
+                )
+                if victim is None:
+                    if not ticket:
+                        return False
+                    victim = next((key for key in _cache if key[0] == scope), None)
+            if victim is None:
+                return False
+            _evict(victim)
+
     while _cache and (
         len(_cache) >= CACHE_MAX_ENTRIES or _cache_bytes + size > CACHE_MAX_BYTES
     ):
@@ -184,9 +227,11 @@ def _make_room(size, *, ticket):
 
 
 def _prune(scope):
+    """Drop expired entries across all scopes without evicting other scopes' live bytes."""
+    del scope
     now = time.monotonic()
     for key, (expiry, _) in list(_cache.items()):
-        if key[0] != scope or expiry <= now:
+        if expiry <= now:
             _evict(key)
 
 
@@ -452,7 +497,7 @@ def _fetch(key, flight, record, result_id, search_id, authority, deadline):
             if time.monotonic() >= max(deadline, flight.deadline):
                 raise TimeoutError("Subtitle retrieval timed out")
             _prune(authority.scope)
-            if _make_room(len(artifact.content), ticket=False):
+            if _make_room(len(artifact.content), ticket=False, scope=authority.scope):
                 _cache[key] = (
                     min(
                         time.monotonic() + CACHE_TTL_SECONDS,
@@ -524,8 +569,14 @@ def _artifact(result_id, search_id, authority, wait_seconds=None):
             if flight is not None:
                 flight.deadline = max(flight.deadline, deadline)
             else:
+                scope_inflight = sum(
+                    1
+                    for inflight_key in _inflight
+                    if inflight_key[0] == authority.scope
+                )
                 if (
-                    len(_inflight) >= FETCH_MAX_CONCURRENT
+                    scope_inflight >= PER_USER_MAX_INFLIGHT
+                    or len(_inflight) >= FETCH_MAX_CONCURRENT
                     or len(_inflight) + len(_abandoned) >= FETCH_MAX_THREADS
                 ):
                     raise TimeoutError("Subtitle retrieval busy")
@@ -636,7 +687,7 @@ def _store_ticket(job_id, scope, artifact):
         _prune(scope)
         if key in _cache:
             _evict(key)
-        _make_room(len(artifact.content), ticket=True)
+        _make_room(len(artifact.content), ticket=True, scope=scope)
         _cache[key] = (time.monotonic() + TICKET_TTL_SECONDS, artifact)
         _cache_bytes += len(artifact.content)
 
