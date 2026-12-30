@@ -29,6 +29,10 @@ export type TypeFilter =
   | "translator_backend"
   | "transcriber"
   | "post_processor"
+  | "sync_engine"
+  | "ocr_engine"
+  | "notifier"
+  | "media_source"
   | "workflow"
   | "extension"
   | "service";
@@ -39,6 +43,10 @@ export const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
   { value: "translator_backend", label: "Translator back end" },
   { value: "transcriber", label: "Transcriber" },
   { value: "post_processor", label: "Post-processor" },
+  { value: "sync_engine", label: "Sync engine" },
+  { value: "ocr_engine", label: "OCR engine" },
+  { value: "notifier", label: "Notifier" },
+  { value: "media_source", label: "Media source" },
   { value: "workflow", label: "Workflow" },
   { value: "extension", label: "Extension" },
   { value: "service", label: "Service" },
@@ -114,6 +122,14 @@ export const KIND_PURPOSE: Record<TypeFilter, string> = {
     "Transcribers generate subtitles directly from video audio, such as WhisperAI.",
   post_processor:
     "Post-processors clean, repair, or transform subtitle files after download or transcription.",
+  sync_engine:
+    "Sync engines align subtitle timings against video audio or reference tracks.",
+  ocr_engine:
+    "OCR engines convert bitmap subtitle tracks such as PGS and VobSub into text.",
+  notifier:
+    "Notifiers deliver subtitle events to webhooks, chat services, and push channels.",
+  media_source:
+    "Media sources connect external libraries, NFO folders, or media servers.",
   workflow:
     "Workflows combine subtitle search, transcription, repair, sync, and translation into multi-step pipelines.",
   extension:

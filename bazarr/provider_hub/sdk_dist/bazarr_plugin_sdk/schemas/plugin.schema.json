@@ -37,10 +37,15 @@
     "kind": {
       "type": "string",
       "enum": [
+        "egress_proxy",
         "extension",
+        "media_source",
+        "notifier",
+        "ocr_engine",
         "post_processor",
         "service",
         "subtitle_provider",
+        "sync_engine",
         "transcriber",
         "translator",
         "workflow"
@@ -128,7 +133,8 @@
           "docker",
           "interactive_login",
           "media_read",
-          "network"
+          "network",
+          "vpn_tunnel"
         ]
       },
       "description": "Sandbox permissions requested by this plugin."
@@ -441,6 +447,38 @@
           "permissions": {
             "contains": {
               "const": "interactive_login"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "service_spec": {
+            "type": "object",
+            "properties": {
+              "network_profile": {
+                "const": "vpn_tunnel"
+              }
+            },
+            "required": [
+              "network_profile"
+            ]
+          }
+        },
+        "required": [
+          "service_spec"
+        ]
+      },
+      "then": {
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "vpn_tunnel"
             }
           }
         }
@@ -1162,13 +1200,55 @@
       "type": "object",
       "required": [
         "gpu_profile",
-        "health_path",
         "port",
         "route_profile"
       ],
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "health_mode": {
+                  "const": "image_default"
+                }
+              },
+              "required": [
+                "health_mode"
+              ]
+            }
+          },
+          "then": {
+            "required": [
+              "health_path"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "secret_file_allowlist"
+            ]
+          },
+          "then": {
+            "required": [
+              "state_volume"
+            ],
+            "properties": {
+              "state_volume": {
+                "const": "/data"
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "control_port": {
           "type": "integer",
           "minimum": 1024,
           "maximum": 65535
@@ -1218,6 +1298,14 @@
           "pattern": "^/",
           "maxLength": 128
         },
+        "health_mode": {
+          "type": "string",
+          "enum": [
+            "http_python",
+            "image_default"
+          ],
+          "default": "http_python"
+        },
         "gpu_profile": {
           "type": "string",
           "enum": [
@@ -1226,13 +1314,38 @@
             "vulkan"
           ]
         },
+        "network_profile": {
+          "type": "string",
+          "enum": [
+            "none",
+            "vpn_tunnel"
+          ],
+          "default": "none"
+        },
+        "lifecycle": {
+          "type": "string",
+          "enum": [
+            "on_demand",
+            "persistent"
+          ],
+          "default": "on_demand"
+        },
         "route_profile": {
           "type": "string",
           "enum": [
             "ai_harness",
+            "egress_proxy",
             "flaresolverr",
             "openai_audio"
           ]
+        },
+        "egress_routing": {
+          "type": "string",
+          "enum": [
+            "bypass",
+            "inherit"
+          ],
+          "default": "inherit"
         },
         "env": {
           "type": "object",
@@ -1245,10 +1358,36 @@
             "maxLength": 512
           }
         },
+        "runtime_env_allowlist": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+          }
+        },
+        "secret_file_allowlist": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/data/secrets/[A-Za-z0-9._-]{1,64}$"
+          }
+        },
         "cache_volume": {
           "type": "string",
           "pattern": "^/",
           "maxLength": 256
+        },
+        "state_volume": {
+          "type": "string",
+          "enum": [
+            "/data"
+          ]
         },
         "read_only_rootfs": {
           "type": "boolean"

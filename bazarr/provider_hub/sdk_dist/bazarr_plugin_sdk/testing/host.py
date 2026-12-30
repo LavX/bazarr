@@ -36,8 +36,10 @@ from ..context import ENV_HOST_CALLS, parse_host_calls_env
 from ..contributions import PLUGIN_EVENT_SHORT_RE
 from ..host import (
     HOST_AI_TRANSFORM,
+    HOST_EGRESS,
     HOST_EVENTS,
     HOST_JOBS,
+    HOST_MANAGED_SERVICE,
     HOST_MEDIA,
     HOST_PLUGINS,
     HOST_SUBTITLES,
@@ -128,6 +130,35 @@ class FakeHostState:
     session: str = "fake-session"
     emitted_events: list[dict[str, Any]] = field(default_factory=list)
     event_subscribers: dict[str, int | list[str]] = field(default_factory=dict)
+    egress_state: dict[str, Any] = field(
+        default_factory=lambda: {
+            "state": "disabled",
+            "active_plugin_id": None,
+            "mode": "disabled",
+            "kill_switch": True,
+            "router_bound": False,
+            "proxied_count": 0,
+            "bypassed_count": 0,
+            "blocked_count": 0,
+            "bypass_rules": [],
+            "companions": [],
+        }
+    )
+    egress_applied_routes: list[dict[str, Any]] = field(default_factory=list)
+    egress_local_targets: list[dict[str, Any]] = field(default_factory=list)
+    egress_probe_fn: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None
+    managed_service_capabilities: dict[str, Any] = field(
+        default_factory=lambda: {
+            "managed_containers_enabled": True,
+            "docker_available": True,
+            "tun_device_available": True,
+            "net_admin_supported": True,
+            "platform": "linux-x86_64",
+            "reason": None,
+        }
+    )
+    managed_services: dict[str, dict[str, Any]] = field(default_factory=dict)
+    managed_service_logs: dict[str, list[str]] = field(default_factory=dict)
     reservations: list[dict[str, Any]] = field(default_factory=list)
     usage: list[dict[str, Any]] = field(default_factory=list)
     checkpoints: list[Any] = field(default_factory=list)
@@ -581,6 +612,147 @@ def default_host_calls(
                 queued = 0
         return {"event": full_event, "queued": int(queued)}
 
+    def handle_egress(params: Mapping[str, Any]) -> dict[str, Any]:
+        op = params.get("op")
+        if op == "get_state":
+            with store.lock:
+                return copy.deepcopy(store.egress_state)
+        if op == "apply_route":
+            route = params.get("route")
+            if not isinstance(route, Mapping):
+                raise HostFailure("route must be an object.", code="invalid")
+            mode = str(route.get("mode") or "").strip()
+            if mode not in ("managed_service", "external_proxy", "monitor_only", "disabled"):
+                raise HostFailure(f"Unsupported egress route mode: {mode!r}", code="invalid")
+            kill_switch = bool(route.get("kill_switch", True))
+            next_state = "disabled" if mode == "disabled" else "active"
+            with store.lock:
+                store.egress_applied_routes.append(copy.deepcopy(dict(route)))
+                store.egress_state["mode"] = mode
+                store.egress_state["state"] = next_state
+                store.egress_state["kill_switch"] = kill_switch
+                store.egress_state["active_plugin_id"] = None if mode == "disabled" else plugin_id
+                store.egress_state["router_bound"] = mode in ("managed_service", "external_proxy")
+                if isinstance(route.get("bypass_rules"), list):
+                    store.egress_state["bypass_rules"] = [str(r) for r in route["bypass_rules"]]
+            return {"applied": True, "state": next_state, "mode": mode, "kill_switch": kill_switch}
+        if op == "list_local_targets":
+            with store.lock:
+                return {"targets": copy.deepcopy(store.egress_local_targets)}
+        if op == "probe_through_proxy":
+            url = params.get("url")
+            if not isinstance(url, str) or not url.strip():
+                raise HostFailure("url must be a non-empty string.", code="invalid")
+            if store.egress_probe_fn is not None:
+                return dict(store.egress_probe_fn(params))
+            return {
+                "ok": True,
+                "status_code": 200,
+                "body": '{"ip":"198.51.100.42"}',
+                "json": {"ip": "198.51.100.42"},
+                "latency_ms": 25,
+                "via": "egress_router",
+            }
+        raise HostFailure(f"Unsupported host.egress.v1 operation: {op!r}", code="unsupported")
+
+    def handle_managed_service(params: Mapping[str, Any]) -> dict[str, Any]:
+        op = params.get("op")
+        if op == "host_capabilities":
+            with store.lock:
+                return copy.deepcopy(store.managed_service_capabilities)
+        service_id = params.get("service_plugin_id")
+        if not isinstance(service_id, str) or not service_id.strip():
+            raise HostFailure("service_plugin_id must be a non-empty string.", code="invalid")
+        if op == "reconcile":
+            env = params.get("env")
+            secret_files = params.get("secret_files")
+            if env is not None and not isinstance(env, Mapping):
+                raise HostFailure("env must be an object.", code="invalid")
+            if secret_files is not None and not isinstance(secret_files, Mapping):
+                raise HostFailure("secret_files must be an object.", code="invalid")
+            start = bool(params.get("start", True))
+            with store.lock:
+                entry = store.managed_services.setdefault(
+                    service_id,
+                    {
+                        "service_plugin_id": service_id,
+                        "installed": True,
+                        "state": "stopped",
+                        "running": False,
+                        "healthy": False,
+                        "env": {},
+                        "secret_files": {},
+                    },
+                )
+                entry["env"] = dict(env) if env is not None else {}
+                entry["secret_files"] = dict(secret_files) if secret_files is not None else {}
+                entry["running"] = start
+                entry["healthy"] = start
+                entry["state"] = "running" if start else "stopped"
+                entry.setdefault("proxy_endpoint", "http://127.0.0.1:18888")
+                entry.setdefault("control_endpoint", "http://127.0.0.1:18000")
+                return {
+                    "ok": True,
+                    "service_plugin_id": service_id,
+                    "state": entry["state"],
+                    "recreated": bool(params.get("force_recreate", False)),
+                    "proxy_endpoint": entry["proxy_endpoint"],
+                    "control_endpoint": entry["control_endpoint"],
+                }
+        if op == "status":
+            with store.lock:
+                entry = store.managed_services.get(service_id)
+                if entry is None:
+                    return {
+                        "service_plugin_id": service_id,
+                        "state": "not_installed",
+                        "installed": False,
+                        "running": False,
+                        "healthy": False,
+                    }
+                return {
+                    "service_plugin_id": service_id,
+                    "state": str(entry.get("state", "stopped")),
+                    "installed": bool(entry.get("installed", True)),
+                    "running": bool(entry.get("running", False)),
+                    "healthy": bool(entry.get("healthy", False)),
+                    "proxy_endpoint": entry.get("proxy_endpoint"),
+                    "control_endpoint": entry.get("control_endpoint"),
+                }
+        if op == "restart":
+            with store.lock:
+                entry = store.managed_services.get(service_id)
+                if entry is None:
+                    raise HostFailure(f"Managed service '{service_id}' is not installed.", code="not_found")
+                entry["running"] = True
+                entry["healthy"] = True
+                entry["state"] = "running"
+            return {"ok": True, "service_plugin_id": service_id, "state": "running"}
+        if op == "stop":
+            with store.lock:
+                entry = store.managed_services.get(service_id)
+                if entry is None:
+                    raise HostFailure(f"Managed service '{service_id}' is not installed.", code="not_found")
+                entry["running"] = False
+                entry["healthy"] = False
+                entry["state"] = "stopped"
+                if params.get("wipe_secrets"):
+                    entry["secret_files"] = {}
+            return {"ok": True, "service_plugin_id": service_id, "state": "stopped"}
+        if op == "logs":
+            tail = params.get("tail", 200)
+            if isinstance(tail, bool) or not isinstance(tail, int) or tail < 1:
+                raise HostFailure("tail must be a positive integer.", code="invalid")
+            with store.lock:
+                lines = list(store.managed_service_logs.get(service_id, []))
+            truncated = len(lines) > tail
+            return {
+                "service_plugin_id": service_id,
+                "lines": lines[-tail:],
+                "truncated": truncated,
+            }
+        raise HostFailure(f"Unsupported host.managed_service.v1 operation: {op!r}", code="unsupported")
+
     return {
         "reserve": handle_reserve,
         "usage": handle_usage,
@@ -591,6 +763,8 @@ def default_host_calls(
         HOST_PLUGINS: handle_plugins,
         HOST_JOBS: handle_jobs,
         HOST_EVENTS: handle_events,
+        HOST_EGRESS: handle_egress,
+        HOST_MANAGED_SERVICE: handle_managed_service,
     }
 
 

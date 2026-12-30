@@ -476,6 +476,7 @@ jobs:
             tests/bazarr/test_plugin_manifest_v2.py \
             tests/bazarr/test_plugin_compatibility.py \
             tests/bazarr/test_plugin_sdk_vendored.py \
+            tests/bazarr/test_pluggable_kinds.py \
             tests/bazarr/test_provider_registry_pruning.py \
             tests/bazarr/test_autotranslate_provider.py \
             tests/bazarr/test_builtin_provider_id_guard.py \
