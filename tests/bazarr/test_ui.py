@@ -1083,3 +1083,27 @@ assert client.get('/movies/653', headers=headers).status_code == 200
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_hashed_assets_serve_immutable_cache_control(tmp_path):
+    """Vite content-hashed /assets/* files must carry 1-year immutable Cache-Control."""
+    from flask import Flask
+    from app import ui as ui_module
+
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    (assets_dir / "index-AbCd1234.js").write_text("console.log(1);", encoding="utf-8")
+
+    app = Flask(__name__)
+    orig_static_folder = ui_module.ui_bp.static_folder
+    try:
+        ui_module.ui_bp.static_folder = str(assets_dir)
+        app.register_blueprint(ui_module.ui_bp)
+        client = app.test_client()
+        resp = client.get("/assets/index-AbCd1234.js")
+        assert resp.status_code == 200
+        assert (
+            resp.headers.get("Cache-Control") == "public, max-age=31536000, immutable"
+        )
+    finally:
+        ui_module.ui_bp.static_folder = orig_static_folder

@@ -392,7 +392,19 @@ export default function Discover() {
       }
     };
     document.addEventListener("focusin", rememberFocus);
-    window.addEventListener("scroll", rememberPosition, { passive: true });
+    let scrollFallbackTimer: number | undefined;
+    const supportsScrollEnd = "onscrollend" in window;
+    const onScrollFallback = () => {
+      if (scrollFallbackTimer !== undefined) {
+        window.clearTimeout(scrollFallbackTimer);
+      }
+      scrollFallbackTimer = window.setTimeout(rememberPosition, 150);
+    };
+    if (supportsScrollEnd) {
+      window.addEventListener("scrollend", rememberPosition, { passive: true });
+    } else {
+      window.addEventListener("scroll", onScrollFallback, { passive: true });
+    }
     // Capture the actual position before navigation handlers run, even when
     // the browser has not delivered its pending scroll event yet.
     const rememberNavigation = (event: MouseEvent) => {
@@ -402,7 +414,14 @@ export default function Discover() {
     document.addEventListener("click", rememberNavigation, true);
     return () => {
       document.removeEventListener("focusin", rememberFocus);
-      window.removeEventListener("scroll", rememberPosition);
+      if (supportsScrollEnd) {
+        window.removeEventListener("scrollend", rememberPosition);
+      } else {
+        window.removeEventListener("scroll", onScrollFallback);
+      }
+      if (scrollFallbackTimer !== undefined) {
+        window.clearTimeout(scrollFallbackTimer);
+      }
       document.removeEventListener("click", rememberNavigation, true);
     };
   }, [updateBrowsing, pageKey, browsingPage]);

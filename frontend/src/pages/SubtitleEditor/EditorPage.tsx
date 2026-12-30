@@ -2555,16 +2555,18 @@ export default function EditorPage() {
             onJump={handleJumpToCue}
             onClose={() => setJumpOpen(false)}
           />
-          <QCPanel
-            open={qcOpen}
-            cues={docState.cues}
-            preset={qcPreset}
-            combined={isCombined}
-            onPresetChange={setQcPreset}
-            onApplyFixes={handleQCApplyFixes}
-            onNavigate={handleQCNavigate}
-            onClose={() => setQcOpen(false)}
-          />
+          {qcOpen && (
+            <QCPanel
+              open={qcOpen}
+              cues={docState.cues}
+              preset={qcPreset}
+              combined={isCombined}
+              onPresetChange={setQcPreset}
+              onApplyFixes={handleQCApplyFixes}
+              onNavigate={handleQCNavigate}
+              onClose={() => setQcOpen(false)}
+            />
+          )}
           <TimingToolsPanel
             key={`${subtitleKey}:${sourceRevision ?? 0}`}
             open={timingOpen}

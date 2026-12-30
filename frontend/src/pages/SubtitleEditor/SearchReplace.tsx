@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -135,12 +136,16 @@ function SearchReplace({
     }
   }, [open]);
 
+  const deferredSearchText = useDeferredValue(searchText);
+
   const matches = useMemo<SearchMatch[]>(() => {
-    if (!searchText) return [];
+    if (!deferredSearchText) return [];
 
     let regex: RegExp;
     try {
-      const pattern = isRegex ? searchText : escapeRegex(searchText);
+      const pattern = isRegex
+        ? deferredSearchText
+        : escapeRegex(deferredSearchText);
       const flags = isCaseSensitive ? "g" : "gi";
       regex = new RegExp(pattern, flags);
     } catch {
@@ -164,7 +169,7 @@ function SearchReplace({
       }
     });
     return result;
-  }, [searchText, cues, isRegex, isCaseSensitive]);
+  }, [deferredSearchText, cues, isRegex, isCaseSensitive]);
 
   // Clamp currentMatchIndex when matches change
   useEffect(() => {

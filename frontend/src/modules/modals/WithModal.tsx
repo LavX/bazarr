@@ -7,7 +7,19 @@ export type ModalComponent<P extends Record<string, unknown> = {}> =
     settings?: ModalSettings;
   };
 
-export const StaticModals: ModalComponent[] = [];
+const staticModalListeners = new Set<() => void>();
+let staticModalsSnapshot: Record<string, ModalComponent> = {};
+
+export function subscribeStaticModals(listener: () => void): () => void {
+  staticModalListeners.add(listener);
+  return () => {
+    staticModalListeners.delete(listener);
+  };
+}
+
+export function getStaticModalsSnapshot(): Record<string, ModalComponent> {
+  return staticModalsSnapshot;
+}
 
 export const ModalIdContext = createContext<string | null>(null);
 
@@ -28,6 +40,10 @@ export default function withModal<T extends {}>(
   Comp.modalKey = key;
   Comp.settings = defaultSettings;
 
-  StaticModals.push(Comp as ModalComponent);
+  staticModalsSnapshot = {
+    ...staticModalsSnapshot,
+    [key]: Comp as ModalComponent,
+  };
+  staticModalListeners.forEach((listener) => listener());
   return Comp;
 }

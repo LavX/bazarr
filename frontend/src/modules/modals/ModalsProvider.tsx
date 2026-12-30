@@ -1,9 +1,13 @@
-import { FunctionComponent, PropsWithChildren, useMemo } from "react";
+import {
+  FunctionComponent,
+  PropsWithChildren,
+  useSyncExternalStore,
+} from "react";
 import {
   ModalsProvider as MantineModalsProvider,
   ModalsProviderProps as MantineModalsProviderProps,
 } from "@mantine/modals";
-import { ModalComponent, StaticModals } from "./WithModal";
+import { getStaticModalsSnapshot, subscribeStaticModals } from "./WithModal";
 
 const DefaultModalProps: MantineModalsProviderProps["modalProps"] = {
   centered: true,
@@ -30,13 +34,10 @@ const DefaultModalProps: MantineModalsProviderProps["modalProps"] = {
 };
 
 const ModalsProvider: FunctionComponent<PropsWithChildren> = ({ children }) => {
-  const modals = useMemo(
-    () =>
-      StaticModals.reduce<Record<string, ModalComponent>>((prev, curr) => {
-        prev[curr.modalKey] = curr;
-        return prev;
-      }, {}),
-    [],
+  const modals = useSyncExternalStore(
+    subscribeStaticModals,
+    getStaticModalsSnapshot,
+    getStaticModalsSnapshot,
   );
 
   return (

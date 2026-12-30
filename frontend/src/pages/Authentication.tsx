@@ -40,20 +40,14 @@ const Authentication: FunctionComponent = () => {
     const controller = new AbortController();
     fetch(`${Environment.baseUrl}/system/backdrops`, {
       signal: controller.signal,
+      ...({ priority: "low" } as RequestInit),
     })
       .then((res) => (res.ok ? res.json() : { backdrops: [] }))
       .then((data: BackdropsResponse) => {
         if (cancelled || !Array.isArray(data.backdrops)) {
           return;
         }
-        const urls = data.backdrops;
-        // Preload so the first paint and subsequent fades are smooth.
-        urls.forEach((url) => {
-          const img = new Image();
-          img.referrerPolicy = "no-referrer";
-          img.src = url;
-        });
-        setBackdrops(urls);
+        setBackdrops(data.backdrops);
       })
       .catch(() => {
         // Network/abort error: keep the gradient fallback.
@@ -65,19 +59,50 @@ const Authentication: FunctionComponent = () => {
     };
   }, []);
 
-  // Auto-rotate backdrops unless the user prefers reduced motion.
+  // Preload only the active and next backdrop so login does not eagerly fetch
+  // a dozen full-resolution images on initial render.
+  useEffect(() => {
+    if (backdrops.length === 0) return;
+    const toPreload =
+      backdrops.length === 1
+        ? [backdrops[0]]
+        : [
+            backdrops[activeIndex % backdrops.length],
+            backdrops[(activeIndex + 1) % backdrops.length],
+          ];
+    for (const url of toPreload) {
+      const img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.src = url;
+    }
+  }, [backdrops, activeIndex]);
+
+  // Auto-rotate backdrops while the tab is visible unless reduced motion is set.
   useEffect(() => {
     if (backdrops.length <= 1 || prefersReducedMotion()) {
       return;
     }
-    rotateRef.current = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % backdrops.length);
-    }, ROTATE_INTERVAL_MS);
+    const start = () => {
+      if (rotateRef.current !== null) return;
+      rotateRef.current = setInterval(() => {
+        setActiveIndex((prev) => (prev + 1) % backdrops.length);
+      }, ROTATE_INTERVAL_MS);
+    };
+    const stop = () => {
+      if (rotateRef.current === null) return;
+      clearInterval(rotateRef.current);
+      rotateRef.current = null;
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
-      if (rotateRef.current !== null) {
-        clearInterval(rotateRef.current);
-      }
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [backdrops]);
 

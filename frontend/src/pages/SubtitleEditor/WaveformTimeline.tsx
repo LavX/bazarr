@@ -249,34 +249,94 @@ export default function WaveformTimeline({
     }
   }, [ready, zoom]);
 
-  // Build a stable key from cue timings + selected index (ignore text changes)
+  // Build a stable key from cue timings only (selection updates color in O(1))
   const regionKey = useMemo(() => {
-    return (
-      cues.map((c) => `${c.id}:${c.startMs}:${c.endMs}`).join("|") +
-      `|sel:${selectedIndex}`
-    );
-  }, [cues, selectedIndex]);
+    return cues.map((c) => `${c.id}:${c.startMs}:${c.endMs}`).join("|");
+  }, [cues]);
 
-  // Sync regions with cues (only when timing or selection changes, not on text edits)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const regionMapRef = useRef<Map<string, any>>(new Map());
+  const prevSelectedIndexRef = useRef<number>(selectedIndex);
+  const selectedIndexRef = useRef<number>(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
+
+  // Sync regions with cues when timings change, yielding between chunks on large files
   useEffect(() => {
     const regions = regionsRef.current;
     if (!regions || !ready) return;
 
+    let cancelled = false;
     regions.clearRegions();
+    regionMapRef.current.clear();
 
-    cues.forEach((cue, i) => {
-      regions.addRegion({
-        id: cue.id,
-        start: cue.startMs / 1000,
-        end: cue.endMs / 1000,
-        content: cue.text.split("\n")[0].substring(0, 25),
-        color: cueColor(i, selectedIndex),
-        drag: true,
-        resize: true,
-      });
-    });
+    const yieldToMain = (): Promise<void> => {
+      const sched = (
+        globalThis as unknown as {
+          scheduler?: { yield?: () => Promise<void> };
+        }
+      ).scheduler;
+      if (typeof sched?.yield === "function") {
+        return sched.yield();
+      }
+      return new Promise((resolve) => window.setTimeout(resolve, 0));
+    };
+
+    const CHUNK_SIZE = 200;
+    const renderAll = async () => {
+      for (let start = 0; start < cues.length; start += CHUNK_SIZE) {
+        if (cancelled) return;
+        const end = Math.min(cues.length, start + CHUNK_SIZE);
+        for (let i = start; i < end; i++) {
+          const cue = cues[i];
+          const region = regions.addRegion({
+            id: cue.id,
+            start: cue.startMs / 1000,
+            end: cue.endMs / 1000,
+            content: cue.text.split("\n")[0].substring(0, 25),
+            color: cueColor(i, selectedIndexRef.current),
+            drag: true,
+            resize: true,
+          });
+          regionMapRef.current.set(cue.id, region);
+        }
+        if (end < cues.length) {
+          await yieldToMain();
+        }
+      }
+      prevSelectedIndexRef.current = selectedIndexRef.current;
+    };
+
+    void renderAll();
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [regionKey, ready]);
+
+  // Update only previously selected and newly selected region colors in O(1)
+  useEffect(() => {
+    if (!ready) return;
+    const map = regionMapRef.current;
+    const prevIdx = prevSelectedIndexRef.current;
+    if (prevIdx !== selectedIndex && prevIdx >= 0 && prevIdx < cues.length) {
+      const prevCue = cues[prevIdx];
+      const prevRegion = prevCue ? map.get(prevCue.id) : undefined;
+      if (prevRegion && typeof prevRegion.setOptions === "function") {
+        prevRegion.setOptions({ color: cueColor(prevIdx, selectedIndex) });
+      }
+    }
+    if (selectedIndex >= 0 && selectedIndex < cues.length) {
+      const nextCue = cues[selectedIndex];
+      const nextRegion = nextCue ? map.get(nextCue.id) : undefined;
+      if (nextRegion && typeof nextRegion.setOptions === "function") {
+        nextRegion.setOptions({
+          color: cueColor(selectedIndex, selectedIndex),
+        });
+      }
+    }
+    prevSelectedIndexRef.current = selectedIndex;
+  }, [selectedIndex, ready, cues]);
 
   // Region event handlers
   useEffect(() => {

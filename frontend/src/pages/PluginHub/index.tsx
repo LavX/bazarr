@@ -128,6 +128,9 @@ const PluginHubView: FunctionComponent = () => {
   const requested = params.get("tab") as TabKey | null;
   const tab: TabKey =
     requested && TABS.includes(requested) ? requested : "marketplace";
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(
+    () => new Set([tab]),
+  );
   const filter = typeFilterOf(params.get("type"));
   const [query, setQuery] = useState("");
 
@@ -564,8 +567,13 @@ const PluginHubView: FunctionComponent = () => {
       />
       <Tabs
         value={tab}
-        keepMounted={false}
-        onChange={(next) => next && setParam("tab", next, "marketplace")}
+        onChange={(next) => {
+          if (!next) return;
+          setVisitedTabs((prev) =>
+            prev.has(next) ? prev : new Set(prev).add(next),
+          );
+          setParam("tab", next, "marketplace");
+        }}
       >
         <Tabs.List>
           <Tabs.Tab
@@ -647,41 +655,49 @@ const PluginHubView: FunctionComponent = () => {
           </div>
         )}
         <Tabs.Panel value="marketplace" pt={showToolbar ? 0 : "lg"}>
-          <MarketplacePanel
-            rows={marketplace}
-            filter={filter}
-            searching={searching}
-            localAction={localPackageButton}
-            {...actions}
-          />
+          {(visitedTabs.has("marketplace") || tab === "marketplace") && (
+            <MarketplacePanel
+              rows={marketplace}
+              filter={filter}
+              searching={searching}
+              localAction={localPackageButton}
+              {...actions}
+            />
+          )}
         </Tabs.Panel>
         <Tabs.Panel value="installed">
-          <InstalledPanel
-            rows={installedList}
-            filter={filter}
-            searching={searching}
-            onBrowse={() => setParam("tab", "marketplace", "marketplace")}
-            {...actions}
-          />
+          {(visitedTabs.has("installed") || tab === "installed") && (
+            <InstalledPanel
+              rows={installedList}
+              filter={filter}
+              searching={searching}
+              onBrowse={() => setParam("tab", "marketplace", "marketplace")}
+              {...actions}
+            />
+          )}
         </Tabs.Panel>
         <Tabs.Panel value="updates">
-          <UpdatesPanel
-            rows={updates}
-            waiting={waiting}
-            filter={filter}
-            held={updates.filter((row) => needsConsent.has(row.id)).length}
-            elsewhere={
-              allUpdates.length -
-              updates.length +
-              (allWaiting.length - waiting.length)
-            }
-            checking={checkUpdates.isPending}
-            onCheck={() => checkUpdates.mutate()}
-            {...actions}
-          />
+          {(visitedTabs.has("updates") || tab === "updates") && (
+            <UpdatesPanel
+              rows={updates}
+              waiting={waiting}
+              filter={filter}
+              held={updates.filter((row) => needsConsent.has(row.id)).length}
+              elsewhere={
+                allUpdates.length -
+                updates.length +
+                (allWaiting.length - waiting.length)
+              }
+              checking={checkUpdates.isPending}
+              onCheck={() => checkUpdates.mutate()}
+              {...actions}
+            />
+          )}
         </Tabs.Panel>
         <Tabs.Panel value="activity" pt="lg">
-          <ActivityPanel pluginIds={pluginIds} />
+          {(visitedTabs.has("activity") || tab === "activity") && (
+            <ActivityPanel pluginIds={pluginIds} />
+          )}
         </Tabs.Panel>
       </Tabs>
       {flow.dialog}

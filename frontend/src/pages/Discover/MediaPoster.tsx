@@ -17,7 +17,13 @@ import styles from "./Discover.module.scss";
  * Callers pass the poster URL as `key` so a changed source restarts the load
  * instead of inheriting the previous tile's failure.
  */
-export default function MediaPoster({ src }: { src: string | null }) {
+export default function MediaPoster({
+  src,
+  priority = false,
+}: {
+  src: string | null;
+  priority?: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const missing = !src || failed;
@@ -43,7 +49,8 @@ export default function MediaPoster({ src }: { src: string | null }) {
         <img
           src={src}
           alt=""
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
           decoding="async"
           className={loaded ? undefined : styles.pendingArt}
           onLoad={() => setLoaded(true)}
@@ -67,6 +74,7 @@ export function Backdrop({ src }: { src: string | null }) {
       src={src}
       alt=""
       loading="eager"
+      fetchPriority="high"
       decoding="async"
       onError={() => setFailed(true)}
     />
