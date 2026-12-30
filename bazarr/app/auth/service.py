@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -22,6 +23,8 @@ from app.auth.keys import (
 )
 from app.authz import PERMISSIONS, close_under_implication
 from app.database import TableRoles, TableUsers
+
+logger = logging.getLogger(__name__)
 
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 _USERNAME_MAX_LENGTH = 64
@@ -239,6 +242,7 @@ def _serialize_user(user: Any, role: Any) -> dict[str, Any]:
         "is_bootstrap": bool(user.is_bootstrap),
         "has_password": bool(user.password_hash),
         "api_key_prefix": str(user.api_key_prefix or ""),
+        "needs_key_rotation": not bool(user.api_key_hash),
         "created_at": _iso_or_none(user.created_at),
         "updated_at": _iso_or_none(user.updated_at),
         "last_used_at": _iso_or_none(user.last_used_at),
@@ -386,6 +390,7 @@ def update_role(
             updates["slug"] = cleaned_slug
 
     permissions_changed = False
+    closed_perms: list[str] = []
     if permissions is not None:
         closed_perms = _validate_permissions(permissions)
         new_json = json.dumps(closed_perms)
@@ -439,6 +444,13 @@ def update_role(
         auth_store.invalidate_cache()
         for uid in affected_user_ids:
             _disconnect_sockets(uid)
+        if permissions_changed:
+            logger.info(
+                "Auth audit: updated role %r (id=%s) permissions=%s",
+                updates.get("slug", role.slug),
+                role_id,
+                ",".join(closed_perms),
+            )
 
     return get_role(role_id, session=db)
 
@@ -555,6 +567,13 @@ def create_user(
     db.add(user)
     db.flush()
     auth_store.invalidate_cache()
+    logger.info(
+        "Auth audit: created user %r (id=%s, role=%s, enabled=%s)",
+        user.username,
+        user.id,
+        role.slug,
+        bool(user.enabled),
+    )
     return _serialize_user(user, role), plaintext_key
 
 
@@ -655,6 +674,27 @@ def update_user(
         auth_store.invalidate_cache()
         if bump_epoch:
             _disconnect_sockets(int(user.id))
+        if "role_id" in updates:
+            logger.info(
+                "Auth audit: changed role for user %r (id=%s) from %s to %s",
+                user.username,
+                user.id,
+                current_role.slug,
+                target_role.slug,
+            )
+        if "enabled" in updates:
+            logger.info(
+                "Auth audit: %s user %r (id=%s)",
+                "enabled" if updates["enabled"] else "disabled",
+                user.username,
+                user.id,
+            )
+        if "password_hash" in updates:
+            logger.info(
+                "Auth audit: reset password for user %r (id=%s)",
+                user.username,
+                user.id,
+            )
 
     refreshed = db.execute(
         select(TableUsers).where(TableUsers.id == int(user.id))
@@ -696,6 +736,12 @@ def delete_user(
     db.flush()
     auth_store.invalidate_cache()
     _disconnect_sockets(int(user.id))
+    logger.info(
+        "Auth audit: deleted user %r (id=%s, role=%s)",
+        user.username,
+        user.id,
+        role.slug,
+    )
 
 
 def rotate_user_key(
@@ -765,6 +811,12 @@ def rotate_user_key(
 
     auth_store.invalidate_cache()
     _disconnect_sockets(int(user.id))
+    logger.info(
+        "Auth audit: rotated API key for user %r (id=%s, prefix=%s)",
+        user.username,
+        user.id,
+        key_prefix(new_key),
+    )
     refreshed = db.execute(
         select(TableUsers).where(TableUsers.id == int(user.id))
     ).scalar_one()

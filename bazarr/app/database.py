@@ -227,6 +227,7 @@ class System(Base):
     id = mapped_column(Integer, primary_key=True)
     configured = mapped_column(Text)
     updated = mapped_column(Text)
+    admin_reset_hash = mapped_column(Text, nullable=True)
 
 
 class TableAnnouncements(Base):

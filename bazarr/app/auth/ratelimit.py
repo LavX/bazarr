@@ -8,12 +8,15 @@ or after an idle window.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
 from collections import OrderedDict
 
 from app.auth.keys import normalize_username
+
+logger = logging.getLogger(__name__)
 
 # Growing backoff delays in seconds after consecutive failures from one address
 # for one username. The first four failures incur no wait so typos are forgiving;
@@ -89,7 +92,16 @@ class LoginRateLimiter:
             self._entries.move_to_end(key)
             while len(self._entries) > self._max_entries:
                 self._entries.popitem(last=False)
-            return delay
+        if delay > 0:
+            logger.warning(
+                "Auth audit: sign-in slow-down applied for user %r from %s "
+                "(failures=%s, retry_after=%ss)",
+                key[1] or "<unknown>",
+                key[0] or "<unknown>",
+                count,
+                delay,
+            )
+        return delay
 
     def clear(self, ip: str | None, username: str | None) -> None:
         """Reset failures for one ``(ip, username)`` pair after a successful sign-in."""

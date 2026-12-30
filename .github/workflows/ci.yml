@@ -649,6 +649,7 @@ jobs:
             tests/bazarr/test_auto_translation_profile.py \
             tests/bazarr/test_backup_contract.py \
             tests/bazarr/test_build_stamp.py \
+            tests/bazarr/test_admin_reset.py \
             tests/bazarr/test_catalog_floor.py \
             tests/bazarr/test_discover_permissions.py \
             tests/bazarr/test_editor_stream_token_users.py \

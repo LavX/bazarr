@@ -333,12 +333,12 @@ const UsersPanel: FunctionComponent<UsersPanelProps> = ({
                     />
                   </Table.Td>
                   <Table.Td>
-                    {user.api_key_prefix ? (
-                      <Code>{`${user.api_key_prefix}...`}</Code>
-                    ) : (
+                    {user.needs_key_rotation || !user.api_key_prefix ? (
                       <Badge size="xs" color="yellow" variant="light">
                         Needs rotation
                       </Badge>
+                    ) : (
+                      <Code>{`${user.api_key_prefix}...`}</Code>
                     )}
                   </Table.Td>
                   <Table.Td>
