@@ -294,6 +294,11 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
                 if original_format in (1, "1", "True", True):
                     s.use_original_format = True
 
+                from .translation_origin import (
+                    is_third_party_ai_translated,
+                    is_third_party_machine_translated,
+                )
+
                 subtitles_list.append(
                     dict(score=round((score / max_score * 100), 2),
                          orig_score=score,
@@ -308,7 +313,9 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
                          matches=list(matches),
                          dont_matches=list(not_matched),
                          release_info=releases,
-                         uploader=s_uploader))
+                         uploader=s_uploader,
+                         ai_translated=is_third_party_ai_translated(s),
+                         machine_translated=is_third_party_machine_translated(s)))
 
             final_subtitles = sorted(subtitles_list, key=lambda x: (x['orig_score'], x['score_without_hash']),
                                      reverse=True)

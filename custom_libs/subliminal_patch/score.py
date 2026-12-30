@@ -107,6 +107,7 @@ class ComputeScore:
 
     modifier = None
     ai_translated_penalty = None
+    generated_providers = frozenset({"whisperai", "autotranslate"})
 
     def __init__(self, scores=None):
         if scores:
@@ -230,7 +231,18 @@ class ComputeScore:
             modifier = 0
 
         penalty = 0
-        if getattr(subtitle, "ai_translated", False) is True and self.ai_translated_penalty is not None:
+        normalized_provider = (
+            provider_name.strip().lower() if isinstance(provider_name, str) else ""
+        )
+        is_user_owned = normalized_provider in (self.generated_providers or ())
+        is_third_party_ai_or_mt = (
+            not is_user_owned
+            and (
+                getattr(subtitle, "ai_translated", False) is True
+                or getattr(subtitle, "machine_translated", False) is True
+            )
+        )
+        if is_third_party_ai_or_mt and self.ai_translated_penalty is not None:
             try:
                 penalty = self.ai_translated_penalty()
             except Exception:

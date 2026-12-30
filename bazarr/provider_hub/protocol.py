@@ -63,6 +63,7 @@ class HubWorkerSubtitle(Subtitle):
         self.score_without_hash = None
         self.score_out_of = None
         self.ai_translated = False
+        self.machine_translated = False
         self._host_video_ownership: dict[str, Any] | None = None
 
     # The worker sends a lean set of identifier matches, so the download scorer
@@ -252,6 +253,7 @@ _RESERVED_DISPLAY_ATTRS = frozenset(
         "hash_verifiable",
         "hearing_impaired_verifiable",
         "ai_translated",
+        "machine_translated",
         # Class marker the forced hearing-impaired gate reads. A worker display of
         # {"hub_proxy": false} would shadow it on the instance and skip the gate.
         "hub_proxy",
@@ -307,6 +309,13 @@ def candidate_from_worker(
         payload.get("hearing_impaired_verifiable") is True
     )
     subtitle.ai_translated = payload.get("ai_translated") is True
+    display = payload.get("display") or {}
+    if "machine_translated" in payload:
+        subtitle.machine_translated = payload.get("machine_translated") is True
+    elif isinstance(display, dict) and "machine_translated" in display:
+        subtitle.machine_translated = display.get("machine_translated") is True
+    else:
+        subtitle.machine_translated = False
 
     # Preserve reported facts separately from the legacy flags, whose defaults
     # collapse missing information to false. These stay inside the host.
@@ -316,7 +325,6 @@ def candidate_from_worker(
     subtitle._reported_forced = forced if type(forced) is bool else None
     subtitle._reported_hearing_impaired = hi if type(hi) is bool else None
 
-    display = payload.get("display") or {}
     if isinstance(display, dict):
         for key, value in display.items():
             if (

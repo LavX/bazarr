@@ -431,6 +431,7 @@ def _source_activity(session, table, query, ids):
         if is_history:
             data.update(
                 ai_translated=data["ai_translated"] == 1,
+                machine_translated=data.get("machine_translated") == 1,
                 upgradable=False,
                 blacklisted=(data["provider"], data["subs_id"]) in pairs,
             )

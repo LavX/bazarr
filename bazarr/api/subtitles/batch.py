@@ -311,6 +311,8 @@ def get_upgradable_media_ids():
         _manually_pinned_rows,
     )
 
+    from subtitles.translation_origin import GENERATED_SUBTITLE_PROVIDERS
+
     minimum_timestamp, query_actions = get_queries_condition_parameters()
     # With a valid AI translated penalty the upgrade jobs take an AI translated
     # row whatever its score, so the markers have to as well.
@@ -333,7 +335,21 @@ def get_upgradable_media_ids():
         TableHistoryMovie.score < TableHistoryMovie.score_out_of - 3,
     ]
     if allow_high_score_ai:
-        movie_score_conditions.append(TableHistoryMovie.ai_translated.is_(True))
+        movie_score_conditions.append(
+            and_(
+                TableHistoryMovie.action != 6,
+                or_(
+                    TableHistoryMovie.provider.is_(None),
+                    func.lower(TableHistoryMovie.provider).notin_(
+                        GENERATED_SUBTITLE_PROVIDERS
+                    ),
+                ),
+                or_(
+                    TableHistoryMovie.ai_translated.is_(True),
+                    TableHistoryMovie.machine_translated.is_(True),
+                ),
+            )
+        )
 
     movie_rows = database.execute(
         select(
@@ -402,7 +418,21 @@ def get_upgradable_media_ids():
         TableHistory.score < TableHistory.score_out_of - 3,
     ]
     if allow_high_score_ai:
-        episode_score_conditions.append(TableHistory.ai_translated.is_(True))
+        episode_score_conditions.append(
+            and_(
+                TableHistory.action != 6,
+                or_(
+                    TableHistory.provider.is_(None),
+                    func.lower(TableHistory.provider).notin_(
+                        GENERATED_SUBTITLE_PROVIDERS
+                    ),
+                ),
+                or_(
+                    TableHistory.ai_translated.is_(True),
+                    TableHistory.machine_translated.is_(True),
+                ),
+            )
+        )
 
     episode_rows = database.execute(
         select(
@@ -462,7 +492,20 @@ def get_upgradable_media_ids():
     )
     if allow_high_score_ai:
         sports_score_condition = or_(
-            sports_score_condition, TableHistorySports.ai_translated.is_(True)
+            sports_score_condition,
+            and_(
+                TableHistorySports.action != 6,
+                or_(
+                    TableHistorySports.provider.is_(None),
+                    func.lower(TableHistorySports.provider).notin_(
+                        GENERATED_SUBTITLE_PROVIDERS
+                    ),
+                ),
+                or_(
+                    TableHistorySports.ai_translated.is_(True),
+                    TableHistorySports.machine_translated.is_(True),
+                ),
+            ),
         )
     latest_sports = select(
         TableHistorySports.id,

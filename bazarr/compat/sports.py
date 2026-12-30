@@ -309,14 +309,79 @@ def _artifact(context, signature, path):
     return proof
 
 
+def _sports_mt_paths(context) -> set[str]:
+    """Return realpaths of local sports sidecars whose latest file-replacing history row is third-party MT."""
+    try:
+        from app.database import TableArrInstances, TableHistorySports, database, select
+        from subtitles.translation_origin import (
+            FILE_REPLACING_HISTORY_ACTIONS,
+            is_third_party_machine_translated_row,
+        )
+        from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
+
+        rows = database.execute(
+            select(
+                TableHistorySports.subtitles_path,
+                TableHistorySports.action,
+                TableHistorySports.provider,
+                TableHistorySports.machine_translated,
+            )
+            .where(
+                TableHistorySports.event_id == context.event_id,
+                TableHistorySports.arr_instance_id == context.arr_instance_id,
+                TableHistorySports.action.in_(FILE_REPLACING_HISTORY_ACTIONS),
+                TableHistorySports.subtitles_path.is_not(None),
+            )
+            .order_by(TableHistorySports.timestamp.desc(), TableHistorySports.id.desc())
+        ).all()
+        owner = database.get(TableArrInstances, context.arr_instance_id)
+        raw_mappings = (
+            owner.path_mappings
+            if owner is not None
+            else getattr(context, "path_mappings", None)
+        )
+        mappings = read_sports_mappings(raw_mappings)
+    except Exception:
+        return set()
+
+    seen: set[str] = set()
+    mt_paths: set[str] = set()
+    for row in rows:
+        raw_sub_path = getattr(row, "subtitles_path", None)
+        if not isinstance(raw_sub_path, str) or not raw_sub_path:
+            continue
+        try:
+            mapped = (
+                apply_sports_mapping(raw_sub_path, mappings)
+                if mappings
+                else raw_sub_path
+            )
+            real = os.path.realpath(mapped)
+        except (OSError, ValueError):
+            continue
+        if real in seen:
+            continue
+        seen.add(real)
+        if is_third_party_machine_translated_row(
+            action=getattr(row, "action", None),
+            provider=getattr(row, "provider", None),
+            machine_translated=getattr(row, "machine_translated", None),
+        ):
+            mt_paths.add(real)
+    return mt_paths
+
+
 def search_entries(match, languages):
     from . import auth, response_mapper
 
     requested = [local._parse_request_bcp47(code) for code in languages if code]
     language_map = local._build_request_to_lang_map(languages)
     context = match.context
+    mt_paths = _sports_mt_paths(context)
     result = []
     for candidate in match.candidates:
+        if mt_paths and candidate["path"] in mt_paths:
+            continue
         lang = candidate["lang"]
         if not any(
             local._lang_matches(lang, base, region) for base, region in requested

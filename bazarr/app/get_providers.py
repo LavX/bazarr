@@ -527,8 +527,17 @@ def get_ai_translated_score_penalty():
     return value if type(value) is int and 0 <= value <= 100 else 0
 
 
+def get_block_provider_machine_translated():
+    """Whether automatic searches drop third-party machine-translated subtitles."""
+    value = getattr(settings.general, "block_provider_machine_translated", True)
+    return value is True
+
+
 ComputeScore.modifier = staticmethod(get_provider_score_modifier)
 ComputeScore.ai_translated_penalty = staticmethod(get_ai_translated_score_penalty)
+subliminal_patch.core.SZProviderPool.block_machine_translated = staticmethod(
+    get_block_provider_machine_translated
+)
 
 
 _FFPROBE_BINARY = get_binary("ffprobe")

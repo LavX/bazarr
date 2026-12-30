@@ -174,6 +174,7 @@ def serialize_records_page(session, kind, query):
         item = row.to_dict()
         if kind == "history":
             item["ai_translated"] = row.ai_translated is True
+            item["machine_translated"] = row.machine_translated is True
         format_activity(item, row.timestamp)
         data.append(
             item

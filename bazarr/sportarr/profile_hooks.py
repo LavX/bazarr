@@ -760,20 +760,30 @@ def metadata(context):
     return title, f"{title}. {row.overview or ''}".strip()
 
 
-def trigger_saved(operation, source, language, score, forced, cancel=None):
+def trigger_saved(
+    operation,
+    source,
+    language,
+    score,
+    forced,
+    cancel=None,
+    *,
+    allow_auto_translate=True,
+):
     from subtitles.processing import _trigger_auto_translation, _trigger_combine
 
     try:
-        _trigger_auto_translation(
-            language,
-            source,
-            operation.context.mapped_path,
-            "sports",
-            source_score_percent=score,
-            forced=forced,
-            sports_operation=operation,
-            cancel=cancel,
-        )
+        if allow_auto_translate:
+            _trigger_auto_translation(
+                language,
+                source,
+                operation.context.mapped_path,
+                "sports",
+                source_score_percent=score,
+                forced=forced,
+                sports_operation=operation,
+                cancel=cancel,
+            )
         _trigger_combine(
             operation.context.mapped_path,
             "sports",
