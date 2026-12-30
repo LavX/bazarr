@@ -1,4 +1,5 @@
 import type { TranslatorJob } from "@/apis/hooks/translator";
+import { formatDurationMs as formatSharedDurationMs } from "@/utilities/time";
 
 /**
  * Linear-interpolation percentile over an unsorted sample.
@@ -141,11 +142,8 @@ export function translatorLinesPerDay(
  * renders as 0ms, so a missing value is never mistaken for an instant one.
  */
 export function formatDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "-";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
+  return formatSharedDurationMs(ms, {
+    empty: "-",
+    subMinuteMode: "always",
+  });
 }

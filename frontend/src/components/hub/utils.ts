@@ -14,6 +14,7 @@ import type {
   ProviderHubInstallation,
   ProviderHubManifest,
 } from "@/apis/raw/providerHub";
+import { formatDurationMs } from "@/utilities/time";
 
 export type ProviderState =
   | "active"
@@ -417,14 +418,10 @@ export function describeCatalogOrigin(
 }
 
 export function formatDuration(durationMs: number | null | undefined): string {
-  if (durationMs == null || Number.isNaN(durationMs)) return "";
-  if (durationMs < 1) return "<1ms";
-  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
-  const seconds = durationMs / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = Math.round(seconds - minutes * 60);
-  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
+  return formatDurationMs(durationMs, {
+    subMillisecondLabel: "<1ms",
+    subMinuteMode: "under10",
+  });
 }
 
 const ACTION_LABELS: Record<string, string> = {

@@ -14,7 +14,7 @@ const ChangeProfileForm: FunctionComponent<ChangeProfileFormProps> = ({
   const modals = useModals();
 
   const sortedProfiles = useMemo(
-    () => (profiles ?? []).slice().sort((a, b) => a.name.localeCompare(b.name)),
+    () => (profiles ?? []).toSorted((a, b) => a.name.localeCompare(b.name)),
     [profiles],
   );
 

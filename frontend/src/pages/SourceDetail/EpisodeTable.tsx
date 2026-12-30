@@ -63,6 +63,7 @@ import {
   isCombinedOutputSubtitle,
   isSyncOutputSubtitle,
 } from "@/utilities/subtitles";
+import { sortHistoryNewestFirst } from "@/utilities/time";
 import {
   type SourceGroup,
   type SourceGroupHistoryRow,
@@ -948,17 +949,7 @@ function useSourceGroupTableState({
   const itemIds = useMemo(() => items.map((item) => item.id), [items]);
 
   const orderedHistory = useMemo(
-    () =>
-      [...(history ?? [])].sort((a, b) => {
-        if (
-          a.timestamp_iso &&
-          b.timestamp_iso &&
-          a.timestamp_iso !== b.timestamp_iso
-        ) {
-          return a.timestamp_iso > b.timestamp_iso ? -1 : 1;
-        }
-        return (b.history_id ?? 0) - (a.history_id ?? 0);
-      }),
+    () => sortHistoryNewestFirst(history),
     [history],
   );
 

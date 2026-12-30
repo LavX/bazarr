@@ -1163,7 +1163,7 @@ export function useEmbeddedHiddenTracks(
   mediaType: HiddenTrackMediaType,
   mediaIds: number[],
 ) {
-  const ids = useMemo(() => [...mediaIds].sort((a, b) => a - b), [mediaIds]);
+  const ids = useMemo(() => mediaIds.toSorted((a, b) => a - b), [mediaIds]);
   return useQuery({
     queryKey: [...hiddenTracksKey, mediaType, ...ids],
     queryFn: () => api.subtitles.hiddenTracks(mediaType, ids),

@@ -63,7 +63,7 @@ function useLibraryScope(kind: LibraryKind) {
       includeSources: true,
       sourceKeys:
         selected.length > 0
-          ? [...selected].sort((a, b) => a.localeCompare(b))
+          ? selected.toSorted((a, b) => a.localeCompare(b))
           : sourceOnly
             ? configuredSources.map<MediaSourceKey>(
                 (source) => `source:${source.id}`,

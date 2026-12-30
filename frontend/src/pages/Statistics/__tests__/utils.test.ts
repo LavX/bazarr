@@ -178,8 +178,9 @@ describe("formatDurationMs", () => {
     expect(formatDurationMs(2000)).toBe("2.0s");
   });
 
-  it("renders durations over a minute as minutes and seconds", () => {
+  it("renders durations over a minute as minutes and seconds with clean rollover", () => {
     expect(formatDurationMs(95_000)).toBe("1m 35s");
+    expect(formatDurationMs(119_600)).toBe("2m");
   });
 
   it("treats zero as a real measurement, not a missing one", () => {

@@ -163,7 +163,7 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
   const pointers = usePointerChoices();
   const install = useEngineInstall(state);
   const engines = orderedEngines(state.instances);
-  const available = [...(state.available_engines ?? [])].sort(
+  const available = (state.available_engines ?? []).toSorted(
     (a, b) =>
       Number(isPrimaryAiEngine(b)) - Number(isPrimaryAiEngine(a)) ||
       Number(b.official ?? false) - Number(a.official ?? false),

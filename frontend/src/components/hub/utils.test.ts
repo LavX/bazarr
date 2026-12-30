@@ -431,9 +431,10 @@ describe("formatDuration", () => {
     expect(formatDuration(45000)).toBe("45s");
   });
 
-  it("formats minutes with optional remainder seconds", () => {
+  it("formats minutes with optional remainder seconds and avoids 60s rollover bugs", () => {
     expect(formatDuration(60000)).toBe("1m");
     expect(formatDuration(90000)).toBe("1m 30s");
+    expect(formatDuration(119600)).toBe("2m");
   });
 });
 

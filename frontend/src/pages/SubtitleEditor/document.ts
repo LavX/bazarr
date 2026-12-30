@@ -100,7 +100,7 @@ export function createAddCue(afterIndex: number, cue: Cue): CueOperation {
 }
 
 export function createDeleteCues(indices: number[]): CueOperation {
-  const sorted = [...indices].sort((a, b) => a - b);
+  const sorted = indices.toSorted((a, b) => a - b);
 
   return {
     type: "DELETE_CUES",
@@ -229,7 +229,7 @@ export function createSplitCue(
 }
 
 export function createMergeCues(indices: number[]): CueOperation {
-  const sorted = [...indices].sort((a, b) => a - b);
+  const sorted = indices.toSorted((a, b) => a - b);
   // Validate consecutive
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i] !== sorted[i - 1] + 1) {

@@ -27,6 +27,7 @@ import {
   useTranslatorJobs,
   useTranslatorStatus,
 } from "@/apis/hooks/translator";
+import { formatDurationSeconds } from "@/utilities/time";
 import classes from "./TranslatorStatus.module.css";
 
 interface StatusBadgeProps {
@@ -65,10 +66,7 @@ interface JobRowProps {
 }
 
 function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds.toFixed(0)}s`;
-  const min = Math.floor(seconds / 60);
-  const sec = Math.round(seconds % 60);
-  return `${min}m ${sec}s`;
+  return formatDurationSeconds(seconds);
 }
 
 function nonNegativeNumber(value: unknown): number | undefined {

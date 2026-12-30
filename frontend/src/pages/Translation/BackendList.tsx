@@ -216,7 +216,7 @@ const BackendList: FunctionComponent<{
     engine.plugin_id === "ai_translator",
   );
   const items = pendingOrder
-    ? [...engine.connections].sort(
+    ? engine.connections.toSorted(
         (a, b) =>
           pendingOrder.indexOf(String(a.id)) -
           pendingOrder.indexOf(String(b.id)),
