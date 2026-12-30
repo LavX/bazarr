@@ -96,12 +96,17 @@ class MediaServerHTTP:
             or "#" in path
         ):
             raise MediaServerError("invalid_url")
+        target_url = self.url + path
+        from provider_hub.egress_router import session_proxies_for
+
+        proxies = session_proxies_for(target_url) or None
         try:
             with self.session.request(
                 method,
-                self.url + path,
+                target_url,
                 params=params,
                 json=json,
+                proxies=proxies,
                 timeout=self.timeout,
                 verify=self.verify_ssl,
                 allow_redirects=False,

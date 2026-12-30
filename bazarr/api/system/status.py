@@ -238,4 +238,11 @@ class SystemStatus(Resource):
             }
         system_status.update({"lapse_availability": lapse_avail})
 
+        try:
+            from provider_hub.egress_router import public_status as egress_public_status
+
+            system_status.update({"egress_proxy": egress_public_status()})
+        except Exception:
+            logging.debug("BAZARR cannot collect egress proxy status")
+
         return {"data": system_status}

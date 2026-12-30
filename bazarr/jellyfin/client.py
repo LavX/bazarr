@@ -116,8 +116,12 @@ class JellyfinClient:
     def get(self, path: str, params: dict = None) -> requests.Response:
         if self.guard is not None:
             self.guard()
+        url = self._url(path)
+        from provider_hub.egress_router import session_proxies_for
+
+        proxies = session_proxies_for(url) or None
         response = self.session.get(
-            self._url(path), params=params, timeout=self.timeout, stream=True
+            url, params=params, proxies=proxies, timeout=self.timeout, stream=True
         )
         # `stream=True` keeps the underlying connection open until the body
         # is fully consumed. If raise_for_status() (4xx/5xx) or _bounded_body
@@ -139,8 +143,12 @@ class JellyfinClient:
     ) -> requests.Response:
         if self.guard is not None:
             self.guard()
+        url = self._url(path)
+        from provider_hub.egress_router import session_proxies_for
+
+        proxies = session_proxies_for(url) or None
         response = self.session.post(
-            self._url(path), json=json, params=params, timeout=self.timeout
+            url, json=json, params=params, proxies=proxies, timeout=self.timeout
         )
         response.raise_for_status()
         return response
