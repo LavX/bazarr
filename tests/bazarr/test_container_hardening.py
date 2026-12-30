@@ -822,7 +822,9 @@ def _guide_compose():
     import html as html_module
 
     block = re.search(
-        r'<pre id="compose-code"><code>(.*?)</code></pre>', _guide(), re.S
+        r'<pre\b[^>]*\bid="compose-code"[^>]*><code>(.*?)</code></pre>',
+        _guide(),
+        re.S,
     )
     assert block, "the getting-started guide no longer has its compose-code block"
     return yaml.safe_load(html_module.unescape(block.group(1)))

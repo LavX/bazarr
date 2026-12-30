@@ -6,6 +6,9 @@
 <title>Bazarr+ &middot; self-hosted subtitles, with or without Sonarr</title>
 <meta name="description" content="Self-hosted subtitle manager for Sonarr, Radarr, Sportarr, Plex, Jellyfin, Emby and Silo, or on its own with no library at all. Finds subtitles in the languages you want, times them to your files, and translates the rest.">
 <meta name="theme-color" content="#121125">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="text-scale" content="scale">
 <link rel="canonical" href="https://lavx.github.io/bazarr/">
 
 <meta property="og:type" content="website">
@@ -146,6 +149,22 @@
   ]
 }
 </script>
+<script type="speculationrules">
+{
+  "prerender": [
+    {
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": "*.sh" } },
+          { "not": { "selector_matches": "[rel~='noopener']" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <script>(function(d){d.className+=" js";/* If site.js never arrives, nothing will ever add .seen, so release    the content rather than leaving the page blank below the hero.    site.js clears this the moment it takes over. */d.dataset.revealFallback=setTimeout(function(){d.className=d.className.replace(/\bjs\b/,"");},3000);})(document.documentElement);</script>
@@ -174,7 +193,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="./" aria-label="Bazarr+"><img src="screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="./" aria-label="Bazarr+"><img src="images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="#what">What it does</a></li>
@@ -202,7 +221,7 @@
            scripts/release/hero (composition SiteHero), so the site and the
            release artwork are made by the same pipeline. Reduced motion and
            any client that will not decode animated WebP get the poster. -->
-      <picture class="plane-plate">
+      <picture class="plane-plate" id="hero-plate">
         <source srcset="images/hero-loop.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)">
         <img src="images/hero-poster.webp" alt="" width="1600" height="900" decoding="async" fetchpriority="high">
       </picture>
@@ -221,7 +240,7 @@
 
       <div class="hero-install">
         <code>docker pull ghcr.io/lavx/bazarr:latest</code>
-        <button class="copy" type="button" data-copy="docker pull ghcr.io/lavx/bazarr:latest">Copy</button>
+        <button class="copy" type="button" data-copy="docker pull ghcr.io/lavx/bazarr:latest" aria-label="Copy Docker pull command">Copy</button>
       </div>
 
       <dl class="stats" id="stats">
@@ -251,11 +270,12 @@
       <div id="track" aria-hidden="true"></div>
 
       <div class="scrub" role="group" aria-label="Subtitle track">
+        <button type="button" class="play-toggle" id="hero-play-toggle" aria-label="Pause hero animation">Pause</button>
         <button type="button" class="lane" data-track="dialogue" aria-pressed="true">EN</button>
         <button type="button" class="lane" data-track="translated" aria-pressed="true">HU</button>
         <input id="playhead" type="range" min="0" max="6" step="0.05" value="2.4" aria-label="Position in the subtitle track">
         <output class="tnum" id="playhead-time">00:00:02,400</output>
-        </div>
+      </div>
 
       <!-- The screenshots further down are real captures; this one is not, and
            the page says so rather than letting the two blur together. It also
@@ -276,7 +296,7 @@
           <div class="layer-name">Find</div>
           <div>
             <h3>Search every source you trust, in order</h3>
-            <p>A <span class="term" title="A site or service that hosts subtitle files">provider</span> is a place subtitles come from, like OpenSubtitles or Podnapisi. Bazarr+ ships a catalog of them you can install, enable and put in priority order, and it stops as soon as a good enough match is found rather than hammering every site.</p>
+            <p>A <button type="button" class="term" popovertarget="def-provider">provider</button><span id="def-provider" class="term-tip" popover>A site or service that hosts subtitle files.</span> is a place subtitles come from, like OpenSubtitles or Podnapisi. Bazarr+ ships a catalog of them you can install, enable and put in priority order, and it stops as soon as a good enough match is found rather than hammering every site.</p>
           </div>
         </div>
 
@@ -300,7 +320,7 @@
           <div class="layer-name">Keep</div>
           <div>
             <h3>Do it again for every new episode, without being asked</h3>
-            <p>You describe what you want once, as a <span class="term" title="A named set of languages and quality rules that you attach to a show or film">language profile</span>: which languages, whether forced or hearing-impaired tracks count, how good is good enough. After that Bazarr+ applies it to everything, including whatever downloads at 3am tonight.</p>
+            <p>You describe what you want once, as a <button type="button" class="term" popovertarget="def-profile">language profile</button><span id="def-profile" class="term-tip" popover>A named set of languages and quality rules that you attach to a show or film.</span>: which languages, whether forced or hearing-impaired tracks count, how good is good enough. After that Bazarr+ applies it to everything, including whatever downloads at 3am tonight.</p>
           </div>
         </div>
       </div>
@@ -377,7 +397,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.7.0/discover-home.webp" aria-label="Enlarge: Discover as the Bazarr+ homepage">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.7.0/discover-home.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.7.0/discover-home-640w.webp 640w, screenshots/v2.7.0/discover-home-1280w.webp 1280w, screenshots/v2.7.0/discover-home.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.7.0/discover-home.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Discover page as the Bazarr+ homepage: a library banner over artwork with counts for series, movies, episodes, sports events and subtitles fetched, buttons for the episodes, movies and sports events that still need subtitles, a Still missing queue in three columns, and a Recently fetched row">
             </picture>
           </button>
@@ -387,7 +407,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.7.0/discover-title-subtitle-search.webp" aria-label="Enlarge: searching subtitles for a title that is not in the library">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.7.0/discover-title-subtitle-search.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.7.0/discover-title-subtitle-search-640w.webp 640w, screenshots/v2.7.0/discover-title-subtitle-search-1280w.webp 1280w, screenshots/v2.7.0/discover-title-subtitle-search.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.7.0/discover-title-subtitle-search.png" width="1280" height="1180" loading="lazy" decoding="async" alt="A Discover title page for a film marked as not in the library, listing subtitle results from several providers, each row offering a preview and a download">
             </picture>
           </button>
@@ -397,7 +417,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.7.0/connections-instances.webp" aria-label="Enlarge: the Connections settings page">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.7.0/connections-instances.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.7.0/connections-instances-640w.webp 640w, screenshots/v2.7.0/connections-instances-1280w.webp 1280w, screenshots/v2.7.0/connections-instances.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.7.0/connections-instances.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Connections settings page with tabs for Sonarr, Radarr, Sportarr, Plex, Jellyfin, Emby, Silo and Seerr, showing a registered Sonarr server as an instance card with test, edit and enable controls">
             </picture>
           </button>
@@ -407,7 +427,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.7.0/sports-events.webp" aria-label="Enlarge: a sports league page">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.7.0/sports-events.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.7.0/sports-events-640w.webp 640w, screenshots/v2.7.0/sports-events-1280w.webp 1280w, screenshots/v2.7.0/sports-events.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.7.0/sports-events.png" width="1280" height="800" loading="lazy" decoding="async" alt="A motorsport league page in Bazarr+ listing events grouped by season, each row carrying its subtitle languages and actions">
             </picture>
           </button>
@@ -417,7 +437,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.7.0/statistics-activity.webp" aria-label="Enlarge: the Statistics page">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.7.0/statistics-activity.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.7.0/statistics-activity-640w.webp 640w, screenshots/v2.7.0/statistics-activity-1280w.webp 1280w, screenshots/v2.7.0/statistics-activity.webp 3200w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.7.0/statistics-activity.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Statistics page under System, on its Activity tab, with a per-day download chart and summary figures above it">
             </picture>
           </button>
@@ -427,7 +447,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/editor-translate.webp" aria-label="Enlarge: the subtitle editor with a video, its cue list, the waveform and the AI Translate panel">
             <picture>
-              <source type="image/webp" srcset="screenshots/editor-translate-640w.webp 640w, screenshots/editor-translate.webp 1920w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/editor-translate-640w.webp 640w, screenshots/editor-translate-1280w.webp 1280w, screenshots/editor-translate.webp 1920w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/editor-translate.png" width="1920" height="1080" loading="lazy" decoding="async" alt="The Bazarr+ subtitle editor: the cue list at the left with start, end and duration columns and gaps called out between cues, an AI Translate panel open over it with a reference track and languages to pick, the video at the top right with the current line over it, an editable text box for that cue and its reference line beneath, and a waveform across the bottom with each cue drawn as a block over it">
             </picture>
           </button>
@@ -437,7 +457,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/series-batch-actions.webp" aria-label="Enlarge: batch actions across a series">
             <picture>
-              <source type="image/webp" srcset="screenshots/series-batch-actions-640w.webp 640w, screenshots/series-batch-actions.webp 1917w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/series-batch-actions-640w.webp 640w, screenshots/series-batch-actions-1280w.webp 1280w, screenshots/series-batch-actions.webp 1917w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/series-batch-actions.png" width="1917" height="1080" loading="lazy" decoding="async" alt="A series page in Bazarr+ with episodes selected by checkbox and a batch action toolbar offering bulk operations">
             </picture>
           </button>
@@ -447,7 +467,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.8.3/plugin-hub.webp" aria-label="Enlarge: the Plugin Hub marketplace">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.8.3/plugin-hub.webp 1440w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.8.3/plugin-hub-640w.webp 640w, screenshots/v2.8.3/plugin-hub-1280w.webp 1280w, screenshots/v2.8.3/plugin-hub.webp 1440w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.8.3/plugin-hub.png" width="1440" height="900" loading="lazy" decoding="async" alt="Plugin Hub Marketplace showing cards for AI Harness, AI Subtitle Repair, AI Subtitle Translator, Per-Title Context Memory, External Context Sources, and FlareSolverr">
             </picture>
           </button>
@@ -457,7 +477,7 @@
         <figure class="shot">
           <button type="button" data-full="screenshots/v2.4.0/distribution-hub-overview.webp" aria-label="Enlarge: the Distribution Hub overview">
             <picture>
-              <source type="image/webp" srcset="screenshots/v2.4.0/distribution-hub-overview.webp 2864w" sizes="(max-width: 900px) 100vw, 560px">
+              <source type="image/webp" srcset="screenshots/v2.4.0/distribution-hub-overview-640w.webp 640w, screenshots/v2.4.0/distribution-hub-overview-1280w.webp 1280w, screenshots/v2.4.0/distribution-hub-overview.webp 2864w" sizes="(max-width: 900px) 100vw, 560px">
               <img src="screenshots/v2.4.0/distribution-hub-overview.png" width="1280" height="804" loading="lazy" decoding="async" alt="The Distribution Hub overview tab showing usage stat cards and a 30 day chart of subtitle requests">
             </picture>
           </button>
@@ -482,6 +502,7 @@
      (checked 2026-08-27) and is what shows if the data file is missing. A
      figure typed once and left alone drifts: these were 62 and 249. -->
       <table class="cmp">
+          <caption class="sr-only">Comparison of subtitle discovery features between Upstream Bazarr and Bazarr+</caption>
           <thead><tr><th scope="col">Feature</th><th scope="col">Upstream Bazarr</th><th scope="col">Bazarr+</th></tr></thead>
           <tbody>
             <tr>
@@ -511,6 +532,7 @@
       <div class="cluster">
         <h3>Making them right</h3>
         <table class="cmp">
+          <caption class="sr-only">Comparison of subtitle processing and translation features between Upstream Bazarr and Bazarr+</caption>
           <thead><tr><th scope="col">Feature</th><th scope="col">Upstream Bazarr</th><th scope="col">Bazarr+</th></tr></thead>
           <tbody>
             <tr>
@@ -540,6 +562,7 @@
       <div class="cluster">
         <h3>At library scale</h3>
         <table class="cmp">
+          <caption class="sr-only">Comparison of library-scale workflow features between Upstream Bazarr and Bazarr+</caption>
           <thead><tr><th scope="col">Feature</th><th scope="col">Upstream Bazarr</th><th scope="col">Bazarr+</th></tr></thead>
           <tbody>
             <tr>
@@ -569,6 +592,7 @@
       <div class="cluster">
         <h3>Yours, and private</h3>
         <table class="cmp">
+          <caption class="sr-only">Comparison of privacy, security, and distribution features between Upstream Bazarr and Bazarr+</caption>
           <thead><tr><th scope="col">Feature</th><th scope="col">Upstream Bazarr</th><th scope="col">Bazarr+</th></tr></thead>
           <tbody>
             <tr>
@@ -614,9 +638,9 @@
       <div class="code">
         <div class="code-head">
           <span>One-line install</span>
-          <button class="copy" type="button" data-copy="curl -fsSL https://lavx.github.io/bazarr/install.sh | bash">Copy</button>
+          <button class="copy" type="button" data-copy="curl -fsSL https://lavx.github.io/bazarr/install.sh | bash" aria-label="Copy one-line install command">Copy</button>
         </div>
-        <pre><code>curl -fsSL https://lavx.github.io/bazarr/install.sh | bash</code></pre>
+        <pre tabindex="0"><code>curl -fsSL https://lavx.github.io/bazarr/install.sh | bash</code></pre>
       </div>
       <p class="prose">When it finishes, open the address printed by the installer. The installer pre-enables three providers, so the app skips the first-run wizard and opens straight in Discover; to walk the wizard anyway, use <strong>Settings &gt; General &gt; Run first-time setup</strong>. If you browse from another machine, use your server's IP or hostname instead of <code class="inline">localhost</code>.</p>
 
@@ -626,9 +650,9 @@
       <div class="code">
         <div class="code-head">
           <span>Compose</span>
-          <button class="copy" type="button" data-copy-from="compose">Copy</button>
+          <button class="copy" type="button" data-copy-from="compose" aria-label="Copy Docker Compose configuration">Copy</button>
         </div>
-        <pre id="compose"><code>services:
+        <pre id="compose" tabindex="0"><code>services:
   bazarr:
     image: ghcr.io/lavx/bazarr:latest
     container_name: bazarr
@@ -662,9 +686,9 @@
       <div class="code">
         <div class="code-head">
           <span>Start Bazarr+</span>
-          <button class="copy" type="button" data-copy="docker compose up -d">Copy</button>
+          <button class="copy" type="button" data-copy="docker compose up -d" aria-label="Copy docker compose up command">Copy</button>
         </div>
-        <pre><code>docker compose up -d</code></pre>
+        <pre tabindex="0"><code>docker compose up -d</code></pre>
       </div>
       <p class="prose">Open <code class="inline">http://localhost:6767</code>, or use your server's IP or hostname instead of <code class="inline">localhost</code>. Choose standalone Discover in the setup wizard, or connect your library under <strong>Settings &gt; Connections</strong>. The TV, movie and sports mounts are for Sonarr, Radarr and Sportarr libraries respectively; only <code class="inline">/config</code> is needed for standalone search.</p>
       <p class="prose"><strong>Already using Bazarr?</strong> Stop the old container, back up its <code class="inline">/config</code> directory, then change its image to <code class="inline">ghcr.io/lavx/bazarr:latest</code> while keeping your existing mounts. See the <a href="guides/migration.html">migration guide</a>.</p>
@@ -678,65 +702,65 @@
     <div class="container">
       <h2 id="faq-h">Questions</h2>
       <div class="faq">
-        <div class="faq-item open">
-          <button class="faq-trigger" type="button" id="q1" aria-expanded="true" aria-controls="a1">
+        <details class="faq-item" id="q1" open>
+          <summary class="faq-trigger">
             Is migration safe? Will I lose my data?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a1" role="region" aria-labelledby="q1"><div>
+          </summary>
+          <div class="faq-answer" id="a1">
             <p>Yes. Bazarr+ uses the same database with a few added columns created on first run. Your database, settings, download history and subtitle files are all preserved. Stop Bazarr, back up your config directory, swap the container image, and start.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-trigger" type="button" id="q2" aria-expanded="false" aria-controls="a2">
+        <details class="faq-item" id="q2">
+          <summary class="faq-trigger">
             Can I go back to upstream Bazarr?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a2" role="region" aria-labelledby="q2"><div>
+          </summary>
+          <div class="faq-answer" id="a2">
             <p>Yes. Stop Bazarr+, restore the config backup you made before migrating, change the image back, and start. That backup still holds your old password hash, so nothing needs resetting. If you have no backup, the <a href="guides/migration.html#reverting-if-needed">migration guide</a> lists what to fix by hand, including clearing the password field in <code class="inline">config.yaml</code>, since upstream cannot read the PBKDF2 hash.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-trigger" type="button" id="q3" aria-expanded="false" aria-controls="a3">
+        <details class="faq-item" id="q3">
+          <summary class="faq-trigger">
             Do I need Sonarr and Radarr?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a3" role="region" aria-labelledby="q3"><div>
+          </summary>
+          <div class="faq-answer" id="a3">
             <p>Not any more. Since v2.7.0 <a href="#standalone">Discover is the homepage</a>, and it searches, previews and downloads subtitles for any film or show with nothing connected at all. Connect Sonarr, Radarr or Sportarr when you want that to happen on its own for a whole library, on a schedule, and you can connect any number of each.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-trigger" type="button" id="q4" aria-expanded="false" aria-controls="a4">
+        <details class="faq-item" id="q4">
+          <summary class="faq-trigger">
             Is it really free? What is the catch?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a4" role="region" aria-labelledby="q4"><div>
+          </summary>
+          <div class="faq-answer" id="a4">
             <p>Free and open source under the same GPL licence as upstream Bazarr. In-process AI translation supports OpenRouter (with free model tiers), OpenAI-compatible local or hosted endpoints such as Ollama and LM Studio, Gemini, and a seeded Google Translate plugin. Paid API models are entirely optional.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-trigger" type="button" id="q5" aria-expanded="false" aria-controls="a5">
+        <details class="faq-item" id="q5">
+          <summary class="faq-trigger">
             How does OpenSubtitles.org work without an API key?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a5" role="region" aria-labelledby="q5"><div>
+          </summary>
+          <div class="faq-answer" id="a5">
             <p>It is a native Subtitle Hub plugin that fetches publicly available subtitle pages in-process, the way a browser would, so no OpenSubtitles account or API key is needed. FlareSolverr is strongly recommended as a fallback for Cloudflare browser challenges: set one shared URL in Subtitle Hub or run the <a href="guides/managed-services.html">Managed Services</a> FlareSolverr container.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-trigger" type="button" id="q6" aria-expanded="false" aria-controls="a6">
+        <details class="faq-item" id="q6">
+          <summary class="faq-trigger">
             Where do I get help?
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="faq-answer" id="a6" role="region" aria-labelledby="q6"><div>
+          </summary>
+          <div class="faq-answer" id="a6">
             <p>The <a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord server</a> for questions and discussion, or <a href="https://github.com/LavX/bazarr/issues" rel="noopener">GitHub issues</a> for bugs. The <a href="guides/">guides</a> cover installation, migration, AI translation and the hubs in detail.</p>
-          </div></div>
-        </div>
+          </div>
+        </details>
       </div>
     </div>
   </section>
@@ -827,7 +851,7 @@
   </div>
 </footer>
 
-<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot">
+<dialog class="lightbox" id="lightbox" closedby="any" aria-label="Screenshot">
   <div class="lightbox-bar">
     <p class="lightbox-caption" id="lightbox-caption"></p>
     <button class="lightbox-zoom" type="button" aria-pressed="false">Zoom</button>
@@ -836,9 +860,8 @@
   <!-- the image element is created on open: an empty <img> in the markup
        ships as a broken-image box for anyone who never opens the dialog -->
   <div class="lightbox-stage"></div>
-</div>
+</dialog>
 
-<script src="js/p5.min.js" defer></script>
 <script src="js/hero.js" defer></script>
 <script src="js/stats.js" defer></script>
 <script src="js/site.js" defer></script>

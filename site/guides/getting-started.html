@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Getting Started</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Getting Started</li>
+      </ol>
     </nav>
     <h1>Getting Started</h1>
 
@@ -125,9 +148,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Shell</span>
-          <button class="copy" data-copy="curl -fsSL https://lavx.github.io/bazarr/install.sh | bash" aria-label="Copy install command">Copy</button>
+          <button type="button" class="copy" data-copy="curl -fsSL https://lavx.github.io/bazarr/install.sh | bash" aria-label="Copy install command">Copy</button>
         </div>
-        <pre><code>curl -fsSL https://lavx.github.io/bazarr/install.sh | bash</code></pre>
+        <pre tabindex="0"><code>curl -fsSL https://lavx.github.io/bazarr/install.sh | bash</code></pre>
       </div>
 
       <p>The script asks for optional movie, TV and sports folders, and whether to add FlareSolverr. It detects your timezone and user/group IDs automatically. Leave all media paths empty and skip library connections for standalone Discover. Connect Sonarr, Radarr, Sportarr or local and media-server sources later under <strong>Settings &gt; Connections</strong>. You can <a href="https://github.com/LavX/bazarr/blob/gh-pages/install.sh" target="_blank" rel="noopener">review the script</a> before running it.</p>
@@ -138,9 +161,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">docker-compose.yml</span>
-          <button class="copy" data-copy-from="compose-code" aria-label="Copy Docker Compose configuration">Copy</button>
+          <button type="button" class="copy" data-copy-from="compose-code" aria-label="Copy Docker Compose configuration">Copy</button>
         </div>
-        <pre id="compose-code"><code>services:
+        <pre id="compose-code" tabindex="0"><code>services:
   bazarr:
     image: ghcr.io/lavx/bazarr:latest
     container_name: bazarr
@@ -197,9 +220,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Shell</span>
-          <button class="copy" data-copy="docker compose up -d" aria-label="Copy docker compose command">Copy</button>
+          <button type="button" class="copy" data-copy="docker compose up -d" aria-label="Copy docker compose command">Copy</button>
         </div>
-        <pre><code>docker compose up -d</code></pre>
+        <pre tabindex="0"><code>docker compose up -d</code></pre>
       </div>
 
       <div class="note">
@@ -216,9 +239,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Shell</span>
-          <button class="copy" data-copy-from="hardening-flags" aria-label="Copy hardening flags">Copy</button>
+          <button type="button" class="copy" data-copy-from="hardening-flags" aria-label="Copy hardening flags">Copy</button>
         </div>
-        <pre id="hardening-flags"><code>docker run -d \
+        <pre id="hardening-flags" tabindex="0"><code>docker run -d \
   --name bazarr \
   --read-only \
   --tmpfs /tmp:size=512m \
@@ -321,7 +344,7 @@
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

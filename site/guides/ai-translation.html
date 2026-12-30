@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>AI Translation</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">AI Translation</li>
+      </ol>
     </nav>
     <h1>AI Translation Setup <span class="badge-new" aria-label="Updated in v2.8">v2.8</span></h1>
 
@@ -181,15 +204,18 @@
       <h3 id="provider-first-fallback">Provider-first translation fallback (translate only after providers miss)</h3>
       <p>If you want Bazarr+ to search every real target-language provider first and translate only when no provider delivers a match, choose between two distinct workflows:</p>
 
-      <table class="opts">
-        <thead>
-          <tr><th>Workflow</th><th>When translation runs</th><th>Best for</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><strong>Auto Translate provider</strong> (recommended)</td><td>Inside the search waterfall, immediately after higher-priority providers fail to meet your minimum score (and before WhisperAI).</td><td>Translating only when target-language providers come up empty, without waiting hours after a source subtitle lands.</td></tr>
-          <tr><td><strong>Translate From</strong> on the language profile</td><td>Automatically after a source subtitle is downloaded or indexed, optionally delayed by <code>min_source_wait_minutes</code> and gated by <code>min_source_score</code>.</td><td>Always translating from a high-scoring English track after a fixed waiting window (for example 24 hours).</td></tr>
-        </tbody>
-      </table>
+      <div class="table-wrapper">
+        <table class="opts">
+          <caption class="sr-only">Comparison of provider-first translation fallback workflows</caption>
+          <thead>
+            <tr><th scope="col">Workflow</th><th scope="col">When translation runs</th><th scope="col">Best for</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Auto Translate provider</strong> (recommended)</td><td data-label="When translation runs">Inside the search waterfall, immediately after higher-priority providers fail to meet your minimum score (and before WhisperAI).</td><td data-label="Best for">Translating only when target-language providers come up empty, without waiting hours after a source subtitle lands.</td></tr>
+            <tr><td><strong>Translate From</strong> on the language profile</td><td data-label="When translation runs">Automatically after a source subtitle is downloaded or indexed, optionally delayed by <code>min_source_wait_minutes</code> and gated by <code>min_source_score</code>.</td><td data-label="Best for">Always translating from a high-scoring English track after a fixed waiting window (for example 24 hours).</td></tr>
+          </tbody>
+        </table>
+      </div>
 
       <p>To set up <strong>provider-first fallback</strong> with Auto Translate:</p>
       <ol>
@@ -222,21 +248,24 @@
 
       <p>This only changes anything when a model has more than one provider. Around half of OpenRouter's catalogue is served by exactly one, and for those every option below does the same thing.</p>
 
-      <table class="opts">
-        <thead>
-          <tr><th>Option</th><th>What it does</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><strong>SmartFast</strong> (default)</td><td>Weighs speed against price, per translation</td></tr>
-          <tr><td><strong>Custom</strong></td><td>Only the providers you pick, in your order</td></tr>
-          <tr><td>Fastest</td><td>Highest throughput, at any price</td></tr>
-          <tr><td>Fastest + priority tier</td><td>The same, plus OpenRouter's priority tier</td></tr>
-          <tr><td>Cheapest</td><td>Lowest quoted price</td></tr>
-          <tr><td>Cheapest + flex tier</td><td>The same, plus OpenRouter's flex tier</td></tr>
-          <tr><td>Lowest latency</td><td>Quickest to start responding</td></tr>
-          <tr><td>OpenRouter default</td><td>Leaves their load balancing on</td></tr>
-        </tbody>
-      </table>
+      <div class="table-wrapper">
+        <table class="opts">
+          <caption class="sr-only">OpenRouter provider routing options and behavior</caption>
+          <thead>
+            <tr><th scope="col">Option</th><th scope="col">What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>SmartFast</strong> (default)</td><td data-label="What it does">Weighs speed against price, per translation</td></tr>
+            <tr><td><strong>Custom</strong></td><td data-label="What it does">Only the providers you pick, in your order</td></tr>
+            <tr><td>Fastest</td><td data-label="What it does">Highest throughput, at any price</td></tr>
+            <tr><td>Fastest + priority tier</td><td data-label="What it does">The same, plus OpenRouter's priority tier</td></tr>
+            <tr><td>Cheapest</td><td data-label="What it does">Lowest quoted price</td></tr>
+            <tr><td>Cheapest + flex tier</td><td data-label="What it does">The same, plus OpenRouter's flex tier</td></tr>
+            <tr><td>Lowest latency</td><td data-label="What it does">Quickest to start responding</td></tr>
+            <tr><td>OpenRouter default</td><td data-label="What it does">Leaves their load balancing on</td></tr>
+          </tbody>
+        </table>
+      </div>
 
       <h3 id="smartfast">SmartFast</h3>
       <p>SmartFast is what a new install uses. Rather than sorting on one axis, the translator loads the endpoints that actually serve your model and picks among them: it drops anything unhealthy or priced above its limits, discards the cost outliers, keeps the candidates within a tolerance of the fastest it has measured, and takes the cheapest of those. It then stays on that provider for the rest of the translation, so a prompt cache has a chance to be reused, and moves off it if the provider starts failing or slows down consistently.</p>
@@ -349,7 +378,7 @@
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

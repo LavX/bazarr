@@ -1390,7 +1390,11 @@ date() { command date -d "$FAKE_NOW" "$@"; }
 def _guide_snippet(block_id):
     with open(GUIDE, encoding="utf-8") as handle:
         page = handle.read()
-    found = re.search(rf'<pre id="{block_id}"><code>(.*?)</code></pre>', page, re.S)
+    found = re.search(
+        rf'<pre\b[^>]*\bid="{block_id}"[^>]*><code>(.*?)</code></pre>',
+        page,
+        re.S,
+    )
     assert found, f'<pre id="{block_id}"><code> is gone from the migration guide'
     assert "<" not in found.group(1), (
         "markup inside the commands would not reach the reader"
