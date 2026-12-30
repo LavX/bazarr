@@ -185,7 +185,7 @@ class SystemAccount(Resource):
                 revoke_signed_in_sessions()
                 session.clear()
                 gc.collect()
-                return "", 204
+                return "", 204, {"Clear-Site-Data": '"cookies", "storage", "cache"'}
 
         return "Unknown action", 400
 

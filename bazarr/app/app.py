@@ -35,6 +35,7 @@ from .host_policy import APPROVAL_SEGMENT, normalize_trusted_proxy
 from .process_session import PROCESS_SESSION
 from .proxy_headers import ForwardedHeadersMiddleware
 from .proxy_monitor import ProxySchemeMonitorMiddleware
+from .security_headers import SecurityHeadersMiddleware, normalize_allowed_origins
 
 socketio = SocketIO()
 
@@ -112,6 +113,16 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         if policy == "never":
             return False
         return bool(request and request.is_secure)
+
+    def get_cookie_name(self, app):
+        base_name = super().get_cookie_name(app)
+        if app.config.get("SESSION_COOKIE_SECURE_POLICY") == "always":
+            cookie_path = self.get_cookie_path(app)
+            cookie_domain = self.get_cookie_domain(app)
+            if cookie_path == "/" and not cookie_domain:
+                return f"__Host-{base_name}"
+            return f"__Secure-{base_name}"
+        return base_name
 
     def open_session(self, app, request):
         """Refuse a cookie from a revoked generation instead of carrying it on.
@@ -254,21 +265,24 @@ def cors_is_enabled(config=settings):
     return bool(config.cors.enabled)
 
 
+def cors_allowed_origins(config=settings) -> list[str]:
+    """Return the validated explicit CORS allowlist when CORS is enabled."""
+    if not cors_is_enabled(config):
+        return []
+    return normalize_allowed_origins(getattr(config.cors, "allowed_origins", ""))
+
+
 def socket_allowed_origins(config=settings):
     """Which origins may open the event socket.
 
-    The socket was configured with a wildcard, which is the same defect the
-    HTTP CORS switch had and worse in effect: engineio reflects the caller's
-    origin and adds the credentials header, so any page in any tab could open
-    a long poll and read the whole live event stream.
-
     None is engineio's same-origin mode: it builds the allowed origin from the
     request's own scheme and host, honouring X-Forwarded-Proto and
-    X-Forwarded-Host, so a reverse-proxied install keeps working. The wildcard
-    returns only when the operator turns CORS on deliberately, which is the
-    same switch the HTTP routes obey.
+    X-Forwarded-Host, so a reverse-proxied install keeps working. Cross-origin
+    access requires both cors.enabled and explicit origins in
+    cors.allowed_origins (never a wildcard that reflects arbitrary origins).
     """
-    return "*" if cors_is_enabled(config) else None
+    origins = cors_allowed_origins(config)
+    return origins if origins else None
 
 
 @socketio.on("connect")
@@ -350,9 +364,14 @@ def create_app():
 
     app.config["RESTX_MASK_SWAGGER"] = False
 
-    # Disabled by default (cors.enabled=False); explicit operator opt-in without credentials.
-    if cors_is_enabled():
-        CORS(app, supports_credentials=False)  # NOSONAR
+    # Disabled by default (cors.enabled=False); explicit origin allowlist without credentials.
+    allowed_cors_origins = cors_allowed_origins()
+    if allowed_cors_origins:
+        CORS(app, origins=allowed_cors_origins, supports_credentials=False)
+    elif cors_is_enabled():
+        logging.warning(
+            "BAZARR cors.enabled is true without cors.allowed_origins; wildcard CORS is disabled"
+        )
 
     # Gated behind the explicit --dev CLI flag (default False).
     app.config["DEBUG"] = bool(args.dev)  # NOSONAR
@@ -377,6 +396,7 @@ def create_app():
     # X-Forwarded-Host.
     app.wsgi_app = ProxySchemeMonitorMiddleware(app.wsgi_app)
     app.wsgi_app = HostAllowlistMiddleware(app.wsgi_app)
+    app.wsgi_app = SecurityHeadersMiddleware(app.wsgi_app)
     app.wsgi_app = ForwardedHeadersMiddleware(app.wsgi_app, current_trusted_proxies)
     app.wsgi_app = _raw_host_shim(app.wsgi_app)
     # Outermost, so it also covers what Flask-SocketIO's middleware answers.

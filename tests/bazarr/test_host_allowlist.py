@@ -204,12 +204,12 @@ def real_factory(monkeypatch):
 def shell_template():
     """A build output shaped like the real frontend/index.html.
 
-    The real page parses the injected payload with the page's own script
-    (window.Bazarr = JSON.parse(...)), so the shell tests assert on that
-    content and not on the template marker, which the real build renders
-    away. In CI the UI artifact is downloaded into frontend/build; a bare
-    checkout has no build, so this writes one index.html and removes it
-    again.
+    The real page carries the injected payload in a non-executable JSON
+    script tag (#bazarr-server-inject) hydrated by the external module bundle,
+    so the shell tests assert on that element and not on the template marker,
+    which the real build renders away. In CI the UI artifact is downloaded
+    into frontend/build; a bare checkout has no build, so this writes one
+    index.html and removes it again.
     """
     from app import ui
 
@@ -223,13 +223,7 @@ def shell_template():
             '    <div id="root"></div>\n'
             '    <script id="bazarr-server-inject" type="application/json">\n'
             "      {{BAZARR_SERVER_INJECT | tojson | safe}}\n"
-            "    </script>\n"
-            "    <script>\n      try {\n"
-            '        const injectEl = document.getElementById("bazarr-server-inject");\n'
-            "        if (injectEl && injectEl.textContent) {\n"
-            "          window.Bazarr = JSON.parse(injectEl.textContent);\n"
-            "        }\n"
-            "      } catch (error) {}\n    </script>\n  </body>\n</html>\n",
+            "    </script>\n  </body>\n</html>\n",
             encoding="utf-8",
         )
     yield template
@@ -434,6 +428,7 @@ def test_a_foreign_host_is_refused_on_the_page_with_neither_key_nor_shell(fresh_
     assert API_KEY not in body
     # The shell is never handed over: the refusal is a static page.
     assert "reached" not in body
+    assert "bazarr-server-inject" not in body
     assert "window.Bazarr" not in body
 
 
@@ -1221,6 +1216,7 @@ def test_the_real_application_refuses_a_foreign_host_everywhere(
             body = response.get_data(as_text=True)
             assert response.status_code == 421, (path, method)
             assert apikey not in body, (path, method)
+            assert "bazarr-server-inject" not in body, (path, method)
             assert "window.Bazarr" not in body, (path, method)
             # The answer names the hostname and the ways in.
             if method == "get":
@@ -1254,7 +1250,7 @@ def test_the_real_application_answers_a_recognized_host_with_the_shell(
     body = response.get_data(as_text=True)
 
     assert response.status_code == 200
-    assert "window.Bazarr" in body
+    assert 'id="bazarr-server-inject"' in body
     assert _shell_payload(body)["apiKey"] == apikey
 
 
@@ -1273,7 +1269,7 @@ def test_a_login_mode_leaves_the_unauthenticated_shell_without_the_key(
         settings.set("auth.type", original)
 
     assert response.status_code == 200
-    assert "window.Bazarr" in body
+    assert 'id="bazarr-server-inject"' in body
     assert "apiKey" not in _shell_payload(body)
 
 
@@ -1348,6 +1344,7 @@ def test_the_approval_path_get_is_refused_under_a_base_url_too(
                 body = response.get_data(as_text=True)
                 assert response.status_code == 421, (method, path)
                 assert _real_apikey() not in body
+                assert "bazarr-server-inject" not in body
                 assert "window.Bazarr" not in body
     finally:
         settings.set("general.base_url", original)
@@ -1904,6 +1901,7 @@ def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
         )
         assert status == 421
         assert "attacker.example.com" in body
+        assert "bazarr-server-inject" not in body
         assert "window.Bazarr" not in body
 
         status, body = get(

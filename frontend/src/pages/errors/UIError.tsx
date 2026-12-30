@@ -46,7 +46,11 @@ const UIError: FunctionComponent<Props> = ({ error }) => {
         <Code>{stack}</Code>
       </Center>
       <Group justify="center">
-        <Anchor href={`${GithubRepoRoot}/issues/new/choose`} target="_blank">
+        <Anchor
+          href={`${GithubRepoRoot}/issues/new/choose`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <Button color="yellow">Report Issue</Button>
         </Anchor>
         <Button onClick={Reload}>Reload Page</Button>

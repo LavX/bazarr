@@ -50,6 +50,7 @@ const Authentication: FunctionComponent = () => {
         // Preload so the first paint and subsequent fades are smooth.
         urls.forEach((url) => {
           const img = new Image();
+          img.referrerPolicy = "no-referrer";
           img.src = url;
         });
         setBackdrops(urls);

@@ -17,9 +17,9 @@ from flask import Flask
 API_KEY = "testapikeytestapikeytestapikey12"
 
 
-def _config(cors=False, auth_type=None, apikey=API_KEY):
+def _config(cors=False, allowed_origins="", auth_type=None, apikey=API_KEY):
     return SimpleNamespace(
-        cors=SimpleNamespace(enabled=cors),
+        cors=SimpleNamespace(enabled=cors, allowed_origins=allowed_origins),
         auth=SimpleNamespace(type=auth_type, apikey=apikey),
     )
 
@@ -27,12 +27,16 @@ def _config(cors=False, auth_type=None, apikey=API_KEY):
 def test_socket_is_same_origin_unless_cors_is_turned_on():
     """
     None is engineio's same-origin mode: it builds the allowed origin from the
-    request's own scheme and host. The wildcard must be an explicit choice.
+    request's own scheme and host. Cross-origin socket access requires explicit
+    origins in cors.allowed_origins rather than a wildcard.
     """
     from app.app import socket_allowed_origins
 
     assert socket_allowed_origins(_config(cors=False)) is None
-    assert socket_allowed_origins(_config(cors=True)) == "*"
+    assert socket_allowed_origins(_config(cors=True)) is None
+    assert socket_allowed_origins(
+        _config(cors=True, allowed_origins="https://dash.example")
+    ) == ["https://dash.example"]
 
 
 def test_same_origin_mode_follows_forwarded_headers():

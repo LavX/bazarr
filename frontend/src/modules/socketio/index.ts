@@ -16,9 +16,8 @@ class SocketIOClient {
   constructor() {
     this.socket = io({
       path: `${Environment.baseUrl}/api/socket.io`,
-      transports: ["polling", "websocket"],
-      upgrade: true,
-      rememberUpgrade: true,
+      transports: ["polling"],
+      upgrade: false,
       autoConnect: false,
       // The server refuses a connection that cannot prove who it is. The
       // session cookie rides along on its own, but it only exists under form

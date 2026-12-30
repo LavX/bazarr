@@ -2,12 +2,42 @@ export const isDevEnv = import.meta.env.MODE === "development";
 export const isProdEnv = import.meta.env.MODE === "production";
 export const isTestEnv = import.meta.env.MODE === "test";
 
+export function hydrateInjectedEnvironment() {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return undefined;
+  }
+
+  if (window.Bazarr !== undefined) {
+    return window.Bazarr;
+  }
+
+  const injectEl = document.getElementById("bazarr-server-inject");
+  const raw = injectEl?.textContent?.trim();
+  if (!raw) {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      window.Bazarr = parsed;
+      return window.Bazarr;
+    }
+  } catch {
+    // Unrendered template placeholder in local dev without Flask.
+  }
+
+  return undefined;
+}
+
+hydrateInjectedEnvironment();
+
 function injectedEnvironment() {
   if (typeof window === "undefined") {
     return undefined;
   }
 
-  return window.Bazarr;
+  return window.Bazarr ?? hydrateInjectedEnvironment();
 }
 
 function normalizeBaseUrl(url?: string) {
