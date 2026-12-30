@@ -1223,16 +1223,25 @@ def _embedded_track_action(
         # .mks even though its row looks like text). When stream_index is
         # present, it identifies the exact stream (so a codec-less WebVTT track
         # beside a DVB track reports .srt).
-        stream_kw = {"stream_index": stream_index} if stream_index is not None else {}
-        family = embedded_track_family(
-            track.video_path,
-            language,
-            media_type,
-            hi,
-            forced,
-            track.arr_instance_id,
-            **stream_kw,
-        )
+        if stream_index is not None:
+            family = embedded_track_family(
+                track.video_path,
+                language,
+                media_type,
+                hi,
+                forced,
+                track.arr_instance_id,
+                stream_index=stream_index,
+            )
+        else:
+            family = embedded_track_family(
+                track.video_path,
+                language,
+                media_type,
+                hi,
+                forced,
+                track.arr_instance_id,
+            )
         extensions = OUTPUT_EXTENSIONS.get(family) or output_extensions(None)
     if action == "sync":
         reference = args.get("reference")

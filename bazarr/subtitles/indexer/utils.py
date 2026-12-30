@@ -127,7 +127,7 @@ def embedded_codecs_by_language(stored):
     for entry in listing if isinstance(listing, list) else []:
         if (
             not isinstance(entry, (list, tuple))
-            or not entry
+            or len(entry) == 0
             or not isinstance(entry[0], str)
         ):
             continue
@@ -256,7 +256,7 @@ def partition_embedded_entries(stored, hidden=()):
     for entry in listing if isinstance(listing, list) else []:
         if (
             not isinstance(entry, (list, tuple))
-            or not entry
+            or len(entry) == 0
             or not isinstance(entry[0], str)
         ):
             continue
