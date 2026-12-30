@@ -4,7 +4,6 @@ import {
   lazy,
   useContext,
   useMemo,
-  useState,
 } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import {
@@ -23,7 +22,7 @@ import {
   faTowerBroadcast,
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
-import { useBadges } from "@/apis/hooks";
+import { useBadges, usePermissions } from "@/apis/hooks";
 import { usePluginUiSlots } from "@/apis/hooks/plugins";
 import { usePluginSettingsPages } from "@/apis/hooks/pluginSettings";
 import { useMediaNavigation } from "@/apis/hooks/site";
@@ -31,11 +30,14 @@ import { useTranslationRouteStatus } from "@/apis/hooks/translation";
 import App from "@/App";
 import { Lazy } from "@/components/async";
 import { resolvePluginSlotIcon } from "@/components/PluginSlotIcons";
+import AccountView from "@/pages/Account";
 import Authentication from "@/pages/Authentication";
 import DiscoverView from "@/pages/Discover";
 import NotFound from "@/pages/errors/NotFound";
 import { Environment } from "@/utilities";
+import { hasPermission } from "@/utilities/permissions";
 import ArrMediaRoute from "./ArrMediaRoute";
+import { pruneRoutes, routePermission } from "./permissions";
 import Redirector from "./Redirector";
 import { RouterNames } from "./RouterNames";
 import TranslationGate from "./TranslationGate";
@@ -227,10 +229,12 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "discover",
+        permission: "discover.search",
         element: <DiscoverView />,
       },
       {
         path: "series",
+        permission: "library.read",
         children: [
           {
             index: true,
@@ -252,6 +256,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "movies",
+        permission: "library.read",
         children: [
           {
             index: true,
@@ -273,6 +278,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "sports",
+        permission: "library.read",
         children: [
           { index: true, element: <Sports /> },
           { path: "source/:id", element: <SourceLeagueDetailView /> },
@@ -281,6 +287,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "history",
+        permission: "library.read",
         children: [
           {
             path: "sports",
@@ -302,6 +309,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "wanted",
+        permission: "library.read",
         children: [
           {
             path: "sports",
@@ -319,6 +327,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "blacklist",
+        permission: "library.read",
         children: [
           {
             path: "sports",
@@ -336,22 +345,27 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "subtitle-hub",
+        permission: "admin",
         element: <SettingsProvidersView></SettingsProvidersView>,
       },
       {
         path: "plugin-hub",
+        permission: "admin",
         element: <PluginHubView></PluginHubView>,
       },
       {
         path: "plugins",
+        permission: "admin",
         element: <Navigate to="/plugin-hub" replace />,
       },
       {
         path: "plugins/:pluginId/:panelId",
+        permission: "admin",
         element: <PluginPageView />,
       },
       {
         path: "translation",
+        permission: "subtitles.translate",
         element: (
           <TranslationGate>
             <TranslationView />
@@ -360,10 +374,12 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "distribution-hub",
+        permission: "admin",
         element: <DistributionHubView></DistributionHubView>,
       },
       {
         path: "settings",
+        permission: "admin",
         children: [
           {
             path: "discover",
@@ -452,6 +468,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "system",
+        permission: "admin",
         children: [
           {
             path: "statistics",
@@ -496,7 +513,12 @@ const STATIC_ROUTES: CustomRouteObject[] = [
         ],
       },
       {
+        path: "account",
+        element: <AccountView />,
+      },
+      {
         path: "subtitles/preview/:mediaType/:mediaId/:language",
+        permission: "library.read",
         element: (
           <Lazy>
             <SubtitleEditor></SubtitleEditor>
@@ -505,6 +527,7 @@ const STATIC_ROUTES: CustomRouteObject[] = [
       },
       {
         path: "subtitles/edit/:mediaType/:mediaId/:language",
+        permission: "subtitles.write",
         element: (
           <Lazy>
             <SubtitleEditorPage></SubtitleEditorPage>
@@ -523,15 +546,17 @@ const STATIC_ROUTES: CustomRouteObject[] = [
   },
   {
     path: "/setup",
+    permission: "admin",
     element: <OnboardingWizardView></OnboardingWizardView>,
   },
   {
     path: "/setup/:stepKey",
+    permission: "admin",
     element: <OnboardingWizardView></OnboardingWizardView>,
   },
 ];
 
-export function useRoutes(): CustomRouteObject[] {
+export function useUnfilteredRoutes(): CustomRouteObject[] {
   const { data } = useBadges();
   const {
     series,
@@ -556,6 +581,7 @@ export function useRoutes(): CustomRouteObject[] {
       (pluginSettingsPages ?? []).map((page) => ({
         path: `plugins/${encodeURIComponent(page.plugin_id)}`,
         name: page.title || page.plugin_id,
+        permission: "admin",
         element: (
           <PluginSettingsView pluginId={page.plugin_id}></PluginSettingsView>
         ),
@@ -568,6 +594,7 @@ export function useRoutes(): CustomRouteObject[] {
         path: `plugins/${encodeURIComponent(page.plugin_id)}/${encodeURIComponent(page.id)}`,
         name: page.label,
         icon: resolvePluginSlotIcon(page.icon),
+        permission: "admin",
         element: <PluginPageView />,
       })),
     [pluginUiSlots?.pages],
@@ -587,12 +614,14 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faCompass,
             name: "Discover",
             path: "discover",
+            permission: "discover.search",
             element: <DiscoverView />,
           },
           {
             icon: faPlay,
             name: "My series",
             path: "series",
+            permission: "library.read",
             badge: sonarrBadges ? data?.sonarr_signalr : undefined,
             hidden: !series,
             children: [
@@ -618,6 +647,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faFilm,
             name: "My movies",
             path: "movies",
+            permission: "library.read",
             badge: radarrBadges ? data?.radarr_signalr : undefined,
             hidden: !movies,
             children: [
@@ -643,6 +673,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faTrophy,
             name: "Sports",
             path: "sports",
+            permission: "library.read",
             // The event stream's live state, the counterpart of the SignalR
             // badges on Series and Movies. The endpoint has reported it all
             // along and the nav never showed it, so there was no way to see at
@@ -670,6 +701,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faClock,
             name: "History",
             path: "history",
+            permission: "library.read",
             hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
@@ -702,6 +734,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faExclamationTriangle,
             name: "Missing",
             path: "wanted",
+            permission: "library.read",
             hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
@@ -742,6 +775,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faFileExcel,
             name: "Excluded",
             path: "blacklist",
+            permission: "library.read",
             hidden: !seriesActivity && !movieActivity && !sportsActivity,
             children: [
               {
@@ -768,12 +802,14 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faStore,
             name: "Subtitle Hub",
             path: "subtitle-hub",
+            permission: "admin",
             element: <SettingsProvidersView></SettingsProvidersView>,
           },
           {
             icon: faPlug,
             name: "Plugin Hub",
             path: "plugin-hub",
+            permission: "admin",
             element: <PluginHubView></PluginHubView>,
           },
           ...pluginPageRoutes,
@@ -781,6 +817,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faLanguage,
             name: "Translation",
             path: "translation",
+            permission: "subtitles.translate",
             // Out of the navigation while the runtime is off; the gate makes
             // its address Not Found. See TranslationGate for why the route
             // itself is always here.
@@ -795,12 +832,14 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faTowerBroadcast,
             name: "Distribution Hub",
             path: "distribution-hub",
+            permission: "admin",
             element: <DistributionHubView></DistributionHubView>,
           },
           {
             icon: faCogs,
             name: "Settings",
             path: "settings",
+            permission: "admin",
             children: [
               {
                 path: "discover",
@@ -916,6 +955,7 @@ export function useRoutes(): CustomRouteObject[] {
             icon: faLaptop,
             name: "System",
             path: "system",
+            permission: "admin",
             children: [
               {
                 path: "statistics",
@@ -971,7 +1011,13 @@ export function useRoutes(): CustomRouteObject[] {
             ],
           },
           {
+            path: "account",
+            hidden: true,
+            element: <AccountView />,
+          },
+          {
             path: "subtitles/preview/:mediaType/:mediaId/:language",
+            permission: "library.read",
             hidden: true,
             element: (
               <Lazy>
@@ -981,6 +1027,7 @@ export function useRoutes(): CustomRouteObject[] {
           },
           {
             path: "subtitles/edit/:mediaType/:mediaId/:language",
+            permission: "subtitles.write",
             hidden: true,
             element: (
               <Lazy>
@@ -1002,6 +1049,7 @@ export function useRoutes(): CustomRouteObject[] {
       },
       {
         path: "/setup",
+        permission: "admin",
         hidden: true,
         element: <OnboardingWizardView></OnboardingWizardView>,
       },
@@ -1012,6 +1060,7 @@ export function useRoutes(): CustomRouteObject[] {
         // linked to. Bare /setup above still works and redirects to the step
         // the persisted cursor names.
         path: "/setup/:stepKey",
+        permission: "admin",
         hidden: true,
         element: <OnboardingWizardView></OnboardingWizardView>,
       },
@@ -1047,23 +1096,57 @@ export function useRoutes(): CustomRouteObject[] {
   );
 }
 
-export const RouterItemContext = createContext<CustomRouteObject[]>([]);
+export function useRoutes(): CustomRouteObject[] {
+  const unfiltered = useUnfilteredRoutes();
+  const { can, permissions } = usePermissions();
+  const permissionsKey = permissions.join(",");
+  return useMemo(
+    () => pruneRoutes(unfiltered, can),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [unfiltered, can, permissionsKey],
+  );
+}
+
+export const RouterItemContext =
+  createContext<CustomRouteObject[]>(STATIC_ROUTES);
+export const UnfilteredRouterItemContext =
+  createContext<CustomRouteObject[]>(STATIC_ROUTES);
 
 export const Router: FunctionComponent = () => {
-  const routes = useRoutes();
-  const [router] = useState(() =>
-    createBrowserRouter(STATIC_ROUTES, {
-      basename: Environment.baseUrl,
-    }),
+  const unfiltered = useUnfilteredRoutes();
+  const { permissions } = usePermissions();
+  const permissionsKey = permissions.join(",");
+  const routes = useMemo(
+    () => pruneRoutes(unfiltered, (p) => hasPermission(permissions, p)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [unfiltered, permissionsKey],
+  );
+  const router = useMemo(
+    () =>
+      createBrowserRouter(
+        pruneRoutes(STATIC_ROUTES, (p) => hasPermission(permissions, p)),
+        {
+          basename: Environment.baseUrl,
+        },
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [permissionsKey],
   );
 
   return (
-    <RouterItemContext.Provider value={routes}>
-      <RouterProvider router={router}></RouterProvider>
-    </RouterItemContext.Provider>
+    <UnfilteredRouterItemContext.Provider value={unfiltered}>
+      <RouterItemContext.Provider value={routes}>
+        <RouterProvider router={router}></RouterProvider>
+      </RouterItemContext.Provider>
+    </UnfilteredRouterItemContext.Provider>
   );
 };
 
 export function useRouteItems() {
   return useContext(RouterItemContext);
+}
+
+export function useRoutePermission(pathname: string) {
+  const unfiltered = useContext(UnfilteredRouterItemContext);
+  return routePermission(unfiltered, pathname);
 }

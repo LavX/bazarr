@@ -19,7 +19,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSystemSettings } from "@/apis/hooks";
+import { SESSION_QUERY_KEY, usePermissions } from "@/apis/hooks";
 import { QueryKeys } from "@/apis/queries/keys";
 import AppNavbar from "@/App/Navbar";
 import logoSrc from "@/assets/images/logo_no_orb128.png";
@@ -62,11 +62,12 @@ const App: FunctionComponent = () => {
   const previousOnline = useRef(false);
 
   const queryClient = useQueryClient();
-  const settings = useSystemSettings();
-  const settingsLoaded = settings.data !== undefined;
+  const { can, loaded: sessionLoaded, permissions } = usePermissions();
+  const permissionsRef = useRef(permissions);
+  permissionsRef.current = permissions;
 
   // Show the "What's New" wizard once after upgrading, but only once authenticated and
-  // loaded (settingsLoaded) so it never appears over the login screen. Also suppress it
+  // loaded (sessionLoaded) so it never appears over the login screen. Also suppress it
   // while the first-run onboarding wizard is active (it renders at /setup): the modal is
   // opened via the global modal manager during the transient "/" mount before the
   // redirect, so it would otherwise stack on top of onboarding. useWhatsNewAutoOpen
@@ -75,13 +76,13 @@ const App: FunctionComponent = () => {
   // needsOnboarding (not setup_complete) keeps existing installs seeing What's New.
   const { needsOnboarding, isLoading: onboardingLoading } =
     useOnboardingState();
-  useWhatsNewAutoOpen(settingsLoaded && !onboardingLoading && !needsOnboarding);
+  useWhatsNewAutoOpen(sessionLoaded && !onboardingLoading && !needsOnboarding);
 
   // Stream supervisor status via SSE during startup.
-  // When backend reports "running", invalidate the settings cache to trigger
+  // When backend reports "running", invalidate the session cache to trigger
   // an immediate refetch (bypasses any retry/backoff state).
   useEffect(() => {
-    if (settingsLoaded || typeof EventSource === "undefined") return;
+    if (sessionLoaded || typeof EventSource === "undefined") return;
 
     const url = `${Environment.baseUrl}/_supervisor/events`;
     const es = new EventSource(url);
@@ -91,15 +92,50 @@ const App: FunctionComponent = () => {
         setSupervisor(data);
         if (data.state === "running") {
           void queryClient.invalidateQueries({
-            queryKey: [QueryKeys.System, QueryKeys.Settings],
+            queryKey: SESSION_QUERY_KEY,
           });
+          if (can("admin")) {
+            void queryClient.invalidateQueries({
+              queryKey: [QueryKeys.System, QueryKeys.Settings],
+            });
+          }
         }
       } catch {
         // ignore parse errors
       }
     };
     return () => es.close();
-  }, [settingsLoaded, queryClient]);
+  }, [sessionLoaded, queryClient, can]);
+
+  useWindowEvent("app-permission-denied", ({ detail }) => {
+    const label = detail.permission
+      ? `Missing permission: ${detail.permission}`
+      : detail.message || "You do not have permission for this action.";
+    showNotification(notification.warn("Permission required", label));
+    const prevKey = [...permissionsRef.current].sort().join(",");
+    void queryClient
+      .fetchQuery({
+        queryKey: SESSION_QUERY_KEY,
+        staleTime: 0,
+      })
+      .then((refreshed) => {
+        const nextPerms =
+          refreshed &&
+          typeof refreshed === "object" &&
+          "permissions" in refreshed &&
+          Array.isArray((refreshed as { permissions?: unknown }).permissions)
+            ? [...(refreshed as { permissions: string[] }).permissions]
+                .sort()
+                .join(",")
+            : prevKey;
+        if (nextPerms !== prevKey) {
+          window.location.reload();
+        }
+      })
+      .catch(() => {
+        // ignore refetch error; 401 handler signs out if session expired
+      });
+  });
 
   useWindowEvent("app-critical-error", ({ detail }) => {
     setCriticalError(detail.message);
@@ -151,8 +187,8 @@ const App: FunctionComponent = () => {
     return <CriticalError message={criticalError}></CriticalError>;
   }
 
-  // Startup screen: settings not loaded yet (backend not ready)
-  if (!settingsLoaded) {
+  // Startup screen: session not loaded yet (backend not ready)
+  if (!sessionLoaded) {
     const isCrashed = supervisor?.state === "crashed";
     const stages = supervisor?.stages ?? [];
     const stageIndex = supervisor?.stage_index ?? -1;
@@ -162,7 +198,7 @@ const App: FunctionComponent = () => {
         ? [...stages.slice(0, -1), "Loading configuration"]
         : [];
     const currentIndex =
-      supervisor?.state === "running" && !settingsLoaded
+      supervisor?.state === "running" && !sessionLoaded
         ? allStages.length - 1
         : stageIndex;
 

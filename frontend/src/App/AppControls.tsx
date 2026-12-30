@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { NavLink } from "react-router";
 import {
   Menu,
+  Text,
   Tooltip,
   useComputedColorScheme,
   useMantineColorScheme,
@@ -10,9 +12,10 @@ import {
   faMoon,
   faSliders,
   faSun,
+  faUser,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemStatus } from "@/apis/hooks";
+import { usePermissions, useSession } from "@/apis/hooks";
 import {
   hasWhatsNew,
   useOpenWhatsNew,
@@ -28,8 +31,16 @@ export default function AppControls({
   const [opened, setOpened] = useState(false);
   const { toggleColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme("light") === "dark";
-  const { data: status } = useSystemStatus();
+  const { data: session } = useSession();
+  const { can } = usePermissions();
   const openWhatsNew = useOpenWhatsNew();
+
+  const username = session?.user?.username ?? "Administrator";
+  const roleName = session?.role?.name;
+  const version =
+    session?.version && session.version !== "unknown" ? session.version : "";
+  const hasSystemActions = can("admin") || session?.auth?.type === "form";
+
   return (
     <Menu
       opened={opened}
@@ -64,11 +75,21 @@ export default function AppControls({
       </Tooltip>
       <Menu.Dropdown>
         <Menu.Label>
-          Bazarr+{" "}
-          {status?.bazarr_version && status.bazarr_version !== "unknown"
-            ? status.bazarr_version
-            : ""}
+          <Text size="xs" fw={600} c="var(--bz-text-primary)">
+            {username}
+            {roleName ? `, ${roleName}` : ""}
+          </Text>
+          <Text size="xs" c="var(--bz-text-tertiary)">
+            Bazarr+{version ? ` ${version}` : ""}
+          </Text>
         </Menu.Label>
+        <Menu.Item
+          component={NavLink}
+          to="/account"
+          leftSection={<FontAwesomeIcon icon={faUser} />}
+        >
+          Account
+        </Menu.Item>
         <Menu.Item
           leftSection={<FontAwesomeIcon icon={dark ? faSun : faMoon} />}
           onClick={() => toggleColorScheme()}
@@ -83,8 +104,12 @@ export default function AppControls({
             What's new
           </Menu.Item>
         )}
-        <Menu.Divider />
-        <SystemActions />
+        {hasSystemActions && (
+          <>
+            <Menu.Divider />
+            <SystemActions />
+          </>
+        )}
       </Menu.Dropdown>
     </Menu>
   );
