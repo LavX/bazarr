@@ -13,6 +13,10 @@ declare global {
     "app-auth-changed": CustomEvent<{ authenticated: boolean }>;
     "app-critical-error": CustomEvent<{ message: string }>;
     "app-online-status": CustomEvent<{ online: boolean }>;
+    "app-permission-denied": CustomEvent<{
+      permission: string | null;
+      message: string;
+    }>;
   }
 }
 

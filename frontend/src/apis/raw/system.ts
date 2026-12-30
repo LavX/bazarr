@@ -1,3 +1,4 @@
+import type { SessionInfo } from "@/types/session";
 import BaseApi from "./base";
 import client from "./client";
 
@@ -72,6 +73,10 @@ class SystemApi extends BaseApi {
 
   async restart() {
     return this.performAction("restart");
+  }
+
+  async session() {
+    return this.get<SessionInfo>("/session");
   }
 
   async settings() {

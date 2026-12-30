@@ -9,18 +9,22 @@ import {
 import { isAxiosError } from "axios";
 import { mediaServerLinksKey } from "@/apis/hooks/mediaServerLinks";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
+import { usePermissions, useSession } from "@/apis/hooks/session";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
 import { notification } from "@/modules/notification";
+import type { UiSettings } from "@/types/session";
 import { Environment } from "@/utilities";
 import { setAuthenticated } from "@/utilities/event";
 import { JobFailedError, JobStoppedError, waitForJob } from "@/utilities/jobs";
 
 export function useBadges() {
+  const { can } = usePermissions();
   return useQuery<Partial<Badge>>({
     queryKey: [QueryKeys.System, QueryKeys.Badges, true],
     queryFn: () => api.badges.all(true),
+    enabled: can("library.read"),
     placeholderData: undefined,
     refetchOnWindowFocus: "always",
     refetchInterval: 1000 * 60,
@@ -59,17 +63,78 @@ export function useFileSystem(
 }
 
 export function useSystemSettings() {
-  return useQuery({
+  const { can } = usePermissions();
+  const enabled = can("admin");
+  const query = useQuery({
     queryKey: [QueryKeys.System, QueryKeys.Settings],
     queryFn: () => api.system.settings(),
+    enabled,
     staleTime: Infinity,
   });
+  return Object.assign(query, { enabled });
+}
+
+export function useUiSettings() {
+  const { can } = usePermissions();
+  const isAdmin = can("admin");
+  const session = useSession();
+  const adminSettings = useSystemSettings();
+  const sessionUi = session.data?.ui;
+  const adminData = isAdmin ? adminSettings.data : undefined;
+
+  const data: UiSettings | undefined = useMemo(() => {
+    if (!sessionUi && !adminData) return undefined;
+    if (!adminData) return sessionUi;
+    const adminDiscover = (adminData as { discover?: UiSettings["discover"] })
+      .discover;
+    return {
+      general: {
+        ...(sessionUi?.general ?? {}),
+        ...(adminData.general ?? {}),
+      },
+      discover: adminDiscover,
+      languages: {
+        ...(sessionUi?.languages ?? {}),
+        ...((adminData as { languages?: UiSettings["languages"] }).languages ??
+          {}),
+      },
+      subsync: {
+        ...(sessionUi?.subsync ?? {}),
+        ...(adminData.subsync ?? {}),
+      },
+      translator: {
+        ...(sessionUi?.translator ?? {}),
+        ...(adminData.translator ?? {}),
+      },
+    };
+  }, [sessionUi, adminData]);
+
+  return {
+    data,
+    dataUpdatedAt: isAdmin
+      ? Math.max(session.dataUpdatedAt, adminSettings.dataUpdatedAt)
+      : session.dataUpdatedAt,
+    isLoading: isAdmin
+      ? session.isLoading || adminSettings.isLoading
+      : session.isLoading,
+    isPending: isAdmin
+      ? session.isPending || adminSettings.isPending
+      : session.isPending,
+    isError: isAdmin
+      ? session.isError || adminSettings.isError
+      : session.isError,
+    error: session.error ?? (isAdmin ? adminSettings.error : null),
+    isFetching: session.isFetching || (isAdmin && adminSettings.isFetching),
+    refetch: session.refetch,
+  };
 }
 
 export function useSystemJobs() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: [QueryKeys.System, QueryKeys.Jobs],
     queryFn: () => api.system.jobs(),
+    enabled: can("library.read"),
     staleTime: Infinity,
   });
 }
@@ -439,9 +504,11 @@ export function useDeleteBackups() {
 }
 
 export function useSystemStatus() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: [QueryKeys.System, "status"],
     queryFn: () => api.system.status(),
+    enabled: can("admin"),
   });
 }
 

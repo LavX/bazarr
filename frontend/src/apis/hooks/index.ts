@@ -10,6 +10,7 @@ export * from "./plugins";
 export * from "./pluginTools";
 export * from "./providerHub";
 export * from "./series";
+export * from "./session";
 export * from "./status";
 export * from "./subtitles";
 export * from "./system";
