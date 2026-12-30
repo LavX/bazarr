@@ -453,6 +453,10 @@ def store_subtitles(
                         owner_instance_id,
                     )
                 )
+            from subtitles.inventory import safe_sync_item_inventory
+
+            for row in sharing_file:
+                safe_sync_item_inventory("episode", row.id, session=database)
         matching_episodes = database.execute(
             scoped(
                 select(

@@ -8,6 +8,7 @@ from .subtitles_contents import api_ns_subtitle_contents
 from .archive import api_ns_subtitle_archive
 from .download import api_ns_subtitle_download
 from .embedded_hidden import api_ns_embedded_hidden
+from .inventory import api_ns_subtitles_inventory
 from .plugin_actions import api_ns_plugin_actions
 
 
@@ -20,5 +21,6 @@ api_ns_list_subtitles = [
     api_ns_subtitle_archive,
     api_ns_subtitle_download,
     api_ns_embedded_hidden,
+    api_ns_subtitles_inventory,
     api_ns_plugin_actions,
 ]

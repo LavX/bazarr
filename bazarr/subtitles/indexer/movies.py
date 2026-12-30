@@ -428,6 +428,9 @@ def store_subtitles_movie(
                         owner_instance_id,
                     )
                 )
+            from subtitles.inventory import safe_sync_item_inventory
+
+            safe_sync_item_inventory("movie", item.id, session=database)
         matching_movies = database.execute(
             scoped(
                 select(TableMovies.radarrId, TableMovies.arr_instance_id).where(

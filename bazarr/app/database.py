@@ -942,6 +942,147 @@ class TableEmbeddedTrackHidden(Base):
     hidden_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
+class TableSubtitleInventory(Base):
+    """Normalized projection of every live subtitle across Episodes, Movies,
+    Sports, and Media Sources for fast SQL filtering, facets, and bulk actions
+    without disk I/O."""
+
+    __tablename__ = "table_subtitle_inventory"
+    __table_args__ = (
+        Index(
+            "ux_subtitle_inventory_key",
+            "media_type",
+            "media_id",
+            "owner_scope_key",
+            "subtitles_path",
+            unique=True,
+        ),
+        Index(
+            "ix_subtitle_inventory_domain_owner",
+            "media_type",
+            "owner_scope_key",
+        ),
+        Index("ix_subtitle_inventory_language", "language"),
+        Index("ix_subtitle_inventory_provider", "provider"),
+        Index("ix_subtitle_inventory_origin", "origin"),
+        Index("ix_subtitle_inventory_format", "format"),
+        Index("ix_subtitle_inventory_embedded", "is_embedded"),
+        Index("ix_subtitle_inventory_downloaded_at", "downloaded_at"),
+        CheckConstraint(
+            "media_type IN ('episode', 'movie', 'sports', 'source')",
+            name="ck_subtitle_inventory_media_type",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_type = mapped_column(Text, nullable=False)
+    media_id = mapped_column(Integer, nullable=False)
+    upstream_id = mapped_column(Integer, nullable=True)
+    series_id = mapped_column(Integer, nullable=True)
+    arr_instance_id = mapped_column(Integer, nullable=True)
+    source_id = mapped_column(Integer, nullable=True)
+    owner_scope_key = mapped_column(Text, nullable=False)
+    media_title = mapped_column(Text, nullable=False)
+    secondary_title = mapped_column(Text, nullable=True)
+    video_path = mapped_column(Text, nullable=True)
+    subtitles_path = mapped_column(Text, nullable=False)
+    filename = mapped_column(Text, nullable=False)
+    language = mapped_column(Text, nullable=False)
+    language_raw = mapped_column(Text, nullable=False)
+    hi = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    forced = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    is_embedded = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    format = mapped_column(Text, nullable=True)
+    file_size = mapped_column(BigInteger, nullable=True)
+    provider = mapped_column(Text, nullable=True)
+    subs_id = mapped_column(Text, nullable=True)
+    history_action = mapped_column(Integer, nullable=True)
+    origin = mapped_column(Text, nullable=False)
+    score = mapped_column(Integer, nullable=True)
+    score_out_of = mapped_column(Integer, nullable=True)
+    downloaded_at = mapped_column(DateTime, nullable=True)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableSubtitleTrust(Base):
+    """Durable user trust markers preserved across subtitle inventory rebuilds."""
+
+    __tablename__ = "table_subtitle_trust"
+    __table_args__ = (
+        Index(
+            "ux_subtitle_trust_key",
+            "media_type",
+            "media_id",
+            "owner_scope_key",
+            "subtitles_path",
+            unique=True,
+        ),
+        CheckConstraint(
+            "media_type IN ('episode', 'movie', 'sports', 'source')",
+            name="ck_subtitle_trust_media_type",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_type = mapped_column(Text, nullable=False)
+    media_id = mapped_column(Integer, nullable=False)
+    owner_scope_key = mapped_column(Text, nullable=False)
+    subtitles_path = mapped_column(Text, nullable=False)
+    note = mapped_column(Text, nullable=True)
+    trusted_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableSubtitleScanCache(Base):
+    """Durable heuristic and AI sample MT scan cache preserved across inventory rebuilds."""
+
+    __tablename__ = "table_subtitle_scan_cache"
+    __table_args__ = (
+        Index(
+            "ux_subtitle_scan_cache_key",
+            "media_type",
+            "media_id",
+            "owner_scope_key",
+            "subtitles_path",
+            "tier",
+            unique=True,
+        ),
+        Index("ix_subtitle_scan_cache_verdict", "verdict"),
+        CheckConstraint(
+            "media_type IN ('episode', 'movie', 'sports', 'source')",
+            name="ck_subtitle_scan_cache_media_type",
+        ),
+        CheckConstraint(
+            "tier IN ('heuristic', 'ai_sample')",
+            name="ck_subtitle_scan_cache_tier",
+        ),
+        CheckConstraint(
+            "verdict IN ('clean', 'flagged', 'suspected', 'error')",
+            name="ck_subtitle_scan_cache_verdict",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_type = mapped_column(Text, nullable=False)
+    media_id = mapped_column(Integer, nullable=False)
+    owner_scope_key = mapped_column(Text, nullable=False)
+    subtitles_path = mapped_column(Text, nullable=False)
+    file_mtime_ns = mapped_column(BigInteger, nullable=True)
+    file_size = mapped_column(BigInteger, nullable=True)
+    tier = mapped_column(Text, nullable=False)
+    verdict = mapped_column(Text, nullable=False)
+    confidence = mapped_column(Float, nullable=True)
+    signals_json = mapped_column(Text, nullable=True)
+    sample_lines_json = mapped_column(Text, nullable=True)
+    engine_label = mapped_column(Text, nullable=True)
+    scanned_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
 class TableSettingsLanguages(Base):
     __tablename__ = "table_settings_languages"
 
