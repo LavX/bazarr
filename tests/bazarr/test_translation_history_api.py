@@ -808,3 +808,390 @@ def test_autotranslate_jobs_are_not_retryable_from_activity(client, monkeypatch)
         json={"mode": "same"},
     )
     assert resp.status_code == 409
+
+
+def test_bulk_cancel_and_bulk_retry_endpoints_preserve_running_jobs_and_checkpoints(
+    client, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.database import (
+        TableTranslatorCheckpoint,
+        TableTranslatorConnection,
+        TableTranslatorEngineInstance,
+        TableTranslatorJob,
+    )
+    from app.jobs_queue import jobs_queue
+    from subtitles.tools.translate.runtime import job_actions
+    from subtitles.tools.translate.runtime.dispatch import JobRoutingOverrides
+    from subtitles.tools.translate.runtime.history import HistoryStore
+
+    _runtime(monkeypatch, True)
+    engine = client.session.get_bind()
+    for tbl in (
+        TableTranslatorEngineInstance.__table__,
+        TableTranslatorConnection.__table__,
+        TableTranslatorCheckpoint.__table__,
+    ):
+        tbl.create(engine, checkfirst=True)
+
+    movie = SimpleNamespace(
+        arr_instance_id=1,
+        radarrId=4201,
+        tmdbId="4201",
+        title="Bulk Movie",
+        path="/movies/Bulk Movie.mkv",
+    )
+    monkeypatch.setattr(
+        job_actions,
+        "_resolve_media",
+        lambda _session, _media_type, _media_id, _arr: (
+            "movie",
+            movie,
+            None,
+            None,
+            4201,
+        ),
+    )
+    inst = TableTranslatorEngineInstance(
+        plugin_id="ai_translator", name="AI", enabled=1
+    )
+    client.session.add(inst)
+    client.session.flush()
+    conn = TableTranslatorConnection(
+        instance_id=inst.id,
+        position=0,
+        backend_type="openrouter",
+        model="m1",
+        enabled=1,
+    )
+    client.session.add(conn)
+    client.session.flush()
+
+    j_retry_1 = TableTranslatorJob(
+        source_path="/movies/Bulk1.en.srt",
+        target="hu",
+        state="awaiting_retry",
+        queue_job_id=None,
+        engine_instance_id=inst.id,
+    )
+    j_retry_2 = TableTranslatorJob(
+        source_path="/movies/Bulk2.en.srt",
+        target="hu",
+        state="awaiting_retry",
+        queue_job_id=None,
+        engine_instance_id=inst.id,
+    )
+    j_queued = TableTranslatorJob(
+        source_path="/movies/Bulk3.en.srt",
+        target="hu",
+        state="queued",
+        queue_job_id=701,
+        engine_instance_id=inst.id,
+    )
+    j_running = TableTranslatorJob(
+        source_path="/movies/Bulk4.en.srt",
+        target="hu",
+        state="running",
+        queue_job_id=702,
+        engine_instance_id=inst.id,
+    )
+    client.session.add_all([j_retry_1, j_retry_2, j_queued, j_running])
+    client.session.flush()
+    client.session.add(
+        TableTranslatorCheckpoint(
+            source_path="/movies/Bulk1.en.srt",
+            source_digest="d1",
+            target="hu",
+            engine_instance_id=inst.id,
+            settings_revision=1,
+            release_digest="r1",
+            batches_json='{"0": ["hello"]}',
+            created_at=datetime(2026, 12, 1, 10, 0, 0),
+            updated_at=datetime(2026, 12, 1, 10, 0, 0),
+        )
+    )
+    client.session.commit()
+
+    store = HistoryStore(client.session)
+    for row in (j_retry_1, j_retry_2, j_queued, j_running):
+        store.open_job(
+            str(row.id),
+            media_type="movie",
+            media_id=4201,
+            media_title="Bulk Movie",
+            arr_instance_id=1,
+            source_language="en",
+            target_language="hu",
+            engine_instance_id=inst.id,
+        )
+
+    routing = JobRoutingOverrides()
+    monkeypatch.setattr(job_actions, "JOB_ROUTING", routing)
+    enqueued = []
+    monkeypatch.setattr(
+        "subtitles.tools.translate.main.translate_subtitles_file",
+        lambda **kw: enqueued.append(kw) or (800 + len(enqueued)),
+    )
+    monkeypatch.setattr(
+        "utilities.path_mappings.path_mappings.path_replace_instance",
+        lambda p, *_a: p,
+    )
+    monkeypatch.setattr(
+        jobs_queue,
+        "get_job_result",
+        lambda qid: {"status": "running"} if qid == 702 else {"status": "pending"},
+    )
+    removed_qids = []
+    monkeypatch.setattr(
+        jobs_queue,
+        "remove_job_from_pending_queue",
+        lambda job_id=None: removed_qids.append(job_id) or True,
+    )
+
+    # Bulk retry with limit=1 queues 1 job, reports 1 remaining, and preserves checkpoint.
+    retry_resp = client.post(
+        "/translation/jobs/bulk/retry",
+        headers=client.headers,
+        json={"scope": "awaiting_retry", "limit": 1},
+    )
+    assert retry_resp.status_code == 202, retry_resp.get_json()
+    assert retry_resp.get_json() == {
+        "action": "queued",
+        "queued": 1,
+        "skipped": 0,
+        "remaining": 1,
+    }
+    assert len(enqueued) == 1
+    assert (
+        client.session.query(TableTranslatorCheckpoint)
+        .filter_by(source_path="/movies/Bulk1.en.srt")
+        .count()
+        == 1
+    )
+
+    # Bulk cancel waiting cancels awaiting_retry + queued, deletes checkpoints, and preserves running.
+    cancel_resp = client.post(
+        "/translation/jobs/bulk/cancel",
+        headers=client.headers,
+        json={"scope": "waiting"},
+    )
+    assert cancel_resp.status_code == 200, cancel_resp.get_json()
+    assert cancel_resp.get_json() == {
+        "action": "cancelled",
+        "cancelled": 3,
+        "skipped": 0,
+    }
+    assert removed_qids == [701]
+    assert (
+        client.session.query(TableTranslatorCheckpoint)
+        .filter_by(source_path="/movies/Bulk1.en.srt")
+        .count()
+        == 0
+    )
+    client.session.expire_all()
+    assert client.session.get(TableTranslatorJob, j_running.id).state == "running"
+    assert client.session.get(TableTranslatorJob, j_queued.id).state == "cancelled"
+    assert client.session.get(TableTranslatorJob, j_retry_1.id).state == "cancelled"
+    assert client.session.get(TableTranslatorJob, j_retry_2.id).state == "cancelled"
+    assert store.get_by_job(str(j_retry_2.id))["status"] == "cancelled"
+
+
+def test_process_due_translation_retries_expires_stale_and_pumps_bounded_batch(
+    client, tmp_path, monkeypatch
+):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from app.database import (
+        TableTranslatorCheckpoint,
+        TableTranslatorConnection,
+        TableTranslatorEngineInstance,
+        TableTranslatorJob,
+    )
+    from subtitles.tools.translate.runtime import job_actions
+    from subtitles.tools.translate.runtime.dispatch import JobRoutingOverrides
+    from subtitles.tools.translate.runtime.history import HistoryStore
+    from subtitles.tools.translate.runtime.store import TranslatorStore
+
+    _runtime(monkeypatch, True)
+    engine = client.session.get_bind()
+    for tbl in (
+        TableTranslatorEngineInstance.__table__,
+        TableTranslatorConnection.__table__,
+        TableTranslatorCheckpoint.__table__,
+    ):
+        tbl.create(engine, checkfirst=True)
+
+    now = datetime(2026, 12, 30, 12, 0, 0)
+    video_live = tmp_path / "Live.mkv"
+    src_live = tmp_path / "Live.en.srt"
+    src_live.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+
+    video_done = tmp_path / "Done.mkv"
+    src_done = tmp_path / "Done.en.srt"
+    src_done.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+    dest_done = tmp_path / "Done.hu.srt"
+    dest_done.write_text("1\n00:00:01,000 --> 00:00:02,000\nSzia\n", encoding="utf-8")
+
+    movies_by_id = {
+        5001: SimpleNamespace(
+            arr_instance_id=1, radarrId=5001, title="Live Movie", path=str(video_live)
+        ),
+        5002: SimpleNamespace(
+            arr_instance_id=1, radarrId=5002, title="Done Movie", path=str(video_done)
+        ),
+    }
+
+    def fake_resolve_media(_session, _media_type, media_id, _arr):
+        row = movies_by_id.get(media_id)
+        if row is None:
+            raise job_actions.JobActionError("not found", 404)
+        return "movie", row, None, None, media_id
+
+    monkeypatch.setattr(job_actions, "_resolve_media", fake_resolve_media)
+
+    inst = TableTranslatorEngineInstance(
+        plugin_id="ai_translator", name="AI", enabled=1
+    )
+    client.session.add(inst)
+    client.session.flush()
+    client.session.add(
+        TableTranslatorConnection(
+            instance_id=inst.id,
+            position=0,
+            backend_type="openrouter",
+            model="m1",
+            enabled=1,
+        )
+    )
+    client.session.commit()
+    monkeypatch.setattr(TranslatorStore, "pointers", lambda self: (inst.id, None))
+
+    j_old = TableTranslatorJob(
+        source_path=str(src_live),
+        target="de",
+        state="awaiting_retry",
+        retry_at=now - timedelta(days=8),
+        created_at=now - timedelta(days=10),
+        updated_at=now - timedelta(days=8),
+        engine_instance_id=inst.id,
+    )
+    j_missing = TableTranslatorJob(
+        source_path=str(tmp_path / "Gone.en.srt"),
+        target="hu",
+        state="awaiting_retry",
+        retry_at=now - timedelta(minutes=10),
+        created_at=now - timedelta(hours=2),
+        updated_at=now - timedelta(hours=2),
+        engine_instance_id=inst.id,
+    )
+    j_satisfied = TableTranslatorJob(
+        source_path=str(src_done),
+        target="hu",
+        state="awaiting_retry",
+        retry_at=now - timedelta(minutes=10),
+        created_at=now - timedelta(hours=2),
+        updated_at=now - timedelta(hours=2),
+        engine_instance_id=inst.id,
+    )
+    j_due = TableTranslatorJob(
+        source_path=str(src_live),
+        target="hu",
+        state="awaiting_retry",
+        retry_at=now - timedelta(minutes=5),
+        created_at=now - timedelta(hours=1),
+        updated_at=now - timedelta(hours=1),
+        engine_instance_id=inst.id,
+    )
+    j_future = TableTranslatorJob(
+        source_path=str(src_live),
+        target="fr",
+        state="awaiting_retry",
+        retry_at=now + timedelta(hours=2),
+        created_at=now - timedelta(hours=1),
+        updated_at=now - timedelta(hours=1),
+        engine_instance_id=inst.id,
+    )
+    client.session.add_all([j_old, j_missing, j_satisfied, j_due, j_future])
+    client.session.commit()
+
+    store = HistoryStore(client.session)
+    for row, media_id in (
+        (j_old, 5001),
+        (j_missing, 5001),
+        (j_satisfied, 5002),
+        (j_due, 5001),
+        (j_future, 5001),
+    ):
+        store.open_job(
+            str(row.id),
+            media_type="movie",
+            media_id=media_id,
+            media_title="Test",
+            arr_instance_id=1,
+            source_language="en",
+            target_language=row.target,
+            engine_instance_id=inst.id,
+        )
+
+    monkeypatch.setattr(
+        "utilities.path_mappings.path_mappings.path_replace_instance",
+        lambda p, *_a: p,
+    )
+    monkeypatch.setattr(
+        "subtitles.tools.translate.core.translator_utils.translated_destination_path",
+        lambda video_path, to_lang, forced, hi: str(
+            tmp_path
+            / f"{video_path.rsplit('/', 1)[-1].rsplit('.', 1)[0]}.{to_lang}.srt"
+        ),
+    )
+
+    enqueued = []
+    # When budget is spent, stale jobs still expire but nothing is re-enqueued.
+    budget_summary = job_actions.process_due_translation_retries(
+        session=client.session,
+        clock=lambda: now,
+        routing=JobRoutingOverrides(),
+        enqueue_fn=lambda **kw: enqueued.append(kw) or 900,
+        queue_counts_fn=lambda: {"running": 0, "pending": 0},
+        limits_spent_fn=lambda: True,
+    )
+    assert budget_summary == {
+        "expired": 1,
+        "missing_source": 1,
+        "already_satisfied": 1,
+        "requeued": 0,
+        "skipped": 0,
+    }
+    assert enqueued == []
+
+    client.session.expire_all()
+    assert client.session.get(TableTranslatorJob, j_old.id).state == "failed"
+    assert (
+        client.session.get(TableTranslatorJob, j_old.id).error_class == "retry_expired"
+    )
+    assert client.session.get(TableTranslatorJob, j_missing.id).state == "cancelled"
+    assert (
+        client.session.get(TableTranslatorJob, j_missing.id).error_class
+        == "source_missing"
+    )
+    assert client.session.get(TableTranslatorJob, j_satisfied.id).state == "cancelled"
+    assert (
+        client.session.get(TableTranslatorJob, j_satisfied.id).error_class
+        == "destination_changed"
+    )
+    assert client.session.get(TableTranslatorJob, j_due.id).state == "awaiting_retry"
+    assert client.session.get(TableTranslatorJob, j_future.id).state == "awaiting_retry"
+
+    # Once budget allows, the due retry is picked up and future retry stays untouched.
+    pump_summary = job_actions.process_due_translation_retries(
+        session=client.session,
+        clock=lambda: now,
+        routing=JobRoutingOverrides(),
+        enqueue_fn=lambda **kw: enqueued.append(kw) or 901,
+        queue_counts_fn=lambda: {"running": 0, "pending": 0},
+        limits_spent_fn=lambda: False,
+    )
+    assert pump_summary["requeued"] == 1
+    assert len(enqueued) == 1
+    assert enqueued[0]["to_lang"] == "hu"
+    assert client.session.get(TableTranslatorJob, j_future.id).state == "awaiting_retry"

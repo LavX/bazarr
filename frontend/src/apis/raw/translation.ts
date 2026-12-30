@@ -2,6 +2,8 @@
 import type {
   CodexDeviceAuthResponse,
   HarnessName,
+  TranslationBulkCancelResult,
+  TranslationBulkRetryResult,
   TranslationConnection,
   TranslationConnectionBody,
   TranslationEngine,
@@ -130,6 +132,35 @@ class TranslationApi extends BaseApi {
     const response = await this.postRaw<TranslationJobActionResult>(
       `/jobs/${encodeURIComponent(String(jobId))}/cancel`,
       {},
+    );
+    return response.data;
+  }
+
+  async bulkCancelJobs(
+    body: {
+      scope?: "waiting" | "awaiting_retry" | "queued";
+      job_ids?: number[];
+    } = {},
+  ) {
+    const response = await this.postRaw<TranslationBulkCancelResult>(
+      "/jobs/bulk/cancel",
+      body,
+    );
+    return response.data;
+  }
+
+  async bulkRetryJobs(
+    body: {
+      scope?: "awaiting_retry";
+      job_ids?: number[];
+      mode?: "same" | "next";
+      connection_id?: number | null;
+      limit?: number;
+    } = {},
+  ) {
+    const response = await this.postRaw<TranslationBulkRetryResult>(
+      "/jobs/bulk/retry",
+      body,
     );
     return response.data;
   }

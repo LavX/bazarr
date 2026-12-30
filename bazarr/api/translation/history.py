@@ -14,6 +14,8 @@ from app.database import database
 from subtitles.tools.translate.runtime.history import HistoryStore
 from subtitles.tools.translate.runtime.job_actions import (
     JobActionError,
+    bulk_cancel_translation_jobs,
+    bulk_retry_translation_jobs,
     cancel_translation_job,
     retry_or_handoff_job,
 )
@@ -131,3 +133,67 @@ class TranslationJobCancel(Resource):
         except JobActionError as error:
             return {"error": "job_action_refused", "message": str(error)}, error.status
         return result, 200
+
+
+@api_ns_translation_history.route("translation/jobs/bulk/cancel")
+class TranslationJobsBulkCancel(Resource):
+    @runtime_v2_only
+    @authenticate
+    @api_ns_translation_history.response(200, "Waiting jobs cancelled")
+    @api_ns_translation_history.response(400, "Invalid request")
+    @api_ns_translation_history.response(401, "Not Authenticated")
+    @api_ns_translation_history.response(404, "Translation runtime is off")
+    def post(self):
+        """Cancel queued and/or awaiting-retry translation jobs in bulk"""
+        body = request.get_json(silent=True)
+        if body is None:
+            body = {}
+        if not isinstance(body, dict):
+            return {
+                "error": "job_action_refused",
+                "message": "Request body must be a JSON object.",
+            }, 400
+        try:
+            result = bulk_cancel_translation_jobs(
+                scope=body.get("scope") or "waiting",
+                job_ids=body.get("job_ids"),
+                session=database,
+            )
+        except JobActionError as error:
+            return {"error": "job_action_refused", "message": str(error)}, error.status
+        return result, 200
+
+
+@api_ns_translation_history.route("translation/jobs/bulk/retry")
+class TranslationJobsBulkRetry(Resource):
+    @runtime_v2_only
+    @authenticate
+    @api_ns_translation_history.response(202, "Retries queued")
+    @api_ns_translation_history.response(400, "Invalid request")
+    @api_ns_translation_history.response(401, "Not Authenticated")
+    @api_ns_translation_history.response(404, "Translation runtime is off")
+    @api_ns_translation_history.response(409, "Job action refused")
+    def post(self):
+        """Retry awaiting-retry translation jobs in bulk while keeping checkpoints"""
+        body = request.get_json(silent=True)
+        if body is None:
+            body = {}
+        if not isinstance(body, dict):
+            return {
+                "error": "job_action_refused",
+                "message": "Request body must be a JSON object.",
+            }, 400
+        kwargs = {
+            "scope": body.get("scope") or "awaiting_retry",
+            "job_ids": body.get("job_ids"),
+            "mode": body.get("mode") or "same",
+            "connection_id": body.get("connection_id"),
+            "session": database,
+        }
+        if "limit" in body and body.get("limit") is not None:
+            kwargs["limit"] = body["limit"]
+        try:
+            result = bulk_retry_translation_jobs(**kwargs)
+        except JobActionError as error:
+            return {"error": "job_action_refused", "message": str(error)}, error.status
+        return result, 202

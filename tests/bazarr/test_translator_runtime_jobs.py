@@ -1070,3 +1070,60 @@ def test_a_write_transaction_that_fails_is_rolled_back_and_releases_the_lock(
         other.close()
         session.remove()
         engine.dispose()
+
+
+def test_list_by_states_filters_and_orders_on_sqlite_and_postgres(jobs, clock):
+    j1 = jobs.request("/m/one.en.srt", "hu").job_id
+    j2 = jobs.request("/m/two.en.srt", "hu").job_id
+    j3 = jobs.request("/m/three.en.srt", "hu").job_id
+    assert jobs.start(j1, **STEP)
+    assert jobs.await_retry(j2, "internal", "temporary", retry_at=clock.now)
+
+    waiting = jobs.list_by_states((QUEUED, AWAITING_RETRY))
+    assert [row.id for row in waiting] == [j2, j3]
+
+    only_retry = jobs.list_by_states((AWAITING_RETRY,))
+    assert [row.id for row in only_retry] == [j2]
+
+    scoped = jobs.list_by_states((QUEUED, AWAITING_RETRY), job_ids=[j3])
+    assert [row.id for row in scoped] == [j3]
+
+    limited = jobs.list_by_states((QUEUED, AWAITING_RETRY), limit=1)
+    assert [row.id for row in limited] == [j2]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "OpenRouter HTTP 400: Reasoning is mandatory for openai/o3-mini and cannot be disabled.",
+        "Reasoning is mandatory for deepseek/deepseek-r1 and cannot be disabled.",
+        "HTTP 400 Bad Request: not a valid model ID",
+        "Error code: 400 - invalid_request_error: unsupported parameter 'reasoning'",
+        "No endpoints found for deprecated/model-x",
+    ],
+)
+def test_permanent_400_model_errors_classify_as_non_retryable_invalid_config(message):
+    from provider_hub.runtime import errors as session_errors
+    from subtitles.tools.translate.runtime import failure as fail
+
+    classified = fail.classify(
+        session_errors.RequestFailed(code="internal", message=message)
+    )
+    assert classified.error_class == fail.INVALID_CONFIG
+    assert classified.retries_later is False
+
+
+def test_transient_internal_errors_remain_retryable():
+    from provider_hub.runtime import errors as session_errors
+    from subtitles.tools.translate.runtime import failure as fail
+
+    for msg in (
+        "upstream timed out while reading response",
+        "HTTP 400 temporary rate limit exceeded, try again later",
+        "unexpected json decode failure",
+    ):
+        classified = fail.classify(
+            session_errors.RequestFailed(code="internal", message=msg)
+        )
+        assert classified.error_class == fail.INTERNAL
+        assert classified.retries_later is True

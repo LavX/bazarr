@@ -487,6 +487,55 @@ export function useCancelTranslationJob() {
   });
 }
 
+export function useBulkCancelTranslationJobs() {
+  const invalidate = useInvalidateActivity();
+  return useMutation({
+    mutationFn: (body?: {
+      scope?: "waiting" | "awaiting_retry" | "queued";
+      jobIds?: number[];
+    }) =>
+      withInlineErrors(() =>
+        api.translation.bulkCancelJobs({
+          ...(body?.scope ? { scope: body.scope } : {}),
+          ...(body?.jobIds
+            ? // eslint-disable-next-line camelcase -- transport name
+              { job_ids: body.jobIds }
+            : {}),
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useBulkRetryTranslationJobs() {
+  const invalidate = useInvalidateActivity();
+  return useMutation({
+    mutationFn: (body?: {
+      scope?: "awaiting_retry";
+      jobIds?: number[];
+      mode?: "same" | "next";
+      connectionId?: number | null;
+      limit?: number;
+    }) =>
+      withInlineErrors(() =>
+        api.translation.bulkRetryJobs({
+          ...(body?.scope ? { scope: body.scope } : {}),
+          ...(body?.jobIds
+            ? // eslint-disable-next-line camelcase -- transport name
+              { job_ids: body.jobIds }
+            : {}),
+          ...(body?.mode ? { mode: body.mode } : {}),
+          ...(body?.connectionId !== undefined
+            ? // eslint-disable-next-line camelcase -- transport name
+              { connection_id: body.connectionId }
+            : {}),
+          ...(body?.limit !== undefined ? { limit: body.limit } : {}),
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
 /**
  * Loads the state again and answers with it, for a form that replaces its
  * draft with what is saved now. It rejects when the load fails, so the form

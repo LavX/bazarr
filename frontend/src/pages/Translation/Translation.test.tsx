@@ -2688,4 +2688,87 @@ describe("Translation page, uninstalled engine deduplication and secret hint ref
     await user.click(screen.getByRole("button", { name: "Save back end" }));
     expect(await screen.findByText("Key ending 9zxy")).toBeVisible();
   });
+
+  it("retries and cancels waiting jobs in bulk from Activity", async () => {
+    const bulkCalls: { kind: string; body: unknown }[] = [];
+    state = {
+      enabled: true,
+      engine: 1,
+      fallback_engine: null,
+      capabilities: ["summary", "queue"],
+      instances: [engine()],
+    };
+    server.use(
+      http.get("/api/translation/queue", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: "101",
+              media_type: "movie",
+              media_id: 10,
+              media_title: "Stuck Movie 1",
+              source_language: "en",
+              target_language: "hu",
+              engine_instance_id: 1,
+              last_connection_id: 1,
+              can_retry: true,
+              status: "awaiting_retry",
+              queued_at: "2026-12-10T10:00:00Z",
+            },
+            {
+              job_id: "102",
+              media_type: "movie",
+              media_id: 11,
+              media_title: "Queued Movie 2",
+              source_language: "en",
+              target_language: "hu",
+              engine_instance_id: 1,
+              last_connection_id: null,
+              can_retry: true,
+              status: "queued",
+              queued_at: "2026-12-10T10:05:00Z",
+            },
+          ],
+          total: 2512,
+        }),
+      ),
+      http.post("/api/translation/jobs/bulk/retry", async ({ request }) => {
+        bulkCalls.push({ kind: "retry", body: await request.json() });
+        return HttpResponse.json(
+          { action: "queued", queued: 50, skipped: 0, remaining: 2461 },
+          { status: 202 },
+        );
+      }),
+      http.post("/api/translation/jobs/bulk/cancel", async ({ request }) => {
+        bulkCalls.push({ kind: "cancel", body: await request.json() });
+        return HttpResponse.json({
+          action: "cancelled",
+          cancelled: 2512,
+          skipped: 0,
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<TranslationView />);
+
+    expect(await screen.findByText("2,512 queued")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry waiting" }));
+    await waitFor(() =>
+      expect(bulkCalls).toContainEqual({
+        kind: "retry",
+        body: { scope: "awaiting_retry" },
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Cancel all waiting" }),
+    );
+    await waitFor(() =>
+      expect(bulkCalls).toContainEqual({
+        kind: "cancel",
+        body: { scope: "waiting" },
+      }),
+    );
+  });
 });
