@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Managed Services</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Managed Services</li>
+      </ol>
     </nav>
     <h1>Managed Services &amp; FlareSolverr <span class="badge-new" aria-label="New in v2.8">v2.8</span></h1>
 
@@ -118,36 +141,39 @@
 
       <h2 id="three-options">Three ways to run FlareSolverr</h2>
 
-      <table>
-        <thead>
-          <tr>
-            <th>Mode</th>
-            <th>Where it runs</th>
-            <th>Lifecycle</th>
-            <th>Prerequisites</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><strong>External URL</strong></td>
-            <td>Your own FlareSolverr container or host service</td>
-            <td>Always managed by you</td>
-            <td>Set URL in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (or <code>FLARESOLVERR_URL</code>); no Docker access needed</td>
-          </tr>
-          <tr>
-            <td><strong>Bazarr-managed container</strong></td>
-            <td>Isolated sibling container started by Bazarr+</td>
-            <td>Starts on demand, stops after 10 min idle</td>
-            <td>Install <strong>FlareSolverr</strong> from <a href="provider-hub.html">Plugin Hub</a> on Docker (bridge network, not host mode), <code>BAZARR_MANAGED_CONTAINERS=true</code>, Docker socket or socket proxy</td>
-          </tr>
-          <tr>
-            <td><strong>Native archive runtime</strong></td>
-            <td>Verified archive binary supervised locally</td>
-            <td>Starts on demand, stops after 10 min idle</td>
-            <td>Bare-metal Linux x86_64 (<code>xvfb</code> installed) or Windows x86_64; host runtime built in, requires an archive service package (official catalog currently ships the Docker OCI package only)</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="table-wrapper">
+        <table class="opts">
+          <caption class="sr-only">Three ways to run FlareSolverr with Bazarr+</caption>
+          <thead>
+            <tr>
+              <th scope="col">Mode</th>
+              <th scope="col">Where it runs</th>
+              <th scope="col">Lifecycle</th>
+              <th scope="col">Prerequisites</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>External URL</strong></td>
+              <td data-label="Where it runs">Your own FlareSolverr container or host service</td>
+              <td data-label="Lifecycle">Always managed by you</td>
+              <td data-label="Prerequisites">Set URL in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (or <code>FLARESOLVERR_URL</code>); no Docker access needed</td>
+            </tr>
+            <tr>
+              <td><strong>Bazarr-managed container</strong></td>
+              <td data-label="Where it runs">Isolated sibling container started by Bazarr+</td>
+              <td data-label="Lifecycle">Starts on demand, stops after 10 min idle</td>
+              <td data-label="Prerequisites">Install <strong>FlareSolverr</strong> from <a href="provider-hub.html">Plugin Hub</a> on Docker (bridge network, not host mode), <code>BAZARR_MANAGED_CONTAINERS=true</code>, Docker socket or socket proxy</td>
+            </tr>
+            <tr>
+              <td><strong>Native archive runtime</strong></td>
+              <td data-label="Where it runs">Verified archive binary supervised locally</td>
+              <td data-label="Lifecycle">Starts on demand, stops after 10 min idle</td>
+              <td data-label="Prerequisites">Bare-metal Linux x86_64 (<code>xvfb</code> installed) or Windows x86_64; host runtime built in, requires an archive service package (official catalog currently ships the Docker OCI package only)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <div class="note">
         <strong>Three-tier precedence rule:</strong> An individual provider's own <code>flaresolverr_url</code> setting always wins for that provider only. When it is blank, Bazarr+ checks the global <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (or <code>FLARESOLVERR_URL</code>) and uses that without starting a managed service. Only when both are unset does an eligible provider receive a managed FlareSolverr lease automatically.
@@ -173,9 +199,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">YAML (docker-compose.yml)</span>
-          <button class="copy" data-copy-from="compose-proxy-snippet" aria-label="Copy Docker Compose configuration with socket proxy">Copy</button>
+          <button type="button" class="copy" data-copy-from="compose-proxy-snippet" aria-label="Copy Docker Compose configuration with socket proxy">Copy</button>
         </div>
-        <pre id="compose-proxy-snippet"><code>services:
+        <pre id="compose-proxy-snippet" tabindex="0"><code>services:
   docker-socket-proxy:
     image: lscr.io/linuxserver/socket-proxy:latest
     container_name: bazarr-docker-proxy
@@ -237,9 +263,9 @@ networks:
       <div class="code">
         <div class="code-head">
           <span class="code-lang">YAML (docker-compose.yml)</span>
-          <button class="copy" data-copy-from="compose-direct-snippet" aria-label="Copy Docker Compose configuration with direct socket">Copy</button>
+          <button type="button" class="copy" data-copy-from="compose-direct-snippet" aria-label="Copy Docker Compose configuration with direct socket">Copy</button>
         </div>
-        <pre id="compose-direct-snippet"><code>  bazarr:
+        <pre id="compose-direct-snippet" tabindex="0"><code>  bazarr:
     image: ghcr.io/lavx/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
@@ -312,9 +338,9 @@ networks:
       <div class="code">
         <div class="code-head">
           <span class="code-lang">YAML (docker-compose.yml)</span>
-          <button class="copy" data-copy-from="compose-ai-harness-snippet" aria-label="Copy AI Harness Docker Compose configuration">Copy</button>
+          <button type="button" class="copy" data-copy-from="compose-ai-harness-snippet" aria-label="Copy AI Harness Docker Compose configuration">Copy</button>
         </div>
-        <pre id="compose-ai-harness-snippet"><code>services:
+        <pre id="compose-ai-harness-snippet" tabindex="0"><code>services:
   ai-harness:
     image: ghcr.io/lavx/bazarr-ai-harness:latest
     container_name: bazarr-ai-harness
@@ -350,9 +376,9 @@ networks:
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Bash (Docker host)</span>
-          <button class="copy" data-copy-from="nvidia-ctk-snippet" aria-label="Copy NVIDIA Container Toolkit configuration commands">Copy</button>
+          <button type="button" class="copy" data-copy-from="nvidia-ctk-snippet" aria-label="Copy NVIDIA Container Toolkit configuration commands">Copy</button>
         </div>
-        <pre id="nvidia-ctk-snippet"><code>sudo nvidia-ctk runtime configure --runtime=docker
+        <pre id="nvidia-ctk-snippet" tabindex="0"><code>sudo nvidia-ctk runtime configure --runtime=docker
 sudo systemctl restart docker</code></pre>
       </div>
       <ol start="3">
@@ -361,9 +387,9 @@ sudo systemctl restart docker</code></pre>
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Bash (Docker host)</span>
-          <button class="copy" data-copy-from="nvidia-verify-snippet" aria-label="Copy NVIDIA Docker verification commands">Copy</button>
+          <button type="button" class="copy" data-copy-from="nvidia-verify-snippet" aria-label="Copy NVIDIA Docker verification commands">Copy</button>
         </div>
-        <pre id="nvidia-verify-snippet"><code>docker info | grep -i -E "runtimes|nvidia"
+        <pre id="nvidia-verify-snippet" tabindex="0"><code>docker info | grep -i -E "runtimes|nvidia"
 docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code></pre>
       </div>
       <ol start="4">
@@ -378,9 +404,9 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code>
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Bash (Docker host)</span>
-          <button class="copy" data-copy-from="vulkan-dri-snippet" aria-label="Copy DRM render device check command">Copy</button>
+          <button type="button" class="copy" data-copy-from="vulkan-dri-snippet" aria-label="Copy DRM render device check command">Copy</button>
         </div>
-        <pre id="vulkan-dri-snippet"><code>ls -l /dev/dri</code></pre>
+        <pre id="vulkan-dri-snippet" tabindex="0"><code>ls -l /dev/dri</code></pre>
       </div>
       <ol start="2">
         <li>Open <strong>Settings &gt; WhisperAI</strong> in Bazarr+, choose <strong>Managed GPU Container</strong> and <strong>Whisper GPU (AMD / Intel Vulkan)</strong>, click <strong>Save</strong>, and click <strong>Pull and Start</strong> (or expand <strong>Host setup help</strong> inline to copy the <code>/dev/dri</code> check command). The initial image download is ~14.5 GB and streams live layer progress inline and in <strong>Jobs</strong>.</li>
@@ -391,9 +417,9 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code>
       <div class="code">
         <div class="code-head">
           <span class="code-lang">YAML (docker-compose.yml)</span>
-          <button class="copy" data-copy-from="compose-whisper-gpu-snippet" aria-label="Copy standalone Speaches CUDA Docker Compose configuration">Copy</button>
+          <button type="button" class="copy" data-copy-from="compose-whisper-gpu-snippet" aria-label="Copy standalone Speaches CUDA Docker Compose configuration">Copy</button>
         </div>
-        <pre id="compose-whisper-gpu-snippet"><code>services:
+        <pre id="compose-whisper-gpu-snippet" tabindex="0"><code>services:
   speaches:
     image: ghcr.io/speaches-ai/speaches:latest-cuda
     container_name: bazarr-speaches
@@ -455,7 +481,7 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code>
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Migration from Upstream</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Migration from Upstream</li>
+      </ol>
     </nav>
     <h1>Migration from Upstream</h1>
 
@@ -124,9 +147,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Shell</span>
-          <button class="copy" data-copy-from="migration-backup-code" aria-label="Copy backup commands">Copy</button>
+          <button type="button" class="copy" data-copy-from="migration-backup-code" aria-label="Copy backup commands">Copy</button>
         </div>
-        <pre id="migration-backup-code"><code>BACKUP=./config-backup-$(date +%Y%m%d-%H%M%S)
+        <pre id="migration-backup-code" tabindex="0"><code>BACKUP=./config-backup-$(date +%Y%m%d-%H%M%S)
 if [ -e "$BACKUP" ] || [ -e "$BACKUP.partial" ]; then
   echo "$BACKUP or $BACKUP.partial already exists, so nothing was stopped or copied"
 elif docker compose down; then
@@ -155,7 +178,7 @@ fi</code></pre>
             <div class="code-head">
               <span class="code-lang">Before → After</span>
             </div>
-            <pre><code># Before (upstream)
+            <pre tabindex="0"><code># Before (upstream)
 image: lscr.io/linuxserver/bazarr:latest
 # or
 image: ghcr.io/morpheus65535/bazarr:latest
@@ -169,9 +192,9 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
           <div class="code" style="margin-top: 12px;">
             <div class="code-head">
               <span class="code-lang">docker-compose.yml additions</span>
-              <button class="copy" data-copy-from="migration-scraper-code" aria-label="Copy companion services config">Copy</button>
+              <button type="button" class="copy" data-copy-from="migration-scraper-code" aria-label="Copy companion services config">Copy</button>
             </div>
-            <pre id="migration-scraper-code"><code># Add these services:
+            <pre id="migration-scraper-code" tabindex="0"><code># Add these services:
   # Recommended for OpenSubtitles.org and other Cloudflare-protected plugins. Set this
   # container's /v1 URL (http://flaresolverr:8191/v1) once under
   # Subtitle Hub > My Providers > FlareSolverr. With host networking use
@@ -196,9 +219,9 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
           <div class="code" style="margin-top: 12px;">
             <div class="code-head">
               <span class="code-lang">Shell</span>
-              <button class="copy" data-copy="docker compose up -d" aria-label="Copy start command">Copy</button>
+              <button type="button" class="copy" data-copy="docker compose up -d" aria-label="Copy start command">Copy</button>
             </div>
-            <pre><code>docker compose up -d</code></pre>
+            <pre tabindex="0"><code>docker compose up -d</code></pre>
           </div>
         </li>
       </ol>
@@ -246,9 +269,9 @@ image: ghcr.io/lavx/bazarr:latest</code></pre>
           <div class="code" style="margin-top: 12px;">
             <div class="code-head">
               <span class="code-lang">Shell</span>
-              <button class="copy" data-copy-from="migration-restore-code" aria-label="Copy restore commands">Copy</button>
+              <button type="button" class="copy" data-copy-from="migration-restore-code" aria-label="Copy restore commands">Copy</button>
             </div>
-            <pre id="migration-restore-code"><code>BACKUP=./config-backup-YYYYMMDD-HHMMSS   # your backup folder's exact name
+            <pre id="migration-restore-code" tabindex="0"><code>BACKUP=./config-backup-YYYYMMDD-HHMMSS   # your backup folder's exact name
 MOVED=./config-bazarr-plus-$(date +%Y%m%d-%H%M%S)
 if [ ! -d "$BACKUP" ]; then
   echo "No backup folder at $BACKUP"
@@ -311,7 +334,7 @@ fi</code></pre>
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

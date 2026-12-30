@@ -20,7 +20,18 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'Geist Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Segoe UI'), local('DejaVu Sans');
+  size-adjust: 100%;
+  ascent-override: 93%;
+  descent-override: 23%;
+  line-gap-override: 0%;
+}
+
 :root {
+  color-scheme: dark;
+
   /* --- brand, from theme.ts --- */
   --navy: #121125;
   --amber: #e68a00;
@@ -35,37 +46,24 @@
   --plane-3: #22223a;  /* a cel held closest to the reader */
 
   /* --- ink: three levels, and there is no fourth --- */
-  /* These were four. `--ink-faint` at 0.30 measured 2.52:1 on plane 0, 2.58:1
-     on plane 1, 2.61:1 on plane 2 and 2.59:1 on plane 3, against the 4.5:1
-     small text needs, and it reached every guide page because `.breadcrumb`
-     and `.guide-rail a` carry it. The alpha that would clear AA is 0.4634 on
-     plane 0 up to 0.4838 on plane 3, and a single value at 0.49 sits three
-     hundredths under `--ink-3` at 0.52: two levels that measure the same and
-     read the same. So the labels, captions and version markers it carried are
-     `--ink-3` now, which measures 4.97:1 at worst. The three glyph sites went
-     the same way rather than keeping a fainter value for non-text use: at
-     4.97:1 to 5.41:1 they clear the 3:1 non-text floor with room over, so a
-     fourth level bought nothing anywhere on the page. */
   --ink: #fff8e1;
-  --ink-2: rgba(255, 248, 225, 0.74);
-  --ink-3: rgba(255, 248, 225, 0.52);
+  --ink-2: rgba(255, 248, 225, 0.76);
+  --ink-3: rgba(255, 248, 225, 0.56);
 
   --hair: rgba(255, 248, 225, 0.10);
-  --hair-strong: rgba(255, 248, 225, 0.18);
+  --hair-strong: rgba(255, 248, 225, 0.20);
 
   --amber-wash: rgba(230, 138, 0, 0.13);
-  --amber-line: rgba(230, 138, 0, 0.38);
+  --amber-line: rgba(230, 138, 0, 0.42);
+
+  /* Scrollbar thumb clears WCAG 1.4.11 3:1 non-text contrast across all planes */
+  --scrollbar-thumb: rgba(255, 248, 225, 0.42);
+  --scrollbar-thumb-hover: rgba(255, 248, 225, 0.58);
+  --scrollbar-track: var(--plane-0);
 
   --radius: 6px;
-  /* Reading measure. NOT 68ch: the ch unit is the advance of the digit zero,
-     and Geist's zero is much wider than its average lowercase letter, so 68ch
-     of running prose measured 91 real characters. This value is calibrated
-     against rendered text to land at roughly 72, inside the 65 to 75 the eye
-     tracks without losing its place. */
   --measure: 54ch;
 
-  /* Depth is expressed as offset plus blur. A zero-offset halo is decoration,
-     not elevation, so there are none in this system. */
   --lift-1: 0 2px 8px rgba(6, 5, 14, 0.5);
   --lift-2: 0 8px 28px rgba(6, 5, 14, 0.55);
 
@@ -75,38 +73,66 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
-  /* every in-page anchor used to land underneath the sticky nav */
   scroll-padding-top: 92px;
   -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html:has(dialog.lightbox[open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
 }
 
 body {
   margin: 0;
   background: var(--plane-1);
   color: var(--ink);
-  font-family: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  font-size: 17px;
+  font-family: 'Geist Variable', 'Geist Fallback', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 1.0625rem;
+  font-size-adjust: from-font;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
+p, li, figcaption, .lede, .prose {
+  text-wrap: pretty;
+}
+
+/* Visually hidden helper (modern clip-path, no deprecated clip: rect) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------------------------------------------------------------------------
-   Browser surfaces. These ship with defaults that belong to no design system,
-   so they get themed like anything else that is visible.
+   Browser surfaces and scrollbars
    --------------------------------------------------------------------------- */
 ::selection { background: var(--amber); color: #1b1200; }
 ::-moz-selection { background: var(--amber); color: #1b1200; }
 
-* { scrollbar-color: rgba(255, 248, 225, 0.22) transparent; scrollbar-width: thin; }
-*::-webkit-scrollbar { width: 11px; height: 11px; }
-*::-webkit-scrollbar-track { background: transparent; }
-*::-webkit-scrollbar-thumb {
-  background: rgba(255, 248, 225, 0.18);
-  border-radius: 6px;
-  border: 3px solid var(--plane-1);
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
 }
-*::-webkit-scrollbar-thumb:hover { background: rgba(255, 248, 225, 0.30); }
+
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar { width: 11px; height: 11px; }
+  *::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 6px;
+    border: 3px solid var(--scrollbar-track);
+  }
+  *::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+}
 
 :focus-visible {
   outline: 2px solid var(--amber-bright);
@@ -116,7 +142,6 @@ body {
 
 input, textarea { caret-color: var(--amber-bright); }
 
-/* Data that is read as quantity gets real tabular figures. */
 .tnum, time, .metric { font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------------------
@@ -131,12 +156,8 @@ input, textarea { caret-color: var(--amber-bright); }
   transition: transform 0.16s var(--ease);
 }
 .skip:focus { transform: none; }
-/* the generic link hover must not repaint the skip link into 1.7:1 */
 .skip:hover, .skip:focus { color: #1b1200; }
 
-/* Anchors the pre-redesign page shipped. The sections were renamed; these keep
-   every indexed deep link and forum post landing where it used to. They occupy
-   no space and are not focusable. */
 .anchor-alias { display: block; height: 0; scroll-margin-top: 88px; }
 
 /* ---------------------------------------------------------------------------
@@ -147,7 +168,6 @@ input, textarea { caret-color: var(--amber-bright); }
 a { color: var(--amber-bright); text-decoration: none; }
 a:hover { color: var(--amber); }
 
-/* Prose links carry a non-colour cue: colour alone was 1.10:1 against body. */
 .prose a, .faq-answer a, .cell-plus a, footer a.inline {
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -159,17 +179,11 @@ a:hover { color: var(--amber); }
 /* --- nav ------------------------------------------------------------------ */
 .nav {
   position: sticky; top: 0; z-index: 40;
-  background: rgba(11, 10, 22, 0.82);
-  backdrop-filter: blur(14px) saturate(140%);
+  background: var(--plane-0);
   border-bottom: 1px solid var(--hair);
 }
 .nav .container { display: flex; align-items: center; justify-content: space-between; height: 68px; }
-/* The Bazarr+ lockup. Not a typographic approximation of it: the ratios below
-   are the ones the release-art painter uses (scripts/release/hero/src/brand.ts,
-   paintText), so the site header and the hero artwork sign the product the same
-   way. `+` is 0.72 of the title, weight 900, amber, nudged right by 0.035 and
-   up by 0.045 of the title size, measured from the cap line rather than the
-   baseline. Do not restyle these per surface. */
+.nav nav { scroll-target-group: auto; }
 .wordmark {
   --title: 1.22rem;
   display: inline-flex; align-items: center; gap: 10px;
@@ -178,37 +192,39 @@ a:hover { color: var(--amber); }
 }
 .wordmark img { display: block; width: 30px; height: 30px; }
 .wordmark b {
-  /* Raised plus, its top level with the top of the B. The login page and the
-     social preview card use the same numbers. */
   font-size: 0.68em; font-weight: 900; line-height: 0; color: var(--amber);
   position: relative; top: -0.5em; margin-left: 0.04em;
 }
 .nav ul { display: flex; gap: 28px; list-style: none; margin: 0; padding: 0; }
 .nav ul a { color: var(--ink-3); font-size: 0.94rem; }
 .nav ul a:hover { color: var(--ink); }
-.nav ul a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.nav ul a[aria-current="page"],
+.nav ul a[aria-current="location"],
+.nav ul a:target-current { color: var(--ink); font-weight: 600; }
+
+.nav-sep { padding-left: 28px; border-left: 1px solid var(--hair); }
 
 /* ---------------------------------------------------------------------------
-   THE HERO. Four planes, back to front:
-     1  plate      the picture, softened, receding
-     2  grade      the navy the whole site is graded into
-     3  canvas     p5 draws the drifting air between planes
-     4  cels       text, always nearest the reader, always sharp
+   THE HERO
    --------------------------------------------------------------------------- */
-.hero { position: relative; min-height: min(92svh, 900px); display: flex; align-items: stretch; overflow: hidden; }
+.hero {
+  position: relative;
+  min-height: calc(100svh - 68px);
+  max-height: calc(100svh - 68px);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+}
 
 .hero-planes { position: absolute; inset: 0; pointer-events: none; }
-
-/* The plate is the <picture> inside this element: a Remotion render, made in
-   this repo by scripts/release/hero/src/SiteHero.tsx. There is deliberately no
-   background-image here. An earlier pass painted a generated raster behind the
-   loop; it was invisible under the <img> and still cost every visitor the
-   download, so both the rule and the file are gone. */
 .plane-plate { position: absolute; inset: 0; overflow: hidden; }
+.plane-plate img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  filter: saturate(0.9);
+}
 
-/* The grade is what makes cream text legible over the picture. It has to stay
-   dense on the left, where the headline sits, and thin out fast on the right,
-   or it buries the one warm light the plate is built around. */
 .plane-grade {
   position: absolute; inset: 0;
   background:
@@ -216,13 +232,17 @@ a:hover { color: var(--amber); }
     linear-gradient(180deg, rgba(18,17,37,0.30), rgba(18,17,37,0.02) 42%, rgba(11,10,22,0.62));
 }
 
-.hero .container { position: relative; display: flex; flex-direction: column; justify-content: center; padding-top: 48px; padding-bottom: 48px; }
-@media (min-width: 901px) {
-  /* The lower band belongs to the cels, which are absolutely positioned
-     against this container. The reserve has to clear their real height, not
-     an assumed one line. */
-  .hero .container { padding-bottom: 268px; }
+.hero .container {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: 0 64px;
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: 0;
 }
+
+.hero-copy { display: flex; flex-direction: column; min-width: 0; }
 
 h1 {
   margin: 0;
@@ -249,7 +269,7 @@ h1 {
   border: 1px solid var(--amber);
   border-radius: var(--radius);
   padding: 13px 24px;
-  font: 500 1rem 'Geist Variable', sans-serif;
+  font: 500 1rem 'Geist Variable', 'Geist Fallback', sans-serif;
   cursor: pointer;
   box-shadow: var(--lift-1);
   transition: background 0.18s var(--ease), transform 0.18s var(--ease);
@@ -263,38 +283,56 @@ h1 {
   box-shadow: none;
 }
 .btn-quiet:hover { background: rgba(255,248,225,0.06); border-color: var(--hair-strong); color: var(--ink); transform: translateY(-1px); }
+.btn-quiet:active { transform: translateY(0); }
 
-/* --- the cels: the one component this world is built from ----------------- */
-/* In the flow by default, so on a phone the demonstration simply follows the
-   actions. Only when the viewport is tall and wide enough does it lift into
-   the plate's lower band, where subtitles actually sit on a screen. */
-/* Every cue occupies the same cell, so consecutive lines cross-fade in place
-   instead of the block growing a row per line of dialogue in the shot. */
+.hero-install {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 12px;
+  margin-top: 26px; padding: 8px 8px 8px 14px;
+  border: 1px solid var(--hair); border-radius: var(--radius);
+  background: rgba(11, 10, 22, 0.55);
+  max-width: 100%;
+}
+.hero-install code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.86rem; color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.stats { display: flex; flex-wrap: wrap; gap: 14px 40px; margin: 26px 0 0; align-self: flex-start; }
+.stats div { display: flex; flex-direction: column; gap: 2px; }
+.stats dt { font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.stats dd { margin: 0; font-size: 1.06rem; color: var(--ink-3); }
+.stats dd.live { color: var(--ink); }
+.stats dd a { color: inherit; }
+.stats dd time { color: var(--ink-3); font-size: 0.86rem; margin-left: 4px; }
+
+/* --- the screen & subtitle cels ------------------------------------------- */
+.hero-screen {
+  position: relative;
+  display: flex; flex-direction: column; justify-content: center; gap: 18px;
+  min-width: 0;
+}
+
 .cels {
-  display: grid; margin-top: 34px; pointer-events: none;
-  justify-items: start;
+  display: grid;
+  position: static;
+  margin: 0;
+  padding: 0;
+  min-height: 84px;
+  align-content: end;
+  justify-items: center;
+  pointer-events: none;
 }
 .cels > .cue { grid-area: 1 / 1; }
-@media (min-width: 901px) {
-  .cels {
-    position: absolute; left: 0; right: 0; bottom: 44px;
-    justify-items: center; margin-top: 0; padding: 0 24px;
-  }
-}
 
-/* A combined subtitle is one block, not two captions that happen to be near
-   each other, so the pair is set tight: the gap is smaller than the leading. */
 .cue {
   display: flex; flex-direction: column; gap: 2px;
-  align-items: inherit;
+  align-items: center;
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 0.42s var(--ease), transform 0.42s var(--ease);
 }
-@media (min-width: 901px) { .cue { align-items: center; } }
 .cue.is-on { opacity: 1; transform: none; }
-/* With no JavaScript nothing ever gets .is-on, so the first cue stands open
-   and the shot reads as a still frame with a subtitle on it. */
 html:not(.js) .cels > .cue:first-child { opacity: 1; transform: none; }
 
 .cel {
@@ -312,11 +350,73 @@ html:not(.js) .cels > .cue:first-child { opacity: 1; transform: none; }
 .cel.translated { color: var(--amber-bright); font-size: clamp(0.94rem, 1.5vw, 1.34rem); }
 .cel.is-off { display: none; }
 
+#track { display: block; width: 100%; height: clamp(150px, 19vh, 210px); }
+#track canvas { display: block; width: 100%; height: 100%; }
+
+.scrub {
+  position: static;
+  display: flex; align-items: center; gap: 10px;
+}
+.scrub .lane,
+.scrub .play-toggle {
+  flex: none;
+  background: transparent;
+  border: 1px solid var(--amber-line);
+  border-radius: 3px;
+  padding: 4px 9px;
+  font: 500 0.75rem/1.2 'Geist Variable', 'Geist Fallback', sans-serif;
+  letter-spacing: 0.08em;
+  color: var(--amber-bright);
+  cursor: pointer;
+  transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.12s var(--ease);
+}
+.scrub .lane[data-track="dialogue"],
+.scrub .play-toggle { border-color: var(--hair-strong); color: var(--ink); }
+.scrub .play-toggle.is-paused { border-color: var(--amber-line); color: var(--amber-bright); }
+.scrub .lane.off { border-color: var(--hair); color: var(--ink-3); }
+.scrub .lane:hover,
+.scrub .play-toggle:hover { border-color: var(--amber-bright); }
+.scrub .lane:active,
+.scrub .play-toggle:active { transform: translateY(1px); background: rgba(255, 248, 225, 0.08); }
+
+.scrub input[type="range"] {
+  flex: 1; min-width: 80px; height: 22px; margin: 0; background: transparent; cursor: grab;
+  -webkit-appearance: none; appearance: none;
+}
+.scrub input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px; background: var(--hair-strong); border-radius: 2px;
+}
+.scrub input[type="range"]::-moz-range-track {
+  height: 2px; background: var(--hair-strong); border-radius: 2px;
+}
+.scrub input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 4px; height: 18px; margin-top: -8px; border: 0; border-radius: 1px;
+  background: var(--amber-bright);
+}
+.scrub input[type="range"]::-moz-range-thumb {
+  width: 4px; height: 18px; border: 0; border-radius: 1px; background: var(--amber-bright);
+}
+.scrub output { font-size: 0.75rem; letter-spacing: 0.06em; color: var(--ink-2); }
+.hero.scrubbing { cursor: grabbing; }
+.hero.scrubbing .cel { transition-duration: 0.12s; }
+
+.screen-note {
+  margin: 4px 0 0; text-align: right;
+  font-size: 0.8rem; letter-spacing: normal;
+  color: var(--ink-3);
+}
+
 /* ---------------------------------------------------------------------------
    Sections
    --------------------------------------------------------------------------- */
 section { padding: 108px 0; position: relative; }
 section + section { border-top: 1px solid var(--hair); }
+
+main > section:not(.hero) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
 
 h2 {
   margin: 0 0 18px;
@@ -330,17 +430,18 @@ h2 {
 h3 {
   margin: 0 0 10px;
   font-size: 1.2rem; font-weight: 600; letter-spacing: -0.012em;
+  text-wrap: balance;
 }
 .lede { margin: 0 0 44px; max-width: var(--measure); color: var(--ink-2); font-size: 1.06rem; }
 .prose { max-width: var(--measure); color: var(--ink-2); }
 
-/* --- the layer stack: what the product actually does ---------------------- */
+/* --- the layer stack ------------------------------------------------------ */
 .layers { display: grid; gap: 1px; background: var(--hair); border: 1px solid var(--hair); border-radius: var(--radius); overflow: hidden; }
 .layer {
   display: grid;
   grid-template-columns: 168px 1fr;
   gap: 32px;
-  padding: 30px 30px;
+  padding: 30px;
   background: var(--plane-1);
   transition: background 0.3s var(--ease);
 }
@@ -352,13 +453,36 @@ h3 {
 }
 .layer h3 { margin-bottom: 6px; }
 .layer p { margin: 0; color: var(--ink-2); max-width: 62ch; }
-.layer p .term { color: var(--ink); border-bottom: 1px dotted var(--amber-line); cursor: help; }
+
+/* Accessible inline glossary disclosure + native Popover */
+button.term {
+  display: inline;
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted var(--amber-line);
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+button.term:hover { color: var(--amber-bright); border-bottom-color: var(--amber-bright); }
+button.term:active { color: var(--amber); }
+
+.term-tip {
+  max-width: min(36ch, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius);
+  background: var(--plane-3);
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  box-shadow: var(--lift-2);
+}
+.term-tip::backdrop { background: rgba(6, 5, 14, 0.45); }
 
 /* --- the two ways to run it ----------------------------------------------- */
-/* Two panels rather than one paragraph with a clause in it. The release changed
-   what the product is, so a reader who only skims has to be able to see that
-   there are two answers now, not one answer with an exception. The amber border
-   and label mark the one that is new; it is the only thing on the page that moved. */
 .paths {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px;
   background: var(--hair); border: 1px solid var(--hair);
@@ -375,19 +499,13 @@ h3 {
 .path p { margin: 0; color: var(--ink-2); }
 .path p + p { margin-top: 13px; }
 
-/* --- what it connects to --------------------------------------------------- */
-/* The seven applications are not interchangeable: three say what media exists,
-   four are told when a subtitle lands. A grid of logos would flatten that, and a
-   reader who cannot see the split configures one of them as the other. */
+/* --- what it connects to -------------------------------------------------- */
 .wiring {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px;
   background: var(--hair); border: 1px solid var(--hair);
   border-radius: var(--radius); overflow: hidden; margin-bottom: 30px;
 }
 .wire { padding: 30px; background: var(--plane-1); }
-/* Same value as the eyebrow labels in the layer stack above, deliberately.
-   They used to differ, and the difference was a fainter ink that measured
-   2.6:1, which is why these two never used it. */
 .wire-role {
   font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--ink-3); margin-bottom: 14px;
@@ -413,11 +531,9 @@ h3 {
   transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
 }
 .shot button:hover { border-color: var(--hair-strong); transform: translateY(-2px); }
+.shot button:active { transform: translateY(0); }
 .shot img { display: block; width: 100%; height: auto; }
 .shot figcaption { color: var(--ink-2); font-size: 0.94rem; max-width: 52ch; }
-/* Each caption names a feature that has a guide, so the caption is the way in.
-   Set as a trailing link rather than an inline one: the sentence stays a
-   sentence and the route stays obviously separate from it. */
 .shot figcaption a {
   display: inline-block; margin-top: 6px;
   color: var(--amber); font-size: 0.88rem;
@@ -425,8 +541,8 @@ h3 {
 .shot figcaption a::after { content: " \2192"; }
 .shot figcaption a:hover { color: var(--amber-bright); }
 
-/* --- comparison ----------------------------------------------------------- */
-.cluster { margin-top: 46px; }
+/* --- comparison & responsive tables --------------------------------------- */
+.cluster { margin-top: 46px; container-type: inline-size; }
 .cluster > h3 {
   font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--ink-3); font-weight: 500;
@@ -446,19 +562,52 @@ h3 {
 .mark.yes { color: var(--amber); }
 .since { font-size: 0.72rem; color: var(--ink-3); letter-spacing: 0.06em; margin-left: 6px; white-space: nowrap; }
 
+.table-wrapper {
+  width: 100%;
+  container-type: inline-size;
+  margin: 22px 0;
+}
+.table-wrapper table { margin: 0; }
+
+@container (max-width: 640px) {
+  .cmp, .cmp tbody, .cmp tr, .cmp td { display: block; width: 100%; }
+  .cmp thead {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .cmp tr { padding: 18px 0; border-bottom: 1px solid var(--hair); }
+  .cmp td { border: 0; padding: 0; }
+  .cmp .feature { font-size: 1.06rem; margin-bottom: 8px; width: auto; }
+  .cmp .up { font-size: 0.88rem; color: var(--ink-3); margin-bottom: 6px; width: auto; }
+  .cmp .up::before { content: 'Upstream: '; font-weight: 500; }
+  .cmp .plus { color: var(--ink-2); }
+  .cmp .plus::before { content: 'Bazarr+: '; color: var(--amber-bright); font-weight: 500; }
+
+  .content .opts, .content .opts tbody, .content .opts tr, .content .opts td,
+  .opts, .opts tbody, .opts tr, .opts td { display: block; width: 100%; }
+  .opts thead {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .content .opts tr, .opts tr { padding: 16px 0; border-bottom: 1px solid var(--hair); }
+  .content .opts td, .opts td { border: 0; padding: 4px 0; }
+  .content .opts td:first-child, .opts td:first-child { font-size: 1.02rem; color: var(--ink); padding-top: 0; padding-bottom: 6px; }
+  .opts td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+}
+
 /* --- code ----------------------------------------------------------------- */
 .code { border: 1px solid var(--hair); border-radius: var(--radius); overflow: hidden; background: var(--plane-0); margin: 22px 0; }
 .code-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--hair); background: var(--plane-2); }
-/* The label in a code block header is usually a filename, so it renders as
-   written. This rule used to uppercase it, which turned docker-compose.yml
-   into DOCKER-COMPOSE.YML, a path that does not exist on a case-sensitive
-   filesystem. It also outranked .code-lang, so styling .code-lang alone did
-   not fix it. */
 .code-head span {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 0.78rem; letter-spacing: 0; color: var(--ink-3);
 }
-.code pre { margin: 0; padding: 18px; overflow-x: auto; }
+.code pre { margin: 0; padding: 18px; overflow-x: auto; overscroll-behavior-x: contain; }
+.code pre:focus-visible { outline: 2px solid var(--amber-bright); outline-offset: -2px; }
 .code code {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   font-size: 0.86rem; line-height: 1.7; color: var(--ink-2);
@@ -468,49 +617,36 @@ code.inline {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 0.88em; background: rgba(255,248,225,0.07);
   padding: 2px 6px; border-radius: 4px; color: var(--ink);
-  /* long URLs used to overflow the viewport with no way to pan to them */
   overflow-wrap: anywhere;
 }
 .copy {
   background: transparent; border: 1px solid var(--hair-strong); color: var(--ink-2);
-  border-radius: 4px; padding: 5px 12px; font: 500 0.78rem 'Geist Variable', sans-serif; cursor: pointer;
-  transition: border-color 0.18s var(--ease), color 0.18s var(--ease);
+  border-radius: 4px; padding: 5px 12px; font: 500 0.78rem 'Geist Variable', 'Geist Fallback', sans-serif; cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease), transform 0.12s var(--ease);
 }
 .copy:hover { border-color: var(--amber-line); color: var(--ink); }
+.copy:active { transform: translateY(1px); background: rgba(255, 248, 225, 0.08); }
 .copy.ok { border-color: var(--amber-line); color: var(--amber-bright); }
 .copy.fail { border-color: #c94a4a; color: #ff9d9d; }
 
-/* --- faq ------------------------------------------------------------------ */
+/* --- faq (native details/summary for built-in Find-in-Page) --------------- */
 .faq { border-top: 1px solid var(--hair); }
 .faq-item { border-bottom: 1px solid var(--hair); }
 .faq-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 20px;
   background: none; border: 0; color: var(--ink);
   padding: 22px 0; text-align: left; cursor: pointer;
-  font: 500 1.06rem 'Geist Variable', sans-serif;
+  font: 500 1.06rem 'Geist Variable', 'Geist Fallback', sans-serif;
+  list-style: none;
 }
+.faq-trigger::-webkit-details-marker { display: none; }
 .faq-trigger:hover { color: var(--amber-bright); }
 .faq-trigger svg { flex: none; width: 18px; height: 18px; color: var(--ink-3); transition: transform 0.3s var(--ease), color 0.3s var(--ease); }
-.faq-item.open .faq-trigger svg { transform: rotate(180deg); color: var(--amber); }
+.faq-item[open] > .faq-trigger svg { transform: rotate(180deg); color: var(--amber); }
 
-/* Animating to intrinsic height, so an open answer cannot be clipped by a
-   resize or a rotation the way a measured max-height was. */
-.faq-answer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.34s var(--ease); }
-.faq-item.open .faq-answer { grid-template-rows: 1fr; }
-.faq-answer > div { overflow: hidden; visibility: hidden; }
-.faq-item.open .faq-answer > div { visibility: visible; }
 .faq-answer p { margin: 0 0 22px; max-width: var(--measure); color: var(--ink-2); }
 
 /* --- roadmap -------------------------------------------------------------- */
-/* ---------------------------------------------------------------------------
-   THE ROADMAP, as three receding planes.
-
-   This is the hero's own grammar turned into information: what has shipped is
-   nearest and lit, what is coming is mid-ground, and the major version is far
-   enough back that it reads as far without a date having to say so. Distance
-   is carried by rule weight, marker and text value, the way the hero carries
-   it by blur and rate.
-   --------------------------------------------------------------------------- */
 .horizon {
   list-style: none; margin: 36px 0 0; padding: 0;
   max-width: var(--measure);
@@ -536,14 +672,12 @@ code.inline {
 .horizon ul li { color: var(--ink-2); }
 .horizon strong { color: var(--ink); font-weight: 600; }
 
-/* near: shipped, and the only plane the amber reaches */
 .horizon > .near { border-left-color: var(--amber-line); }
 .horizon > .near::before { background: var(--amber); }
 
 .horizon > .mid { border-left-color: var(--hair-strong); }
 .horizon > .mid::before { background: var(--ink-3); }
 
-/* far: still legible, deliberately not competing with the near planes */
 .horizon > .far::before { background: var(--ink-3); }
 .horizon > .far h3 { color: var(--ink-2); }
 .horizon > .far p { color: var(--ink-3); }
@@ -556,22 +690,29 @@ footer { padding: 54px 0 68px; border-top: 1px solid var(--hair); color: var(--i
 footer .container { display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: baseline; justify-content: space-between; }
 footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; margin: 0; padding: 0; }
 
-/* --- lightbox ------------------------------------------------------------- */
-.lightbox {
-  position: fixed; inset: 0; z-index: 60;
-  display: none; flex-direction: column;
-  /* Opaque, not 0.94. Six percent of cream type on a near-black page still
-     ghosts through legibly on a dark screen, and a half-visible page behind a
-     screenshot reads as a rendering fault rather than as a dialog. */
+/* --- lightbox (native <dialog closedby="any">) ---------------------------- */
+dialog.lightbox {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  color: var(--ink);
   background: #06050e;
   padding: 20px;
+  overscroll-behavior: contain;
 }
-/* `display: none` rather than opacity, so nothing inside can hold focus while
-   the dialog is closed. */
-.lightbox[open] { display: flex; }
+dialog.lightbox[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.lightbox::backdrop {
+  background: #06050e;
+}
 
-/* The scroll container. It only ever scrolls while zoomed; at fit size the
-   image is centred in it. */
 .lightbox-stage {
   flex: 1; min-height: 0;
   display: flex; align-items: center; justify-content: center;
@@ -583,9 +724,6 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   border-radius: var(--radius); box-shadow: var(--lift-2);
   cursor: zoom-in;
 }
-/* Zoomed: the image renders at its own width and the stage pans. This is the
-   whole point on a phone, where a 1920px wide UI capture fitted to a 414px
-   viewport is far too small to read. */
 .lightbox.zoomed img {
   max-width: none; max-height: none;
   width: auto; height: auto;
@@ -601,209 +739,21 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .lightbox-caption {
   flex: 1; min-width: 0;
   color: var(--ink-3); font-size: 0.84rem; line-height: 1.45;
+  margin: 0;
 }
 .lightbox-zoom, .lightbox-close {
   flex: none;
   background: var(--plane-1); border: 1px solid var(--hair-strong); color: var(--ink);
-  border-radius: 4px; height: 40px; cursor: pointer; font: 500 0.86rem 'Geist Variable', sans-serif;
+  border-radius: 4px; height: 40px; cursor: pointer; font: 500 0.86rem 'Geist Variable', 'Geist Fallback', sans-serif;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.12s var(--ease);
 }
 .lightbox-zoom { padding: 0 14px; }
 .lightbox-close { width: 40px; font-size: 1.2rem; line-height: 1; }
 .lightbox-zoom:hover, .lightbox-close:hover { border-color: var(--amber-line); color: var(--amber-bright); }
-
-@media (max-width: 600px) {
-  .lightbox { padding: 12px; }
-  /* The caption is hidden rather than wrapped: on a phone the vertical space
-     it would take is the space the picture needs. The same words remain on the
-     image's alt attribute, so nothing is lost to a screen reader. */
-  .lightbox-caption { display: none; }
-  .lightbox-bar { justify-content: flex-end; }
-}
-
-/* ---------------------------------------------------------------------------
-   Reveal. One authored moment, not an entrance on every section: content is
-   visible by default and only lifts if the browser can animate it.
-   --------------------------------------------------------------------------- */
-@media (prefers-reduced-motion: no-preference) {
-  /* Scoped to html.js on purpose. Only site.js ever adds .seen, so an
-     unconditional opacity:0 here left the entire page below the hero invisible
-     whenever JavaScript was off, blocked, or failed to load: the feature
-     explanation, screenshots, install instructions, FAQ and roadmap, all of it.
-     The marker is set inline before first paint, so there is no flash, and the
-     inline snippet drops it again if site.js never arrives. */
-  html.js .reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.7s var(--ease), transform 0.7s var(--ease); }
-  html.js .reveal.seen { opacity: 1; transform: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
-  /* state changes must survive: these are the elements motion would strand */
-  .reveal, .cel { opacity: 1 !important; transform: none !important; filter: none !important; }
-  .faq-answer { transition: none; }
-}
-
-@media (forced-colors: active) {
-  .plane-plate, .plane-grade, #hero-canvas { display: none; }
-  .cel { background: Canvas; }
-}
-
-/* ---------------------------------------------------------------------------
-   Narrow viewports
-   --------------------------------------------------------------------------- */
-@media (max-width: 900px) {
-  .shots { grid-template-columns: 1fr; }
-  .paths, .wiring { grid-template-columns: 1fr; }
-  .layer { grid-template-columns: 1fr; gap: 10px; padding: 24px; }
-  .layer-name { padding-top: 0; }
-}
-
-@media (max-width: 720px) {
-  body { font-size: 16px; }
-  .container { padding: 0 20px; }
-  section { padding: 76px 0; }
-  .path, .wire { padding: 24px; }
-  .nav ul { gap: 18px; }
-  .nav ul a { font-size: 0.86rem; white-space: nowrap; }
-
-  /* The comparison table stops being a table below 720px. Its third column
-     used to sit off-screen behind a horizontal scroll, which rendered the
-     product's strongest proof as a list of things it cannot do. */
-  .cmp, .cmp tbody, .cmp tr, .cmp td { display: block; width: 100%; }
-  .cmp thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .cmp tr { padding: 18px 0; border-bottom: 1px solid var(--hair); }
-  .cmp td { border: 0; padding: 0; }
-  .cmp .feature { font-size: 1.06rem; margin-bottom: 8px; width: auto; }
-  .cmp .up { font-size: 0.86rem; color: var(--ink-3); margin-bottom: 6px; width: auto; }
-  .cmp .up::before { content: 'Upstream: '; }
-  .cmp .plus { color: var(--ink-2); }
-
-  /* The routing table stops being a table below 720px, for the same reason the
-     comparison table does: three columns of prose squeezed into a phone width is
-     unreadable even when nothing overflows. Each row becomes the option name, then
-     what it does, then the version it needs, labelled so the numbers keep meaning. */
-  .opts, .opts tbody, .opts tr, .opts td { display: block; width: 100%; }
-  .opts thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .opts tr { padding: 16px 0; border-bottom: 1px solid var(--hair); }
-  .opts td { border: 0; padding: 0; }
-  .opts td:first-child { font-size: 1.02rem; margin-bottom: 6px; }
-  .opts td:last-child { font-size: 0.86rem; color: var(--ink-3); margin-top: 6px; }
-  .opts td:last-child::before { content: 'Needs AI Subtitle Translator '; }
-}
-
-/* Below 600px only the three destinations survive. The in-page anchors are
-   reachable by scrolling the page itself, which beats a nav that wraps into
-   the wordmark or hides itself behind an undiscoverable side-scroll. */
-/* The nav carries the page's own structure, which is more links than fit at
-   every width. They drop in the order a visitor can most afford to lose them:
-   first the evaluate-and-decide sections (screenshots, FAQ, roadmap), which
-   the page itself still scrolls to, then the remaining in-page anchors. What
-   never drops is Install, Guides, GitHub and Discord: arriving, learning, the
-   source, and getting help. */
-@media (max-width: 1080px) {
-  .nav-deep { display: none; }
-}
-@media (max-width: 600px) {
-  .nav-inpage { display: none; }
-  .nav .container { height: 60px; }
-}
-
-/* Below about 520px the five permanent links (Install, Guides, Plugins, GitHub,
-   Discord) plus the wordmark do not fit one row on phones without pushing past
-   the viewport edge. GitHub and Discord fold away first because the footer
-   carries both on every page; Install, Guides and Plugins stay on one row. */
-@media (max-width: 520px) {
-  .nav .nav-offsite { display: none; }   /* header only: the footer keeps both */
-  .nav-sep { padding-left: 0; border-left: 0; }
-  .nav ul { gap: 18px; }
-}
-@media (max-width: 380px) {
-  .nav ul { gap: 14px; }
-  .container { padding-left: 16px; padding-right: 16px; }
-}
-
-/* Everything before this point is a place on this site; everything after it
-   leaves. The rule says so without needing a word. */
-.nav-sep { padding-left: 28px; border-left: 1px solid var(--hair); }
-@media (max-width: 600px) { .nav-sep { padding-left: 0; border-left: 0; } }
-
-@media (max-width: 420px) {
-  .hero-actions { gap: 14px; }
-  .btn { width: 100%; justify-content: center; }
-  .cel { font-size: 1rem; }
-  .cel.translated { font-size: 0.94rem; }
-}
-
-/* ---------------------------------------------------------------------------
-   Hero controls, live numbers, and the install line.
-   Added after the first build round: the hero became something you operate.
-   --------------------------------------------------------------------------- */
-
-.hero-install {
-  display: inline-flex; align-self: flex-start; align-items: center; gap: 12px;
-  margin-top: 26px; padding: 8px 8px 8px 14px;
-  border: 1px solid var(--hair); border-radius: var(--radius);
-  background: rgba(11, 10, 22, 0.55);
-  max-width: 100%;
-}
-.hero-install code {
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.86rem; color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
-/* Live figures only. An em dash means the number did not load, which is the
-   honest state; it is never replaced with an approximation. */
-.stats { display: flex; flex-wrap: wrap; gap: 14px 40px; margin: 26px 0 0; align-self: flex-start; }
-.stats div { display: flex; flex-direction: column; gap: 2px; }
-.stats dt { font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
-.stats dd { margin: 0; font-size: 1.06rem; color: var(--ink-3); }
-.stats dd.live { color: var(--ink); }
-.stats dd a { color: inherit; }
-.stats dd time { color: var(--ink-3); font-size: 0.86rem; margin-left: 4px; }
-
-/* The playhead. A real range input, so it is keyboard operable for free. */
-.scrub {
-  position: absolute; left: 32px; right: 32px; bottom: 26px;
-  display: flex; align-items: center; gap: 16px;
-}
-.scrub input[type="range"] {
-  flex: 1; height: 22px; margin: 0; background: transparent; cursor: grab;
-  -webkit-appearance: none; appearance: none;
-}
-.scrub input[type="range"]::-webkit-slider-runnable-track {
-  height: 2px; background: var(--hair-strong); border-radius: 2px;
-}
-.scrub input[type="range"]::-moz-range-track {
-  height: 2px; background: var(--hair-strong); border-radius: 2px;
-}
-.scrub input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none;
-  width: 3px; height: 18px; margin-top: -8px; border: 0; border-radius: 1px;
-  background: var(--amber-bright);
-}
-.scrub input[type="range"]::-moz-range-thumb {
-  width: 3px; height: 18px; border: 0; border-radius: 1px; background: var(--amber-bright);
-}
-/* The readout sits over the plate, not over a plane: the grade is thin on this
-   side of the hero, so --ink-3 cleared only 4.18:1 against the lightest frame
-   the loop plays. It is a value rather than a label, so it takes --ink-2, which
-   is the ink the rest of the hero's content uses. */
-.scrub output { font-size: 0.72rem; letter-spacing: 0.08em; color: var(--ink-2); }
-.hero.scrubbing { cursor: grabbing; }
-.hero.scrubbing .cel { transition-duration: 0.12s; }
-
-@media (max-width: 900px) {
-  .scrub { position: static; margin-top: 18px; }
-}
+.lightbox-zoom:active, .lightbox-close:active { transform: translateY(1px); }
 
 /* ===========================================================================
-   Guides (Read mode).
-
-   Same world, different job. The plate belongs to the landing page; a guide
-   gets the grade only, because a reader who came to execute a command should
-   not have to read over a picture. What carries the world here is the ink, the
-   cel-flat panels, the amber-means-one-thing rule, and the depth key, which
-   becomes the table of contents these pages never had.
+   Guides (Read mode) & Plugins
    =========================================================================== */
 .guide-page { padding: 0 0 96px; }
 .guide-page > .container {
@@ -818,17 +768,20 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   padding: 26px 0 0;
   font-size: 0.86rem; color: var(--ink-3);
 }
+.breadcrumb ol {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  list-style: none; margin: 0; padding: 0;
+}
+.breadcrumb li { display: inline-flex; align-items: baseline; }
 .breadcrumb a { color: var(--ink-3); }
 .breadcrumb a:hover { color: var(--ink); }
-.breadcrumb .sep { margin: 0 8px; opacity: 0.5; }
+.breadcrumb [aria-current="page"] { color: var(--ink-2); }
+.breadcrumb .sep { margin: 0 8px; opacity: 0.6; }
 
 .guide-page h1 {
   grid-column: 1 / -1;
   margin: 14px 0 34px;
   font-size: clamp(2rem, 3.6vw, 2.9rem);
-  /* the rule is the page's top edge, so it spans the grid rather than the
-     title's own text box. The global h1 caps at 19ch for the hero headline,
-     which would otherwise cut this rule off mid-page. */
   width: 100%; max-width: none;
   padding-bottom: 26px;
   border-bottom: 1px solid var(--hair);
@@ -839,12 +792,8 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   grid-column: 2; grid-row: 3;
   position: sticky; top: 96px;
   display: flex; flex-direction: column; gap: 10px;
-  /* Sentence case, deliberately. This rail is built from the page's own h2
-     text, which is sentences up to 40 characters, not micro-labels. Set in
-     tracked uppercase they lost the ascenders and descenders the eye reads
-     word shapes by, in the one component whose entire job is being scanned.
-     The uppercase came from the hero depth key, which no longer exists. */
-  font-size: 0.76rem; letter-spacing: 0; line-height: 1.35;
+  font-size: 0.78rem; letter-spacing: 0; line-height: 1.35;
+  scroll-target-group: auto;
 }
 .guide-rail:empty { display: none; }
 .guide-rail a {
@@ -859,17 +808,19 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   transition: transform 0.3s var(--ease), background 0.3s var(--ease);
 }
 .guide-rail a:hover { color: var(--ink-2); }
-.guide-rail a.here { color: var(--amber-bright); }
-.guide-rail a.here::before { transform: none; background: var(--amber-bright); }
+.guide-rail a.here,
+.guide-rail a[aria-current="location"],
+.guide-rail a:target-current { color: var(--amber-bright); }
+.guide-rail a.here::before,
+.guide-rail a[aria-current="location"]::before,
+.guide-rail a:target-current::before { transform: none; background: var(--amber-bright); }
 
 /* --- prose ---------------------------------------------------------------- */
-/* Text keeps its reading measure while tables use the whole column. The measure
-   is registered as a length so it resolves once here, at this font size, and
-   not again in every child that sets its own. */
 @property --text-col { syntax: "<length>"; inherits: true; initial-value: 592px; }
 .content { --text-col: var(--measure); grid-column: 1; grid-row: 3; min-width: 0; }
 .content > * { max-width: var(--text-col); }
-.content > .table-wrap { max-width: none; }
+.content > .table-wrap,
+.content > .table-wrapper { max-width: none; }
 .content > h2:first-child { margin-top: 0; }
 .content h2 {
   margin: 56px 0 16px;
@@ -888,17 +839,16 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .content table { width: 100%; border-collapse: collapse; margin: 22px 0; font-size: 0.94rem; }
 .content th, .content td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--hair); vertical-align: top; }
 .content th { color: var(--ink-3); font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; }
+.content code { overflow-wrap: anywhere; }
+.content pre code { overflow-wrap: normal; }
 
-/* Sentence case: these are captions naming what is in the picture, up to 49
-   characters, not micro-labels. Uppercase flattened the proper nouns that make
-   them scannable in the first place. */
 .shot-label {
   font-size: 0.76rem; letter-spacing: 0.01em;
   color: var(--ink-3); margin-bottom: 8px;
 }
 .screenshot-frame { border: 1px solid var(--hair); border-radius: var(--radius); padding: 12px; background: var(--plane-2); }
 
-/* Numbered steps: the best-chunked thing on the old site, kept. */
+/* Numbered steps: empty alt text on counter so screen readers do not double-read */
 .steps { counter-reset: step; list-style: none; padding: 0; margin: 24px 0; }
 .steps > li {
   counter-increment: step;
@@ -906,6 +856,7 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 }
 .steps > li::before {
   content: counter(step);
+  content: counter(step) / "";
   position: absolute; left: 0; top: 1px;
   width: 26px; height: 26px; border-radius: 50%;
   display: grid; place-items: center;
@@ -913,8 +864,6 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   color: var(--amber-bright); font-size: 0.78rem; font-variant-numeric: tabular-nums;
 }
 
-/* Callouts. The old ones used a 3px amber left border; a 1px rule plus a tint
-   carries the same signal without the costume. */
 .note {
   margin: 24px 0; padding: 18px 20px;
   border: 1px solid var(--hair); border-radius: var(--radius);
@@ -924,9 +873,6 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .note-warning { border-color: var(--amber-line); background: rgba(230, 138, 0, 0.07); }
 .note-warning strong { color: var(--amber-bright); }
 
-/* Never uppercase this one. It carries filenames, and a path is case
-   sensitive: text-transform rendered docker-compose.yml as DOCKER-COMPOSE.YML,
-   which is a different file to anything that reads it literally. */
 .code-lang {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 0.76rem; letter-spacing: 0; color: var(--ink-3);
@@ -937,13 +883,7 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   margin-left: 6px; white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------------------
-   THE GUIDE INDEX
-
-   An index is not an article, so it does not get the article's two-column
-   shell. Without this the card list auto-placed into the 208px rail track and
-   every card rendered one word per line.
-   --------------------------------------------------------------------------- */
+/* --- guide index ---------------------------------------------------------- */
 .guide-index > .container { grid-template-columns: minmax(0, 1fr); }
 .guide-intro {
   grid-column: 1 / -1;
@@ -952,8 +892,6 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   color: var(--ink-2); font-size: 1.06rem;
 }
 
-/* A real path, not seven equal choices: the first card is the way in and takes
-   the full width, the rest pair off behind it. */
 .guide-grid {
   grid-column: 1 / -1;
   display: grid; gap: 14px; margin-top: 0;
@@ -968,11 +906,11 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   padding: 22px 24px;
   border: 1px solid var(--hair); border-radius: var(--radius);
   background: var(--plane-1);
-  /* the card is an <a>, so everything inside it would inherit link amber */
   color: var(--ink);
   transition: border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.2s var(--ease);
 }
 .guide-card:hover { border-color: var(--amber-line); background: var(--plane-2); transform: translateY(-1px); }
+.guide-card:active { transform: translateY(0); }
 .guide-card h2, .guide-card h3 { margin: 0 0 6px; font-size: 1.2rem; color: var(--ink); }
 .guide-card p { margin: 0; color: var(--ink-2); font-size: 0.94rem; }
 
@@ -990,135 +928,7 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
 .guide-card:hover .guide-card-arrow { color: var(--amber-bright); }
 .guide-card-title .badge-new { margin-left: 0; }
 
-@media (max-width: 1080px) {
-  .guide-page > .container { grid-template-columns: minmax(0, 1fr); }
-  .guide-rail {
-    grid-column: 1; grid-row: auto; position: static;
-    flex-direction: row; flex-wrap: wrap; gap: 10px 20px;
-    padding-bottom: 26px; margin-bottom: 8px;
-    border-bottom: 1px solid var(--hair);
-  }
-  .guide-rail a::before { display: none; }
-  .content { grid-row: auto; }
-}
-
-/* Structural rather than selector-guessing: any inline code may wrap anywhere,
-   and only a <pre> keeps its lines intact and scrolls instead. */
-.content code { overflow-wrap: anywhere; }
-.content pre code { overflow-wrap: normal; }
-
-/* ===========================================================================
-   Hero, second pass.
-
-   It now fits the viewport exactly and uses both halves: the claim on the
-   left, and on the right the screen area, where the subtitles actually live.
-   The background is a seamless Remotion loop; the right-hand track is p5 and
-   answers the playhead.
-   =========================================================================== */
-.hero {
-  min-height: calc(100svh - 68px);
-  max-height: calc(100svh - 68px);
-  overflow: hidden;
-  /* A full-bleed hero is not a section with a rhythm above and below it. The
-     generic section padding was eating 216px of a 628px box here, which is
-     what pushed the stats row off the bottom of a laptop viewport. */
-  padding-top: 0; padding-bottom: 0;
-  /* Centre the block itself rather than stretching it and centring inside:
-     the two columns are different heights, and only this keeps the shorter
-     one optically level with the taller one on every viewport. */
-  align-items: center;
-}
-.hero .container {
-  display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
-  gap: 0 64px;
-  align-items: center;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-/* the earlier single-column reserve is no longer how this hero is built */
-@media (min-width: 901px) { .hero .container { padding-bottom: 0; } }
-
-.hero-copy { display: flex; flex-direction: column; min-width: 0; }
-
-.plane-plate img {
-  width: 100%; height: 100%; object-fit: cover; display: block;
-  /* the loop is graded warm; the page is graded navy */
-  filter: saturate(0.9);
-}
-
-/* --- the screen ----------------------------------------------------------- */
-.hero-screen {
-  position: relative;
-  display: flex; flex-direction: column; justify-content: center; gap: 18px;
-  min-width: 0;
-}
-
-/* The cue block sits at the bottom of a fixed reserve, so a line appearing or
-   leaving never moves the track underneath it. */
-.cels {
-  position: static; margin: 0; padding: 0;
-  min-height: 84px;
-  align-content: end; justify-items: center;
-}
-@media (min-width: 901px) {
-  .cels { position: static; margin: 0; padding: 0; justify-items: center; }
-}
-
-#track { display: block; width: 100%; height: auto; }
-
-.hero-screen .scrub { position: static; }
-.screen-note {
-  margin: 10px 0 0; text-align: right;
-  /* a sentence, not a label: it gets readable size and normal tracking */
-  font-size: 0.8rem; letter-spacing: normal;
-  color: var(--ink-3);
-}
-@media (max-width: 900px) { .screen-note { text-align: left; } }
-
-@media (max-width: 900px) {
-  .hero { min-height: auto; max-height: none; }
-  .hero .container {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 40px;
-    padding-top: 56px; padding-bottom: 64px;
-  }
-}
-
-
-
-
-/* The track needs real height: it is a wrapper now, and p5 fills it. */
-#track { width: 100%; height: clamp(150px, 19vh, 210px); }
-#track canvas { display: block; width: 100% !important; height: 100% !important; }
-
-
-/* The lane legend. It replaces a three-row control panel that explained itself
-   with a hint line: two letters beside the track say the same thing, and each
-   one is the switch for its own lane. */
-.scrub .lane {
-  flex: none;
-  background: transparent;
-  border: 1px solid var(--amber-line);
-  border-radius: 3px;
-  padding: 3px 8px;
-  font: 500 0.72rem/1 'Geist Variable', sans-serif;
-  letter-spacing: 0.1em;
-  color: var(--amber-bright);
-  cursor: pointer;
-  transition: color 0.2s var(--ease), border-color 0.2s var(--ease);
-}
-.scrub .lane[data-track="dialogue"] { border-color: var(--hair-strong); color: var(--ink); }
-/* The lane that is dropped from the combined subtitle. It carries no opacity
-   any more: 0.42 over a --ink-faint colour rendered at 1.46:1 against the
-   plate, and no value that still dims clears 4.5:1, so the off state is told
-   by the ink and the border rather than by dimming the whole button. */
-.scrub .lane.off { border-color: var(--hair); color: var(--ink-3); }
-.scrub .lane:hover { border-color: var(--amber-bright); }
-
-/* ===========================================================================
-   Plugins Hub & Individual Plugin Pages
-   =========================================================================== */
+/* --- plugins hub & plugin pages ------------------------------------------- */
 .plugin-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
@@ -1154,9 +964,7 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   text-decoration-color: var(--amber-line);
 }
 
-.plugin-group {
-  margin: 44px 0 0;
-}
+.plugin-group { margin: 44px 0 0; }
 .plugin-group-title {
   margin: 0 0 16px;
   font-size: 1.32rem;
@@ -1170,15 +978,11 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-@media (max-width: 720px) {
-  .plugin-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
 .table-wrap {
   width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   margin: 22px 0;
   border: 1px solid var(--hair);
   border-radius: var(--radius);
@@ -1197,9 +1001,7 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   border-bottom: 1px solid var(--hair);
   vertical-align: top;
 }
-.bench-table tr:last-child td {
-  border-bottom: 0;
-}
+.bench-table tr:last-child td { border-bottom: 0; }
 .bench-table th {
   color: var(--ink-3);
   font-size: 0.78rem;
@@ -1208,24 +1010,16 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   text-transform: none;
   background: rgba(11, 10, 22, 0.35);
 }
-/* Timestamps and identifiers stay whole; only a word wider than its cell breaks. */
 .bench-table code { overflow-wrap: break-word; }
 .table-wrap:focus-visible { outline: 2px solid var(--amber-bright); outline-offset: 2px; }
-.bench-table td {
-  color: var(--ink-2);
-}
+.bench-table td { color: var(--ink-2); }
 .bench-table td.num,
 .bench-table th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.bench-table td.good {
-  color: #7ee787;
-  font-weight: 500;
-}
-.bench-table td.bad {
-  color: #ff9e8a;
-}
+.bench-table td.good { color: #7ee787; font-weight: 500; }
+.bench-table td.bad { color: #ff9e8a; }
 
 .plugin-pills {
   display: flex;
@@ -1246,21 +1040,13 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   text-decoration: none !important;
   transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
 }
-.plugin-pill:hover {
-  border-color: var(--amber-line);
-  color: var(--amber-bright);
-}
+.plugin-pill:hover { border-color: var(--amber-line); color: var(--amber-bright); }
 
 .crosslinks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 18px 0 28px;
-}
-@media (max-width: 640px) {
-  .crosslinks {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .crosslink-card {
   display: flex;
@@ -1272,21 +1058,12 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   background: var(--plane-2);
   color: var(--ink);
   text-decoration: none !important;
-  transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.12s var(--ease);
 }
-.crosslink-card:hover {
-  border-color: var(--amber-line);
-  background: var(--plane-3);
-}
-.crosslink-card strong {
-  color: var(--ink);
-  font-size: 0.96rem;
-}
-.crosslink-card span {
-  color: var(--ink-2);
-  font-size: 0.85rem;
-  line-height: 1.45;
-}
+.crosslink-card:hover { border-color: var(--amber-line); background: var(--plane-3); }
+.crosslink-card:active { transform: translateY(1px); }
+.crosslink-card strong { color: var(--ink); font-size: 0.96rem; }
+.crosslink-card span { color: var(--ink-2); font-size: 0.85rem; line-height: 1.45; }
 
 .plugin-pager {
   display: flex;
@@ -1306,12 +1083,190 @@ footer ul { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; mar
   border: 1px solid var(--hair);
   border-radius: var(--radius);
   background: var(--plane-2);
-  transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease), transform 0.12s var(--ease);
 }
-.plugin-pager a:hover {
-  border-color: var(--amber-line);
-  color: var(--amber-bright);
+.plugin-pager a:hover { border-color: var(--amber-line); color: var(--amber-bright); }
+.plugin-pager a:active { transform: translateY(1px); }
+.plugin-pager .next { margin-left: auto; }
+
+/* ---------------------------------------------------------------------------
+   Motion, View Transitions, Contrast, Forced Colors, and Coarse Pointers
+   --------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+
+  html.js .reveal {
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity 0.7s var(--ease), transform 0.7s var(--ease);
+  }
+  html.js .reveal.seen {
+    opacity: 1;
+    transform: none;
+  }
 }
-.plugin-pager .next {
-  margin-left: auto;
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .reveal, .cue { opacity: 1; transform: none; transition: none; }
+  .skip, .btn, .shot button, .guide-card, .layer, .guide-rail a, .guide-rail a::before,
+  .faq-trigger svg, .copy, .scrub .lane, .scrub .play-toggle,
+  .lightbox-zoom, .lightbox-close, .crosslink-card, .plugin-pager a {
+    transition: none;
+  }
+  .btn:hover, .shot button:hover, .guide-card:hover { transform: none; }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ink-2: rgba(255, 248, 225, 0.92);
+    --ink-3: rgba(255, 248, 225, 0.78);
+    --hair: rgba(255, 248, 225, 0.28);
+    --hair-strong: rgba(255, 248, 225, 0.48);
+    --amber-line: rgba(255, 179, 71, 0.78);
+    --scrollbar-thumb: var(--cream);
+    --scrollbar-thumb-hover: var(--amber-bright);
+  }
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--cream) var(--plane-0);
+  }
+}
+
+@media (forced-colors: active) {
+  .plane-plate, .plane-grade, #track { display: none; }
+  .cel { background: Canvas; border: 1px solid CanvasText; text-shadow: none; }
+  .path-new { box-shadow: none; border: 2px solid Highlight; }
+  .horizon > li::before {
+    background: CanvasText;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+  .horizon > .near::before {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .guide-rail a::before { background: CanvasText; }
+  .guide-rail a.here::before,
+  .guide-rail a[aria-current="location"]::before,
+  .guide-rail a:target-current::before { background: Highlight; }
+  .scrub input[type="range"]::-webkit-slider-thumb,
+  .scrub input[type="range"]::-moz-range-thumb {
+    background: Highlight;
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (pointer: coarse) {
+  .scrub { gap: 8px; flex-wrap: wrap; }
+  .scrub .lane,
+  .scrub .play-toggle {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .scrub input[type="range"] { height: 44px; }
+  .scrub input[type="range"]::-webkit-slider-thumb {
+    width: 14px;
+    height: 28px;
+    margin-top: -13px;
+    border-radius: 3px;
+  }
+  .scrub input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 28px;
+    border-radius: 3px;
+  }
+  .copy {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+  .lightbox-zoom, .lightbox-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .nav ul a,
+  .guide-rail a,
+  .plugin-pager a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Consolidated responsive breakpoints
+   --------------------------------------------------------------------------- */
+@media (max-width: 1080px) {
+  .nav-deep { display: none; }
+  .guide-page > .container { grid-template-columns: minmax(0, 1fr); }
+  .guide-rail {
+    grid-column: 1; grid-row: auto; position: static;
+    flex-direction: row; flex-wrap: wrap; gap: 10px 20px;
+    padding-bottom: 26px; margin-bottom: 8px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .guide-rail a::before { display: none; }
+  .content { grid-row: auto; }
+}
+
+@media (max-width: 900px) {
+  .hero { min-height: auto; max-height: none; }
+  .hero .container {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+    padding-top: 56px; padding-bottom: 64px;
+  }
+  .screen-note { text-align: left; }
+  .shots { grid-template-columns: 1fr; }
+  .paths, .wiring { grid-template-columns: 1fr; }
+  .layer { grid-template-columns: 1fr; gap: 10px; padding: 24px; }
+  .layer-name { padding-top: 0; }
+}
+
+@media (max-width: 720px) {
+  body { font-size: 1rem; }
+  .container { padding: 0 20px; }
+  section { padding: 76px 0; }
+  .path, .wire { padding: 24px; }
+  .nav ul { gap: 18px; }
+  .nav ul a { font-size: 0.86rem; white-space: nowrap; }
+  .plugin-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .crosslinks { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 600px) {
+  .nav-inpage { display: none; }
+  .nav .container { height: 60px; }
+  .nav-sep { padding-left: 0; border-left: 0; }
+  dialog.lightbox { padding: 12px; }
+  .lightbox-caption { display: none; }
+  .lightbox-bar { justify-content: flex-end; }
+}
+
+@media (max-width: 520px) {
+  .nav .nav-offsite { display: none; }
+  .nav-sep { padding-left: 0; border-left: 0; }
+  .nav ul { gap: 18px; }
+}
+
+@media (max-width: 420px) {
+  .hero-actions { gap: 14px; }
+  .btn { width: 100%; justify-content: center; }
+  .cel { font-size: 1rem; }
+  .cel.translated { font-size: 0.94rem; }
+}
+
+@media (max-width: 380px) {
+  .nav ul { gap: 14px; }
+  .container { padding-left: 16px; padding-right: 16px; }
 }

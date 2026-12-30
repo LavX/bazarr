@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>External Integration</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">External Integration</li>
+      </ol>
     </nav>
     <h1>External Integration (Jellyfin &amp; VLSub) <span class="badge-new" aria-label="New in v2.2">v2.2</span></h1>
 
@@ -196,18 +219,18 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Shell</span>
-          <button class="copy" data-copy="curl -sSL https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.sh | bash" aria-label="Copy install command">Copy</button>
+          <button type="button" class="copy" data-copy="curl -sSL https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.sh | bash" aria-label="Copy install command">Copy</button>
         </div>
-        <pre><code>curl -sSL https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.sh | bash</code></pre>
+        <pre tabindex="0"><code>curl -sSL https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.sh | bash</code></pre>
       </div>
 
       <h3 id="vlsub-windows">Windows</h3>
       <div class="code">
         <div class="code-head">
           <span class="code-lang">PowerShell</span>
-          <button class="copy" data-copy="iwr -useb https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.ps1 | iex" aria-label="Copy install command">Copy</button>
+          <button type="button" class="copy" data-copy="iwr -useb https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.ps1 | iex" aria-label="Copy install command">Copy</button>
         </div>
-        <pre><code>iwr -useb https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.ps1 | iex</code></pre>
+        <pre tabindex="0"><code>iwr -useb https://raw.githubusercontent.com/LavX/vlsub-bazarr-plus/main/scripts/install.ps1 | iex</code></pre>
       </div>
 
       <h3 id="vlsub-configure">Configure VLSub</h3>
@@ -295,7 +318,7 @@
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

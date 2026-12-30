@@ -25,9 +25,15 @@
   <meta name="twitter:description" content="Turn Bazarr+ into an OpenSubtitles-compatible subtitle API for other apps. Issue named keys with tiers, per-window metering and per-key provider scoping.">
   <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
 
-  <!-- Geist font: async preload -->
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 
   <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
   <script type="application/ld+json">
   {
@@ -74,6 +80,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -81,7 +103,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -102,7 +124,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Distribution Hub</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Distribution Hub</li>
+      </ol>
     </nav>
     <h1>Distribution Hub <span class="badge-new" aria-label="New in v2.4">v2.4</span></h1>
 
@@ -134,7 +160,7 @@
       <figure class="screenshot-frame">
         <figcaption class="shot-label">Distribution Hub - Overview</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-overview.webp">
+          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-overview-640w.webp 640w, ../screenshots/v2.4.0/distribution-hub-overview-1280w.webp 1280w, ../screenshots/v2.4.0/distribution-hub-overview.webp 2864w" sizes="(max-width: 900px) 100vw, 720px">
           <img src="../screenshots/v2.4.0/distribution-hub-overview.png" alt="Distribution Hub Overview tab with stat cards for searches, downloads, active keys, and throttled requests, plus a 30-day usage chart and a top keys table" loading="lazy" decoding="async" width="2864" height="1800">
         </picture>
       </figure>
@@ -144,7 +170,7 @@
       <figure class="screenshot-frame">
         <figcaption class="shot-label">API Keys</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-keys.webp">
+          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-keys-640w.webp 640w, ../screenshots/v2.4.0/distribution-hub-keys-1280w.webp 1280w, ../screenshots/v2.4.0/distribution-hub-keys.webp 2864w" sizes="(max-width: 900px) 100vw, 720px">
           <img src="../screenshots/v2.4.0/distribution-hub-keys.png" alt="Distribution Hub API Keys tab showing the keys table with name, prefix, tier badge, usage, last used, and enabled switch columns, plus a New key button" loading="lazy" decoding="async" width="2864" height="1800">
         </picture>
       </figure>
@@ -154,7 +180,7 @@
       <figure class="screenshot-frame">
         <figcaption class="shot-label">Tiers</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-tiers.webp">
+          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-tiers-640w.webp 640w, ../screenshots/v2.4.0/distribution-hub-tiers-1280w.webp 1280w, ../screenshots/v2.4.0/distribution-hub-tiers.webp 2864w" sizes="(max-width: 900px) 100vw, 720px">
           <img src="../screenshots/v2.4.0/distribution-hub-tiers.png" alt="Distribution Hub Tiers tab with the default tier selector and per-tier cards showing editable hourly, daily, weekly, and monthly search and download limits" loading="lazy" decoding="async" width="2864" height="2628">
         </picture>
       </figure>
@@ -164,7 +190,7 @@
       <figure class="screenshot-frame">
         <figcaption class="shot-label">Settings</figcaption>
         <picture>
-          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-settings.webp">
+          <source type="image/webp" srcset="../screenshots/v2.4.0/distribution-hub-settings-640w.webp 640w, ../screenshots/v2.4.0/distribution-hub-settings-1280w.webp 1280w, ../screenshots/v2.4.0/distribution-hub-settings.webp 2864w" sizes="(max-width: 900px) 100vw, 720px">
           <img src="../screenshots/v2.4.0/distribution-hub-settings.png" alt="Distribution Hub Settings tab with the endpoint consent and enable switches, search rate-limit toggle, global timeout, usage retention, regenerate secrets button, and OpenSubtitles affiliation disclaimer" loading="lazy" decoding="async" width="2864" height="1800">
         </picture>
       </figure>
@@ -235,9 +261,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Discovery</span>
-          <button class="copy" data-copy="curl -H &quot;Api-Key: bzr_your_token&quot; https://your-bazarr/api/v1/providers" aria-label="Copy provider discovery request">Copy</button>
+          <button type="button" class="copy" data-copy="curl -H &quot;Api-Key: bzr_your_token&quot; https://your-bazarr/api/v1/providers" aria-label="Copy provider discovery request">Copy</button>
         </div>
-        <pre><code>curl -H "Api-Key: bzr_your_token" https://your-bazarr/api/v1/providers</code></pre>
+        <pre tabindex="0"><code>curl -H "Api-Key: bzr_your_token" https://your-bazarr/api/v1/providers</code></pre>
       </div>
 
       <h2 id="quickstart">Quickstart</h2>
@@ -253,9 +279,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Client request</span>
-          <button class="copy" data-copy="curl -H &quot;Api-Key: bzr_your_token&quot; \&#10;  &quot;https://your-bazarr/api/v1/subtitles?query=Dune&amp;languages=en&quot;" aria-label="Copy client search request">Copy</button>
+          <button type="button" class="copy" data-copy="curl -H &quot;Api-Key: bzr_your_token&quot; \&#10;  &quot;https://your-bazarr/api/v1/subtitles?query=Dune&amp;languages=en&quot;" aria-label="Copy client search request">Copy</button>
         </div>
-        <pre><code>curl -H "Api-Key: bzr_your_token" \
+        <pre tabindex="0"><code>curl -H "Api-Key: bzr_your_token" \
   "https://your-bazarr/api/v1/subtitles?query=Dune&amp;languages=en"</code></pre>
       </div>
 
@@ -316,7 +342,7 @@
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

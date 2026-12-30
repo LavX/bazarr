@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Guides</a><span class="sep">/</span><span>Provider Hub</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Provider Hub</li>
+      </ol>
     </nav>
     <h1>Plugin Hub &amp; Provider Hub <span class="badge-new" aria-label="Updated in v2.8.1">v2.8.1</span></h1>
 
@@ -178,9 +201,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Disable auto-install</span>
-          <button class="copy" data-copy="BAZARR_DISABLE_PROVIDER_AUTOINSTALL=1" aria-label="Copy environment variable">Copy</button>
+          <button type="button" class="copy" data-copy="BAZARR_DISABLE_PROVIDER_AUTOINSTALL=1" aria-label="Copy environment variable">Copy</button>
         </div>
-        <pre><code>BAZARR_DISABLE_PROVIDER_AUTOINSTALL=1</code></pre>
+        <pre tabindex="0"><code>BAZARR_DISABLE_PROVIDER_AUTOINSTALL=1</code></pre>
       </div>
 
       <h2 id="subtitle-hub-tabs">Subtitle Hub &amp; Plugin Hub tabs</h2>
@@ -269,9 +292,9 @@
       <div class="code">
         <div class="code-head">
           <span class="code-lang">Provider &amp; Plugin Catalog SDKs</span>
-          <button class="copy" data-copy-from="sdk-commands" aria-label="Copy SDK commands">Copy</button>
+          <button type="button" class="copy" data-copy-from="sdk-commands" aria-label="Copy SDK commands">Copy</button>
         </div>
-        <pre id="sdk-commands"><code># In bazarr-plugin-catalog or bazarr-provider-catalog:
+        <pre id="sdk-commands" tabindex="0"><code># In bazarr-plugin-catalog or bazarr-provider-catalog:
 python3 -B -m sdk validate
 python3 -B -m sdk build-catalog
 
@@ -333,7 +356,7 @@ python3 -B -m sdk smoke-test</code></pre>
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>

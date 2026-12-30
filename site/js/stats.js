@@ -106,15 +106,14 @@
     a.href = rel.url || "https://github.com/" + REPO + "/releases/tag/" + rel.tag;
     a.rel = "noopener";
     a.textContent = rel.tag;
-    el.textContent = "";
-    el.appendChild(a);
+    var nodes = [a];
     if (rel.published) {
       var t = document.createElement("time");
       t.dateTime = rel.published;
       t.textContent = new Date(rel.published).toLocaleDateString(undefined, { month: "short", year: "numeric" });
-      el.appendChild(document.createTextNode(" "));
-      el.appendChild(t);
+      nodes.push(document.createTextNode(" "), t);
     }
+    el.replaceChildren.apply(el, nodes);
     el.classList.add("live");
   }
 
@@ -147,13 +146,14 @@
 
   /* --- sources ----------------------------------------------------------- */
   function json(url, opts) {
-    return fetch(url, opts)
+    var reqOpts = Object.assign({ priority: "low" }, opts);
+    return fetch(url, reqOpts)
       .then(function (r) { return r.ok ? r.json() : null; })
       .catch(function () { return null; });
   }
 
   function fromFile() {
-    return json("data/stats.json", { cache: "no-cache" }).then(function (d) {
+    return json("data/stats.json", { cache: "no-cache", priority: "low" }).then(function (d) {
       if (!d) return null;
       return {
         stars: d.stars,
@@ -177,13 +177,13 @@
   }
 
   function fromApi() {
-    var gh = { headers: { Accept: "application/vnd.github+json" } };
+    var gh = { headers: { Accept: "application/vnd.github+json" }, priority: "low" };
     return Promise.all([
       json("https://api.github.com/repos/" + REPO, gh),
       json("https://api.github.com/repos/" + REPO + "/releases/latest", gh),
       /* the plugin catalog's own manifest, the same file the application reads,
          so the number on the page is the number in the product */
-      json("https://raw.githubusercontent.com/" + REPO.split("/")[0] + "/bazarr-provider-catalog/main/catalog.json"),
+      json("https://raw.githubusercontent.com/" + REPO.split("/")[0] + "/bazarr-provider-catalog/main/catalog.json", { priority: "low" }),
     ]).then(function (r) {
       var repo = r[0], rel = r[1], cat = r[2];
       var out = {};

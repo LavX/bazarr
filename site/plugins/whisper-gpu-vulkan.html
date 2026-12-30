@@ -30,6 +30,9 @@
 
   <link rel="icon" href="../favicon.ico" sizes="any">
   <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../css/site.css">
 
@@ -78,6 +81,22 @@
     }
   }
   </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
 
@@ -85,7 +104,7 @@
 
 <header class="nav">
   <div class="container">
-    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
     <nav aria-label="Primary">
       <ul>
         <li class="nav-inpage"><a href="../#what">What it does</a></li>
@@ -95,7 +114,7 @@
         <li class="nav-deep"><a href="../#faq">FAQ</a></li>
         <li class="nav-deep"><a href="../#next">Roadmap</a></li>
         <li class="nav-sep"><a href="../guides/">Guides</a></li>
-        <li><a href="./">Plugins</a></li>
+        <li><a href="./" aria-current="page">Plugins</a></li>
         <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
         <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
       </ul>
@@ -106,7 +125,11 @@
 <main id="main-content" class="guide-page">
   <div class="container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
-      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Whisper GPU (AMD / Intel Vulkan)</span>
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Plugins</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">Whisper GPU (AMD / Intel Vulkan)</li>
+      </ol>
     </nav>
     <h1>Whisper GPU (AMD / Intel Vulkan) <span class="badge-new" aria-label="Version 0.10.1">v0.10.1</span></h1>
 
@@ -157,7 +180,7 @@
       <div class="table-wrap">
         <table class="bench-table">
           <thead>
-            <tr><th>Choice</th><th>Strengths</th><th>Tradeoffs</th></tr>
+            <tr><th scope="col">Choice</th><th scope="col">Strengths</th><th scope="col">Tradeoffs</th></tr>
           </thead>
           <tbody>
             <tr><td><strong>Whisper Large-v3-Turbo (Vulkan GGUF)</strong></td><td>99 languages, strong non-English and accented dialogue coverage.</td><td>Slightly slower per minute than Parakeet TDT v3 on European tracks.</td></tr>
@@ -211,7 +234,7 @@
       <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
-      <li><a href="./">Plugins</a></li>
+      <li><a href="./" aria-current="page">Plugins</a></li>
       <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
@@ -221,7 +244,7 @@
   </div>
 </footer>
 
-<script src="../js/site.js"></script>
+<script src="../js/site.js" defer></script>
 
 </body>
 </html>
