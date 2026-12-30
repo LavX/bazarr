@@ -55,7 +55,7 @@ class ProviderHubCatalogRefresh(Resource):
     @api_ns_provider_hub.response(202, "Refresh queued as a job")
     @api_ns_provider_hub.response(401, "Not Authenticated")
     def post(self):
-        return {"job_id": hub_jobs.queue_catalog_refresh()}, 202
+        return {"job_id": hub_jobs.queue_catalog_refresh(force=True)}, 202
 
 
 @api_ns_provider_hub.route("provider-hub/catalog/sources")

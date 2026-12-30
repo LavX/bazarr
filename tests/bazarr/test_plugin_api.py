@@ -3576,3 +3576,46 @@ def test_translator_rollback_restores_only_surviving_declared_owners(
         )
     finally:
         session.remove()
+
+
+def test_manual_catalog_refresh_endpoints_queue_forced_refresh(client, monkeypatch):
+    from provider_hub import jobs as hub_jobs
+    from provider_hub import service
+
+    enqueued = []
+    monkeypatch.setattr(
+        hub_jobs,
+        "_enqueue",
+        lambda label, action, kwargs: enqueued.append((action, kwargs)) or "refresh-1",
+    )
+
+    resp_plugins = client.post(
+        "/api/plugins/catalog/refresh", headers={"X-API-KEY": API_KEY}
+    )
+    assert resp_plugins.status_code == 202
+    assert resp_plugins.json == {"job_id": "refresh-1"}
+
+    resp_hub = client.post(
+        "/api/provider-hub/catalog/refresh", headers={"X-API-KEY": API_KEY}
+    )
+    assert resp_hub.status_code == 202
+    assert resp_hub.json == {"job_id": "refresh-1"}
+
+    assert enqueued == [
+        ("refresh_catalog", {"force": True}),
+        ("refresh_catalog", {"force": True}),
+    ]
+
+    seen_force = []
+    monkeypatch.setattr(
+        service,
+        "refresh_catalog",
+        lambda checkpoint=None, force=False: seen_force.append(force) or {"entries": 3},
+    )
+    monkeypatch.setattr(hub_jobs, "failed_catalog_sources", lambda: [])
+    monkeypatch.setattr(hub_jobs, "_checkpoint", lambda _job_id: lambda _msg: None)
+    monkeypatch.setattr(hub_jobs, "_finish_progress", lambda *_a, **_kw: None)
+
+    hub_jobs.refresh_catalog(job_id=None, force=True)
+    hub_jobs.refresh_catalog(job_id=None)
+    assert seen_force == [True, False]
