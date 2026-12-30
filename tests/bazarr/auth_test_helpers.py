@@ -15,6 +15,28 @@ DEFAULT_BOOTSTRAP_API_KEY = (
 )
 
 _EPHEMERAL_AUTH_RESOURCES: list[tuple] = []
+_CACHED_AUTH_MODELS: tuple | None = None
+
+
+def _get_auth_models():
+    """Return ``(TableRoles, TableUsers)``, surviving test stubs of ``app.database``."""
+    global _CACHED_AUTH_MODELS
+    import sys
+
+    db_mod = sys.modules.get("app.database")
+    if (
+        db_mod is not None
+        and hasattr(db_mod, "TableRoles")
+        and hasattr(db_mod, "TableUsers")
+    ):
+        _CACHED_AUTH_MODELS = (db_mod.TableRoles, db_mod.TableUsers)
+        return _CACHED_AUTH_MODELS
+    if _CACHED_AUTH_MODELS is not None:
+        return _CACHED_AUTH_MODELS
+    from app.database import TableRoles, TableUsers
+
+    _CACHED_AUTH_MODELS = (TableRoles, TableUsers)
+    return _CACHED_AUTH_MODELS
 
 
 def _make_auth_only_session():
@@ -23,7 +45,7 @@ def _make_auth_only_session():
     from sqlalchemy.orm import scoped_session, sessionmaker
     from sqlalchemy.pool import StaticPool
 
-    from app.database import TableRoles, TableUsers
+    TableRoles, TableUsers = _get_auth_models()
 
     engine = create_engine(
         "sqlite:///:memory:",
@@ -80,8 +102,9 @@ def seed_bootstrap_admin(
     from app.auth.backfill import backfill_users
     from app.auth.keys import encrypt_key, hash_key, key_prefix, normalize_username
     from app.config import settings as app_settings
-    from app.database import TableUsers
     from secret_store.crypto import get_master_key
+
+    _TableRoles, TableUsers = _get_auth_models()
 
     if session is None:
         session, _engine = _make_auth_only_session()

@@ -1158,6 +1158,8 @@ def real_save(monkeypatch):
 
     monkeypatch.setattr(config, "write_config", lambda: True)
     monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    from app.database import TableRoles, TableUsers
+
     monkeypatch.setitem(
         sys.modules,
         "app.database",
@@ -1165,6 +1167,8 @@ def real_save(monkeypatch):
             database=types.SimpleNamespace(execute=lambda statement: None),
             update=lambda _model: _FakeUpdate(),
             System=object,
+            TableRoles=TableRoles,
+            TableUsers=TableUsers,
         ),
     )
     try:
