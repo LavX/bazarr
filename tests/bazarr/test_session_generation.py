@@ -232,6 +232,21 @@ def server(monkeypatch, shell_template, login_settings, writes):
     flask_app.slow_started = started
     flask_app.slow_proceed = proceed
 
+    from app import authz
+
+    for probe_rule, methods in (
+        ("_slow-read", {"GET": authz.PUBLIC}),
+        ("_save-settings", {"POST": authz.PUBLIC}),
+        ("_revoked-then-save", {"POST": authz.PUBLIC}),
+        ("_gate", {"GET": authz.PUBLIC}),
+        ("_keys", {"GET": authz.PUBLIC}),
+        ("_confirm", {"GET": authz.PUBLIC}),
+        ("_slow-confirm", {"GET": authz.PUBLIC}),
+        ("_confirmed", {"GET": authz.PUBLIC}),
+        ("_confirmation-gate", {"GET": authz.PUBLIC}),
+    ):
+        monkeypatch.setitem(authz.ROUTES, probe_rule, methods)
+
     shared_database.close()
     from api.system.account import _login_attempts
 
@@ -1187,7 +1202,7 @@ def test_a_save_that_cannot_be_written_reloads_the_settings_it_advanced(
 def test_the_generation_is_hidden_from_the_settings_read(server):
     from app.config import get_settings
 
-    assert "session_generation" not in get_settings()["auth"]
+    assert "auth" not in get_settings()
 
 
 def test_the_generation_cannot_be_written_through_the_settings_save(server, saveable):

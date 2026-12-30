@@ -439,6 +439,10 @@ def create_app():
     def _db_connect():
         database.begin()
 
+    from .auth.enforce import enforce_request_authz
+
+    app.before_request(enforce_request_authz)
+
     @app.after_request
     def _apply_trusted_types_csp(response):
         return apply_trusted_types_csp(response, request.path)

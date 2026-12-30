@@ -773,7 +773,9 @@ def test_proxy_route_requires_api_key(monkeypatch):
     even when UI auth is disabled (the default), so it is never an
     unauthenticated SSRF surface."""
     from app import ui
+    from auth_test_helpers import seed_bootstrap_admin
 
+    seed_bootstrap_admin(None, monkeypatch, api_key="secret-key")
     monkeypatch.setattr(
         ui,
         "settings",
@@ -794,7 +796,9 @@ def test_proxy_route_requires_api_key(monkeypatch):
 
 def test_proxy_route_rejects_wrong_api_key(monkeypatch):
     from app import ui
+    from auth_test_helpers import seed_bootstrap_admin
 
+    seed_bootstrap_admin(None, monkeypatch, api_key="secret-key")
     monkeypatch.setattr(
         ui,
         "settings",

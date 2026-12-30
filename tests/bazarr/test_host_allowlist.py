@@ -1824,7 +1824,7 @@ async def test_an_approval_goes_through_the_real_save_and_reaches_a_fresh_listen
 
 
 def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
-    real_factory, shell_template
+    real_factory, shell_template, monkeypatch
 ):
     """The wiring server.py builds, serving requests over a real waitress
     socket. The loopback peer is the configured trusted_proxy, so the
@@ -1834,7 +1834,10 @@ def test_the_configured_server_honours_the_trusted_proxy_over_a_real_socket(
     in front of the app and none of that would be true."""
     from waitress.server import create_server
 
+    from app import authz
     from app.app import waitress_server_options
+
+    monkeypatch.setitem(authz.ROUTES, "_waitress_probe", {"GET": authz.PUBLIC})
 
     # The options the server passes are the wiring under test.
     options = waitress_server_options()

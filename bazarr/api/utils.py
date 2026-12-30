@@ -179,6 +179,10 @@ def _bind_principal(principal):
 def authenticate(actual_method):
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
+        if getattr(g, "principal", None) is not None:
+            with _user_request_scope():
+                return actual_method(*args, **kwargs)
+
         apikey_header = request.headers.get("X-API-KEY")
         principal = _resolve_principal_from_key(apikey_header)
         if principal is not None:
@@ -326,6 +330,9 @@ def authenticate_header_only(actual_method):
             after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
+        if getattr(g, "principal", None) is not None:
+            with _user_request_scope():
+                return actual_method(*args, **kwargs)
         principal = _resolve_principal_from_key(request.headers.get("X-API-KEY"))
         if principal is not None:
             _bind_principal(principal)
@@ -356,6 +363,9 @@ def authenticate_header_or_stream_token(actual_method):
         after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
+        if getattr(g, "principal", None) is not None:
+            with _user_request_scope():
+                return actual_method(*args, **kwargs)
         principal = _resolve_principal_from_key(request.headers.get("X-API-KEY"))
         if principal is not None:
             _bind_principal(principal)
