@@ -263,7 +263,11 @@ def assert_legacy_rows(endpoint, response, *, focus_found=False):
             "dont_matches",
             "release_info",
             "uploader",
+            "ai_translated",
+            "machine_translated",
         }
+        assert row["ai_translated"] is False
+        assert row["machine_translated"] is False
         assert row["score"] == expected_percent
         assert row["orig_score"] == row["score_without_hash"] == expected_score
         assert (

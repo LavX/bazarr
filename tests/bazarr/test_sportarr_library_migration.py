@@ -30,7 +30,11 @@ def test_sports_schema_upgrade_fresh_constraints_and_safe_downgrade(
             table.to_metadata(metadata)
     if "table_history_sports" in metadata.tables:
         history = metadata.tables["table_history_sports"]
-        for column in (history.c.artifact, history.c.ai_translated):
+        for column in (
+            history.c.artifact,
+            history.c.ai_translated,
+            history.c.machine_translated,
+        ):
             history._columns.remove(column)
     if "table_sports_events" in metadata.tables:
         events = metadata.tables["table_sports_events"]
@@ -45,7 +49,7 @@ def test_sports_schema_upgrade_fresh_constraints_and_safe_downgrade(
         assert {c["name"] for c in sa.inspect(engine).get_columns(name)} == (
             set(Base.metadata.tables[name].c.keys())
             - (
-                {"artifact", "ai_translated"}
+                {"artifact", "ai_translated", "machine_translated"}
                 if name == "table_history_sports"
                 else {"whisper_fallback"}
                 if name == "table_sports_events"

@@ -356,6 +356,8 @@ def _sports_mt_paths(context) -> set[str]:
                 if mappings
                 else raw_sub_path
             )
+            if not isinstance(mapped, str) or not mapped:
+                continue
             real = os.path.realpath(mapped)
         except (OSError, ValueError):
             continue

@@ -817,7 +817,7 @@ def bump_provider_generation(name):
 
 
 class SZProviderPool(ProviderPool):
-    block_machine_translated = None
+    block_machine_translated = staticmethod(lambda: False)
     generated_providers = frozenset({"whisperai", "autotranslate"})
 
     @staticmethod

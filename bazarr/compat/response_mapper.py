@@ -242,8 +242,8 @@ def subtitle_to_os_entry(
         hash_matched_final = bool(hash_matched)
 
     from subtitles.translation_origin import (
-        is_third_party_ai_translated,
         is_third_party_machine_translated,
+        is_user_owned_subtitle,
     )
 
     attributes = {
@@ -265,7 +265,10 @@ def subtitle_to_os_entry(
         "hd": _derive_hd(raw_release),
         "hearing_impaired": bool(getattr(sub, "hearing_impaired", False)),
         "moviehash_match": hash_matched_final,
-        "ai_translated": is_third_party_ai_translated(sub),
+        "ai_translated": (
+            bool(getattr(sub, "ai_translated", False))
+            and not is_user_owned_subtitle(sub)
+        ),
         "machine_translated": is_third_party_machine_translated(sub),
         "foreign_parts_only": bool(getattr(sub, "foreign_parts_only", False)),
         "fps": float(
