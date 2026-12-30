@@ -2,20 +2,8 @@ name: Build Docker Image
 
 on:
   push:
-    branches:
-      - master
     tags:
       - "v*"
-    paths-ignore:
-      - "*.md"
-      - "docs/**"
-      - "site/**"
-      - ".github/ISSUE_TEMPLATE/**"
-      - "CHANGELOG.md"
-      - "LICENSE*"
-      - ".editorconfig"
-      - ".gitattributes"
-      - ".gitignore"
   workflow_dispatch:
     inputs:
       version_tag:
@@ -23,6 +11,10 @@ on:
         required: false
         default: ""
         type: string
+
+concurrency:
+  group: build-docker-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -369,14 +361,21 @@ jobs:
           GHCR_REPO="${REGISTRY}/${IMAGE_NAME}"
           GHCR_ARGS=()
           DOCKERHUB_ARGS=()
+          HAS_GHCR_MASTER="false"
           while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
             if [[ "${tag}" == "${GHCR_REPO}:"* ]]; then
               GHCR_ARGS+=(-t "${tag}")
+              if [[ "${tag}" == "${GHCR_REPO}:master" ]]; then
+                HAS_GHCR_MASTER="true"
+              fi
             else
               DOCKERHUB_ARGS+=(-t "${tag}")
             fi
           done <<< "${META_TAGS}"
+          if [[ "${IS_RELEASE}" == "true" && "${FORK_VERSION}" != *-* && "${HAS_GHCR_MASTER}" == "false" ]]; then
+            GHCR_ARGS+=(-t "${GHCR_REPO}:master")
+          fi
 
           ANNOTATIONS=(
             --annotation "index:org.opencontainers.image.title=Bazarr+"

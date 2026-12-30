@@ -10,13 +10,16 @@
 #
 # Usage: scripts/ci/run-local.sh [--backend-only | --frontend-only]
 #                                [--python VERSION] [--jobs N] [--hero]
+#                                [--full-frontend]
 #
-#   --backend-only   ruff, pytest groups and the startup check (the UI is
-#                    still built, because the backend jobs run with it)
+#   --backend-only   ruff, pytest groups and the startup check (reuses a current
+#                    frontend/build when available, otherwise builds the UI once)
 #   --frontend-only  frontend build, checks, tests and coverage
 #   --python X.Y     backend interpreter; default: the Docker image's version
 #   --jobs N         processes at a time; default: the number of CPUs
 #   --hero           run Release hero even when nothing it builds from changed
+#   --full-frontend  force frontend checks, tests and coverage even when
+#                    frontend/ is untouched in the branch diff
 #
 # Needs python X.Y (found through uv when it is installed), node and pnpm, and
 # docker for a throwaway PostgreSQL 16 on a random local port, removed on exit.
@@ -50,6 +53,7 @@ JOBS="$(( (_NPROC * 3 + 3) / 4 ))"
 if (( JOBS > 10 )); then JOBS=10; fi
 if (( JOBS < 4 )); then JOBS="$_NPROC"; fi
 HERO=()
+FULL_FRONTEND=()
 
 # Scrub ambient proxy and custom CA variables so localhost HTTP/TLS/sandbox
 # tests do not route loopback calls through a host proxy or fail default CA
@@ -80,6 +84,7 @@ while [[ $# -gt 0 ]]; do
     --jobs) JOBS="${2:?--jobs needs a number}"; shift ;;
     --jobs=*) JOBS="${1#*=}" ;;
     --hero) HERO=(--hero) ;;
+    --full-frontend) FULL_FRONTEND=(--full-frontend) ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -89,15 +94,39 @@ done
 STARTED=$(date +%s)
 CACHE="${BAZARR_CI_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bazarr-ci}"
 mkdir -p "$CACHE"
-WORK="$(mktemp -d -t bazarr-ci-local.XXXXXX)"
+
+# Force TMPDIR onto a fresh, letters-only directory under /tmp so pytest never
+# inherits a cross-filesystem /var/tmp (btrfs st_dev mismatches) or a numeric
+# temp folder name (such as pytest-1932) that guessit parses as a movie year.
+_make_neutral_tmp() {
+  local suffix dir
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    suffix="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_lowercase) for _ in range(10)))' 2>/dev/null || printf 'localrun')"
+    dir="/tmp/bazarr-ci-${suffix}"
+    if mkdir -m 700 "$dir" 2>/dev/null; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+  done
+  mktemp -d /tmp/bazarr-ci-XXXXXX
+}
+
+WORK="$(_make_neutral_tmp)"
+export TMPDIR="$WORK/tmp"
+mkdir -m 700 "$TMPDIR"
 LOGS="$CACHE/logs/$(date +%Y%m%d-%H%M%S)-$$"
 PG_NAME=""
 
 cleanup() {
+  local rc=$?
   if [[ -n "$PG_NAME" ]]; then
     docker rm -f "$PG_NAME" >/dev/null 2>&1 || true
   fi
-  rm -rf "$WORK"
+  if [[ -n "${WORK:-}" && -d "$WORK" ]]; then
+    chmod -R u+w "$WORK" 2>/dev/null || true
+    rm -rf "$WORK" 2>/dev/null || true
+  fi
+  return "$rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -108,17 +137,15 @@ if [[ -z "$PYTHON_VERSION" ]]; then
   PYTHON_VERSION="$(sed -nE 's/^FROM[[:space:]]+python:([0-9]+\.[0-9]+).*/\1/p' "$ROOT/Dockerfile" | head -n1)"
 fi
 
-# The UI is built in every mode, because the backend jobs run with it.
-command -v pnpm >/dev/null || { echo "pnpm is required (node from frontend/.nvmrc; corepack enable provides it)" >&2; exit 1; }
-LOCK_STAMP="$(cat "$ROOT/frontend/pnpm-lock.yaml" "$ROOT/frontend/pnpm-workspace.yaml" <(node --version) | sha256sum | cut -c1-16)"
-if [[ "$(cat "$ROOT/frontend/node_modules/.bazarr-ci-stamp" 2>/dev/null)" != "$LOCK_STAMP" ]]; then
-  say "Installing frontend dependencies (pnpm install --frozen-lockfile)"
-  (cd "$ROOT/frontend" && pnpm install --frozen-lockfile --reporter=silent)
-  echo "$LOCK_STAMP" > "$ROOT/frontend/node_modules/.bazarr-ci-stamp"
+if git -C "$ROOT" rev-parse --verify -q origin/development >/dev/null; then
+  DOCS_BASE=origin/development
+else
+  DOCS_BASE=HEAD
 fi
 
 ARGS=(--mode "$MODE" --python "$PYTHON_VERSION" --jobs "$JOBS" --logs "$LOGS"
-      --work "$WORK" --history "$CACHE/durations.json" ${HERO[@]+"${HERO[@]}"})
+      --work "$WORK" --history "$CACHE/durations.json" --docs-base "$DOCS_BASE"
+      ${HERO[@]+"${HERO[@]}"} ${FULL_FRONTEND[@]+"${FULL_FRONTEND[@]}"})
 
 if [[ "$MODE" != frontend ]]; then
   PYTHON=""
@@ -165,6 +192,42 @@ if entries:
   fi
   ORCHESTRATOR_PYTHON="$VENV/bin/python"
 
+  say "Preflight: ruff check and ruff format --check"
+  (cd "$ROOT" && "$VENV/bin/ruff" check . && "$VENV/bin/ruff" format --check .)
+else
+  ORCHESTRATOR_PYTHON="$(command -v python3)"
+  "$ORCHESTRATOR_PYTHON" -c "import yaml" 2>/dev/null || {
+    echo "--frontend-only reads ci.yml and needs PyYAML for python3" >&2; exit 1; }
+fi
+
+RUN_FRONTEND_SUITE=1
+NEED_UI_BUILD=1
+while IFS='=' read -r _plan_key _plan_val; do
+  case "$_plan_key" in
+    RUN_FRONTEND_SUITE) RUN_FRONTEND_SUITE="$_plan_val" ;;
+    NEED_UI_BUILD) NEED_UI_BUILD="$_plan_val" ;;
+  esac
+done < <("$ORCHESTRATOR_PYTHON" "$ROOT/scripts/ci/local_ci.py" \
+  --print-frontend-plan --mode "$MODE" --python "$PYTHON_VERSION" \
+  --logs "$LOGS" --work "$WORK" --docs-base "$DOCS_BASE" \
+  ${FULL_FRONTEND[@]+"${FULL_FRONTEND[@]}"})
+
+if [[ "$RUN_FRONTEND_SUITE" == "1" || "$NEED_UI_BUILD" == "1" ]]; then
+  command -v pnpm >/dev/null || { echo "pnpm is required (node from frontend/.nvmrc; corepack enable provides it)" >&2; exit 1; }
+  LOCK_STAMP="$(cat "$ROOT/frontend/pnpm-lock.yaml" "$ROOT/frontend/pnpm-workspace.yaml" <(node --version) | sha256sum | cut -c1-16)"
+  if [[ "$(cat "$ROOT/frontend/node_modules/.bazarr-ci-stamp" 2>/dev/null)" != "$LOCK_STAMP" ]]; then
+    say "Installing frontend dependencies (pnpm install --frozen-lockfile)"
+    (cd "$ROOT/frontend" && pnpm install --frozen-lockfile --reporter=silent)
+    echo "$LOCK_STAMP" > "$ROOT/frontend/node_modules/.bazarr-ci-stamp"
+  fi
+  if [[ "$RUN_FRONTEND_SUITE" == "0" ]]; then
+    say "Frontend untouched vs $DOCS_BASE; building UI once for backend and skipping frontend checks/tests/coverage (pass --full-frontend to force)"
+  fi
+else
+  say "Frontend untouched vs $DOCS_BASE and frontend/build is current; skipping pnpm install and frontend suites (pass --full-frontend to force)"
+fi
+
+if [[ "$MODE" != frontend ]]; then
   command -v docker >/dev/null || { echo "docker is required for the PostgreSQL suites" >&2; exit 1; }
   # A name of our own, so the containers this machine may already run
   # (bazarr, bazarr-standalone, bazarr-atlas) are never touched.
@@ -195,16 +258,6 @@ if entries:
   done
   docker exec "$PG_NAME" psql -q -U postgres "${CREATE[@]}" >/dev/null
   ARGS+=(--venv "$VENV" --pg-port "$PG_PORT" --databases "$JOBS")
-else
-  ORCHESTRATOR_PYTHON="$(command -v python3)"
-  "$ORCHESTRATOR_PYTHON" -c "import yaml" 2>/dev/null || {
-    echo "--frontend-only reads ci.yml and needs PyYAML for python3" >&2; exit 1; }
-fi
-
-if git -C "$ROOT" rev-parse --verify -q origin/development >/dev/null; then
-  ARGS+=(--docs-base origin/development)
-else
-  ARGS+=(--docs-base HEAD)
 fi
 
 say "Setup took $(( $(date +%s) - STARTED ))s"

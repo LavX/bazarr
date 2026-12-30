@@ -160,12 +160,14 @@ def _stop():
     return ListingStopped(_Stop())
 
 
-def _slow_pool(monkeypatch, durations, calls):
+def _slow_pool(monkeypatch, durations, calls, entered=None):
     """A pool whose providers each take as long as ``durations`` says, and that records who was asked."""
     import time
 
     def list_provider(self, name, video, languages, **kwargs):
         calls.append(name)
+        if entered is not None:
+            entered.set()
         time.sleep(durations[name])
         return []
 
@@ -212,11 +214,11 @@ def test_a_stop_ends_the_listing_while_one_provider_is_still_answering(
     from subliminal_patch.core import ListingStopped
 
     calls = []
-    pool = _slow_pool(monkeypatch, {"slow": 2.0, "never": 0.01}, calls)
-    pressed = time.monotonic() + 0.2
+    entered = threading.Event()
+    pool = _slow_pool(monkeypatch, {"slow": 2.0, "never": 0.01}, calls, entered=entered)
 
     def cancel():
-        if time.monotonic() >= pressed:
+        if entered.is_set():
             raise _stop()
 
     started = time.monotonic()
