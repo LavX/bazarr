@@ -9,6 +9,7 @@ import {
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import {
   faClock,
+  faClosedCaptioning,
   faCogs,
   faCompass,
   faExclamationTriangle,
@@ -127,6 +128,7 @@ const SubtitleEditor = lazy(() => import("@/pages/SubtitleEditor"));
 const SubtitleEditorPage = lazy(
   () => import("@/pages/SubtitleEditor/EditorPage"),
 );
+const SubtitlesManagerView = lazy(() => import("@/pages/Subtitles"));
 
 const SeriesIndexRoute: FunctionComponent = () => {
   const { folderSeries } = useMediaNavigation();
@@ -652,6 +654,17 @@ export function useRoutes(): CustomRouteObject[] {
               { path: "source/:id", element: <SourceLeagueDetailView /> },
               { path: ":id", element: <SportsEvents /> },
             ],
+          },
+          {
+            icon: faClosedCaptioning,
+            name: "Subtitles",
+            path: "subtitles",
+            hidden: !seriesActivity && !movieActivity && !sportsActivity,
+            element: (
+              <Lazy>
+                <SubtitlesManagerView />
+              </Lazy>
+            ),
           },
           {
             icon: faClock,
