@@ -3613,10 +3613,17 @@ def test_source_download_respects_its_profile_translation_wait(
     from app.config import settings
     from media_sources import repository, service
     from subtitles import processing
-    from subtitles.tools.translate import main
+    from subtitles.tools.translate import availability, main
 
     monkeypatch.setattr(
-        processing, "translation_available", lambda: SimpleNamespace(available=True)
+        processing,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
     )
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", wait)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)

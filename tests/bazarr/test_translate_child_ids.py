@@ -107,7 +107,13 @@ def _item(episode_id):
 
 def test_the_item_reports_the_child_job_it_queued(monkeypatch):
     from subtitles.mass_operations import _process_subtitle_item
+    from subtitles.tools.translate import availability
 
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda *a, **k: availability.TranslationAvailability(True, ""),
+    )
     children = []
     with patch(
         "subtitles.tools.translate.main.translate_subtitles_file", return_value=41
@@ -127,9 +133,15 @@ def test_the_item_reports_the_child_job_it_queued(monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [None, False, True])
-def test_a_translation_that_queued_no_job_adds_no_child(answer):
+def test_a_translation_that_queued_no_job_adds_no_child(answer, monkeypatch):
     from subtitles.mass_operations import _process_subtitle_item
+    from subtitles.tools.translate import availability
 
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda *a, **k: availability.TranslationAvailability(True, ""),
+    )
     children = []
     with patch(
         "subtitles.tools.translate.main.translate_subtitles_file", return_value=answer

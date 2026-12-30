@@ -4374,7 +4374,6 @@ class TestRound3ReviewFixes:
         disp._workers = SimpleNamespace(
             submit=lambda *a, **kw: submitted.append((a, kw))
         )
-        monkeypatch.setattr(disp, "_check_drain", lambda *_a: None)
 
         unpinned = dispatch.JobSpec(
             source_key="r:1",
@@ -4434,7 +4433,6 @@ class TestRound3ReviewFixes:
         # Direct _attempt and _submit_worker revalidation before worker submission.
         monkeypatch.undo()
         monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
-        monkeypatch.setattr(disp, "_check_drain", lambda *_a: None)
         with pytest.raises(dispatch.AttemptFailure) as attempt_exc:
             disp._attempt(
                 unpinned, state, None, None, plain_parent, plain_info, None, None, None

@@ -763,6 +763,9 @@ def test_embedded_translate_queues_the_extraction_instead_of_running_it(tmp_path
         subtitles_module = importlib.util.module_from_spec(spec)
         sys.modules[subtitles_mod_key] = subtitles_module
         spec.loader.exec_module(subtitles_module)
+        subtitles_module.translation_available = lambda *a, **k: type(
+            "Avail", (), {"available": True, "reason": ""}
+        )()
 
         # Build a minimal Flask + flask-restx app and register the namespace
         # so we can make an actual PATCH request through the real routing stack.

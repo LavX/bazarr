@@ -849,7 +849,11 @@ class TranslatorSettingsService:
             if enabled is not None and bool(instance.enabled) != enabled:
                 # The switch is swapped against the revision the client sent. Only when this request's own
                 # save has just moved it on does the switch use the revision that save produced.
-                produced = expected + 1 if (values is not None or clear) else expected
+                produced = (
+                    (expected + 1)
+                    if (expected is not None and (values is not None or clear))
+                    else expected
+                )
                 try:
                     change = self._store.set_instance_enabled(
                         instance_id, enabled, expected_revision=produced

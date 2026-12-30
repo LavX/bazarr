@@ -684,6 +684,9 @@ def _migrate_lingarr_instance(
             or active == _LINGARR_PLUGIN_ID
             or inst.id in (selected, fallback)
         )
+        inst_id = inst.id
+        if inst_id is None:
+            continue
         if not was_configured:
             # Drop unused auto-created 2.8 Lingarr stub rows when the plugin is not installed.
             if (
@@ -691,7 +694,7 @@ def _migrate_lingarr_instance(
                 and not lingarr_installed
                 and not store.plugin_active(_LINGARR_PLUGIN_ID)
             ):
-                store.delete_instance(inst.id)
+                store.delete_instance(inst_id)
             continue
         try:
             target_url = normalize_destination(url_text or _LINGARR_DEFAULT_URL)
@@ -702,14 +705,14 @@ def _migrate_lingarr_instance(
         }
         migrated_settings["server_url"] = target_url
         store.save_instance_settings(
-            inst.id,
+            inst_id,
             migrated_settings,
             schema=DestinationSchema(),
             settings_version=1,
         )
         if token_text and not mask_credential_refusal("api_token", token_text, None):
             origin = effective_destinations(_LINGARR_SCHEMA, {"server_url": target_url})
-            owner = (INSTANCE, inst.id)
+            owner = (INSTANCE, inst_id)
             if not store.secrets_for_request(owner, origin).get("api_token"):
                 store.set_secret(owner, "api_token", token_text, destinations=origin)
 
@@ -1117,8 +1120,10 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             if instance is not None and instance.plugin_id in removing_plugins:
                 # A removal supersedes the migration's pending selection.
                 return
-            if _same_row(instance, engine, receipt.get("engine_created_at")) and not (
-                receipt.get("ai_retired") and engine == receipt.get("ai")
+            if (
+                instance is not None
+                and _same_row(instance, engine, receipt.get("engine_created_at"))
+                and not (receipt.get("ai_retired") and engine == receipt.get("ai"))
             ):
                 if instance.plugin_id != _LINGARR_PLUGIN_ID and not store.plugin_active(
                     instance.plugin_id

@@ -716,12 +716,12 @@ describe("TranslationStep", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not offer Lingarr, which stays a legacy engine", async () => {
+  it("offers Lingarr when installed as a catalog translator plugin", async () => {
     serve(firstRun({ instances: [aiEngine(), second, lingarr()] }));
     customRender(<TranslationStep onNext={onNext} />);
 
     await screen.findByRole("button", { name: "Use Google Translate" });
-    expect(screen.queryByText("Lingarr")).not.toBeInTheDocument();
+    expect(screen.getByText("Lingarr")).toBeInTheDocument();
   });
 
   it("explains an official engine that is installed and cannot run", async () => {

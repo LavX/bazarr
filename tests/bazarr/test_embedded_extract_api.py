@@ -300,6 +300,11 @@ def test_translate_keeps_its_cache_only_path(endpoint, monkeypatch):
     call, queued, _root = endpoint
     translated = {}
     monkeypatch.setattr(
+        api_mod,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
+    monkeypatch.setattr(
         api_mod, "translate_subtitles_file", lambda **kw: translated.update(kw)
     )
 

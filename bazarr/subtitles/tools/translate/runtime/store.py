@@ -161,8 +161,20 @@ def collect_secret_values() -> set[str]:
     A secret that will not decrypt is skipped with a warning. A database error
     raises, so the scrubber keeps the set it already has.
     """
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.exc import UnboundExecutionError
+
     from app.database import database
     from secret_store import decrypt_secret
+
+    try:
+        bind = database.get_bind()
+    except UnboundExecutionError:
+        return set()
+    if bind is None or not sa_inspect(bind).has_table(
+        TableTranslatorSecret.__tablename__
+    ):
+        return set()
 
     values: set[str] = set()
     for encrypted in (

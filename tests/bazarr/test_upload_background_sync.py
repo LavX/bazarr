@@ -1811,7 +1811,7 @@ def review_translator(upload_flow, monkeypatch, request):
         return SimpleNamespace(
             kind="translated",
             lines=["Translated text" for _ in spec.lines],
-            partial_error=None,
+            partial_error=getattr(service, "partial_error", None),
             engine_name="Translator",
             complete=lambda: None,
             publication_failed=None,

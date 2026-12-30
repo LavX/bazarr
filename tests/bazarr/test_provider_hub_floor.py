@@ -2008,7 +2008,9 @@ def test_opt_in_provider_activates_after_the_real_application_migration(
         print(
             f"Provider startup launches after migrations through verified Landlock: {len(launches)}"
         )
-        (row,) = hub.load_state()["installations"].values()
+        installations = hub.load_state()["installations"]
+        assert "exampleother" in installations
+        row = installations["exampleother"]
         assert row["state"] == "active" and Path(row["active_path"]).is_relative_to(
             runtime_snapshot
         )

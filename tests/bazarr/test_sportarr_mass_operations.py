@@ -317,6 +317,10 @@ def test_translating_binds_its_own_operation_per_item():
     operation = MagicMock()
     with (
         patch(
+            "subtitles.tools.translate.availability.translation_available",
+            return_value=SimpleNamespace(available=True, reason=""),
+        ),
+        patch(
             "sportarr.profile_hooks.manual_translation_operation",
             return_value=operation,
         ) as bind,
@@ -351,6 +355,10 @@ def test_a_target_the_profile_does_not_want_skips_the_item_not_the_batch():
         "metadata": None,
     }
     with (
+        patch(
+            "subtitles.tools.translate.availability.translation_available",
+            return_value=SimpleNamespace(available=True, reason=""),
+        ),
         patch(
             "sportarr.profile_hooks.manual_translation_operation",
             side_effect=ValueError("not wanted"),
@@ -825,6 +833,10 @@ def test_an_embedded_sports_item_extracts_the_track_when_it_runs():
     operation = MagicMock()
     with (
         patch(
+            "subtitles.tools.translate.availability.translation_available",
+            return_value=SimpleNamespace(available=True, reason=""),
+        ),
+        patch(
             "subtitles.tools.translate.batch.extract_embedded_subtitle",
             return_value="/config/extracted_subs/embedded.en.srt",
         ) as extract,
@@ -867,6 +879,10 @@ def test_an_unextractable_sports_track_skips_the_item_not_the_batch():
         "metadata": None,
     }
     with (
+        patch(
+            "subtitles.tools.translate.availability.translation_available",
+            return_value=SimpleNamespace(available=True, reason=""),
+        ),
         patch(
             "subtitles.tools.translate.batch.extract_embedded_subtitle",
             return_value=None,

@@ -83,12 +83,14 @@ describe("MassTranslateForm and the translation gate", () => {
     expect(screen.queryByText(/Google Translate/)).not.toBeInTheDocument();
   });
 
-  it("keeps the action enabled and names the engine when the gate is open", async () => {
+  it("keeps the action enabled when the gate is open", async () => {
     configure("openrouter", { available: true, reason: "" });
     customRender(<MassTranslateForm items={[MOVIE]} />);
 
     expect(
-      await screen.findByText(/AI Subtitle Translator/),
+      await screen.findByText(
+        /The engine selected on the Translation page will be used to translate/,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Translate 1 Item(s)" }),
@@ -379,19 +381,5 @@ describe("MassTranslateForm and the manual pick", () => {
     expect(
       screen.getByRole("button", { name: "Translate 1 Item(s)" }),
     ).toBeEnabled();
-  });
-
-  it("shows no picker and never asks for the page's state while the new translator is off", async () => {
-    settings();
-    const asked = translatorStatus(false, { available: true, reason: "" });
-    customRender(<MassTranslateForm items={[MOVIE]} />);
-
-    expect(
-      await screen.findByText(/Google Translate will be used/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("combobox", { name: "Translate with" }),
-    ).not.toBeInTheDocument();
-    expect(asked).toEqual([]);
   });
 });

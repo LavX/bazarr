@@ -16,6 +16,16 @@ def _missing_language(alpha3, hi=False, forced=False):
 pytestmark = pytest.mark.usefixtures("languages_loaded")
 
 
+@pytest.fixture(autouse=True)
+def _open_translation_gate(monkeypatch):
+    from subtitles import processing
+    from subtitles.tools.translate import availability
+
+    ok = availability.TranslationAvailability(True, "")
+    monkeypatch.setattr(availability, "translation_available", lambda *a, **k: ok)
+    monkeypatch.setattr(processing, "translation_available", lambda *a, **k: ok)
+
+
 @pytest.mark.parametrize("source_score_percent", [90, 100, None])
 def test_downloaded_series_subtitle_queues_episode_translation(source_score_percent):
     from subtitles.processing import _trigger_auto_translation

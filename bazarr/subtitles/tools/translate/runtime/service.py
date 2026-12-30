@@ -369,8 +369,13 @@ class RuntimeTranslatorService:
                 MESSAGES["destination_is_link"], "destination_is_link"
             )
         if self.sports_operation is not None:
-            expected_versions = tuple(
-                translation_write_kwargs(self, job_id).get("expected_versions") or ()
+            raw_expected = translation_write_kwargs(self, job_id).get(
+                "expected_versions"
+            )
+            expected_versions = (
+                tuple(raw_expected)
+                if isinstance(raw_expected, (list, tuple, set))
+                else ()
             )
             if expected_versions:
                 validate_subtitle_versions(expected_versions)
