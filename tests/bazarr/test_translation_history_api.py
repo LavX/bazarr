@@ -201,42 +201,6 @@ def test_the_boot_time_create_all_does_not_build_the_ledger_tables():
     } <= MIGRATION_ONLY_TABLES
 
 
-def test_a_switched_off_import_of_the_api_leaves_the_runtime_package_unloaded(tmp_path):
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    config_dir = tmp_path / "data"
-    (config_dir / "config").mkdir(parents=True)
-    (config_dir / "config" / "config.yaml").write_text(
-        "translator:\n  runtime_v2: false\n", encoding="utf-8"
-    )
-
-    bazarr = str(Path(__file__).parents[2] / "bazarr")
-    code = (
-        "import api, sys; "
-        "print('runtime' if 'subtitles.tools.translate.runtime' in sys.modules else 'clean', "
-        "'api.translation' in sys.modules)"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        cwd=bazarr,
-        env={
-            **os.environ,
-            "NO_CLI": "true",
-            "BAZARR_CONFIG_DIR": str(config_dir),
-            "PYTHONPATH": os.pathsep.join([bazarr, *sys.path]),
-        },
-    )
-    assert result.stdout.strip().splitlines()[-1] == "clean False", result.stderr[
-        -2000:
-    ]
-
-
 def test_running_history_includes_live_progress_source_label_and_started_connection(
     client, monkeypatch
 ):

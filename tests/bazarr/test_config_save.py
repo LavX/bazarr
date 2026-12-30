@@ -2255,38 +2255,6 @@ def test_a_short_plugin_secret_saves(monkeypatch, plugin_secret):
     assert plugin_secret.settings.credplug.token == "abc"  # pragma: allowlist secret
 
 
-@pytest.mark.parametrize("submitted", [["***"], ["previous-key", "***"]])
-def test_the_mask_text_never_enters_a_credential_list(monkeypatch, submitted):
-    from dynaconf.validator import ValidationError
-    from app import config
-
-    saved = _settings_save_harness(monkeypatch)
-    monkeypatch.setattr(
-        config.settings.translator, "gemini_keys", ["previous-key"]
-    )  # pragma: allowlist secret
-
-    with pytest.raises(ValidationError) as refusal:
-        config.save_settings([("settings-translator-gemini_keys", submitted)])
-
-    assert str(refusal.value).startswith("translator.gemini_keys cannot be ***")
-    assert saved == []
-    assert list(config.settings.translator.gemini_keys) == [
-        "previous-key"
-    ]  # pragma: allowlist secret
-
-
-def test_a_credential_list_takes_short_entries(monkeypatch):
-    from app import config
-
-    saved = _settings_save_harness(monkeypatch)
-    monkeypatch.setattr(config.settings.translator, "gemini_keys", ["abc"])
-
-    config.save_settings([("settings-translator-gemini_keys", ["abc", "abd"])])
-
-    assert len(saved) == 1
-    assert list(config.settings.translator.gemini_keys) == ["abc", "abd"]
-
-
 @pytest.mark.parametrize(
     "value",
     [["a", "b"], [None], ["line\nbreak"], ["enc:v1:cipher"], [" "], ["a" * 4097]],

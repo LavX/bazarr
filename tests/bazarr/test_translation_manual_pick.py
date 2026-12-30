@@ -97,12 +97,12 @@ def test_a_back_end_whose_plugin_stopped_is_refused_with_the_engines_reason(env)
     assert answer.available is False and "plugin is not installed" in answer.reason
 
 
-def test_a_back_end_of_a_paused_engine_is_refused_with_the_cause(env):
+def test_a_back_end_of_a_held_engine_is_refused_with_the_cause(env):
     instance = env.ai_engine()
     picked = env.connection(instance, model="pick")
-    env.holds.pause_for_drain(instance.id)
+    env.holds.hold_for_install(instance.id)
     answer = gate.pinned_gate(picked.id, env.store, env.holds, env.workers)
-    assert (answer.available, answer.cause) == (False, gate.SIDECAR_DRAIN)
+    assert (answer.available, answer.cause) == (False, gate.AWAITING_INSTALL)
 
 
 def test_a_pick_is_a_back_end_or_an_engine_and_the_job_record_tells_them_apart():
@@ -161,10 +161,13 @@ def test_an_engine_that_cannot_take_a_job_is_refused_with_the_engines_reason(env
     )
     assert answer.available is False and "plugin is not installed" in answer.reason
     env.active.add(SECOND_PLUGIN)
-    env.holds.pause_for_drain(google.id)
-    assert gate.pinned_gate(
-        pick.pin_value(engine_id=google.id), env.store, env.holds, env.workers
-    ).cause == (gate.SIDECAR_DRAIN)
+    env.holds.hold_for_install(google.id)
+    assert (
+        gate.pinned_gate(
+            pick.pin_value(engine_id=google.id), env.store, env.holds, env.workers
+        ).cause
+        == gate.AWAITING_INSTALL
+    )
 
 
 def test_a_gate_that_cannot_read_the_configuration_is_closed_and_says_why(env):
@@ -206,28 +209,16 @@ def test_with_the_runtime_on_a_pick_is_answered_for_that_back_end(
     assert seen == [7, 7]
 
 
-def test_with_the_runtime_off_a_pick_is_refused_and_never_dropped_silently(monkeypatch):
-    import sys
-
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
-    for name in [
-        name
-        for name in sys.modules
-        if name.startswith("subtitles.tools.translate.runtime")
-    ]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setitem(
-        sys.modules, "subtitles.tools.translate.runtime", None
-    )  # an import now raises
+def test_with_the_runtime_unavailable_a_pick_is_refused(monkeypatch):
+    monkeypatch.setattr(availability, "runtime_active", lambda: False)
     assert tuple(availability.translation_available(pin=3)) == (
         False,
-        availability.PICK_NEEDS_RUNTIME,
+        availability.RUNTIME_UNAVAILABLE,
     )
-    # Without a pick the old gate answers as it always did.
-    assert tuple(availability.translation_available()) == (True, "")
+    assert tuple(availability.translation_available()) == (
+        False,
+        availability.RUNTIME_UNAVAILABLE,
+    )
 
 
 # ----------------------------------------------------------------------------------- the queue in main.py
@@ -830,7 +821,7 @@ def test_the_translate_action_refuses_a_pick_while_the_runtime_is_off(
     monkeypatch.setattr(availability, "runtime_active", lambda: False)
     call = _manual_translate(schema_session, monkeypatch)
     answer, events = call(connection_id=6)
-    assert answer == (availability.PICK_NEEDS_RUNTIME, 409) and events == []
+    assert answer == (availability.RUNTIME_UNAVAILABLE, 409) and events == []
 
 
 def test_the_translate_action_says_why_when_the_job_already_runs(
@@ -906,7 +897,7 @@ def test_the_batch_refuses_both_a_back_end_and_an_engine(monkeypatch):
 def test_the_batch_refuses_a_pick_the_gate_refuses(monkeypatch):
     monkeypatch.setattr(availability, "runtime_active", lambda: False)
     answer, fed = _batch_call(monkeypatch)({"connection_id": 6})
-    assert answer == ({"error": availability.PICK_NEEDS_RUNTIME}, 409) and fed == []
+    assert answer == ({"error": availability.RUNTIME_UNAVAILABLE}, 409) and fed == []
 
 
 MASS_ITEM = {
@@ -1027,7 +1018,7 @@ def test_the_editor_endpoint_without_a_pick_queues_as_it_always_did(monkeypatch)
     monkeypatch.setattr(
         api_mod,
         "translation_available",
-        lambda translator_type: availability.TranslationAvailability(True, ""),
+        lambda *args, **kwargs: availability.TranslationAvailability(True, ""),
     )
     answer, queued = _editor_call(monkeypatch, EDITOR_BODY)
     assert answer == ({"jobId": 12}, 202) and "pinned_connection_id" not in queued[0]
@@ -1089,7 +1080,7 @@ def test_the_editor_runs_on_the_picked_engine_alone(env, editor_queue, monkeypat
 def test_the_editor_endpoint_refuses_a_pick_the_gate_refuses(monkeypatch):
     monkeypatch.setattr(availability, "runtime_active", lambda: False)
     answer, queued = _editor_call(monkeypatch, {**EDITOR_BODY, "connectionId": 6})
-    assert answer == ({"error": availability.PICK_NEEDS_RUNTIME}, 409) and queued == []
+    assert answer == ({"error": availability.RUNTIME_UNAVAILABLE}, 409) and queued == []
 
 
 # ------------------------------------------------------------------------------- ids below one are no pick
@@ -1244,26 +1235,7 @@ def test_a_mass_translate_with_a_pick_that_is_gone_fails_with_the_reason(monkeyp
         )
 
 
-# ------------------------------------------------------ a pick is never dropped when the switch goes off
-
-
-def test_an_editor_job_with_a_pick_fails_with_the_reason_when_the_new_translator_was_switched_off(
-    editor_queue, monkeypatch
-):
-    from subtitles.tools.translate import editor
-
-    monkeypatch.setattr(availability, "runtime_active", lambda: False)
-    monkeypatch.setattr(
-        editor,
-        "OpenRouterTranslatorService",
-        lambda **kwargs: pytest.fail("the old service ran without the pick"),
-    )
-    job_id = editor.enqueue_editor_translation(
-        [{"position": 1, "line": "Hello"}], "en", "fr", pinned_connection_id=4
-    )
-    _run_editor_job(editor_queue, job_id)
-    state = editor.editor_translation_state(job_id)
-    assert state["status"] == "failed" and state["error"] == pick.SWITCHED_OFF
+# ------------------------------------------------------ pick bookkeeping around queued jobs
 
 
 @pytest.fixture
@@ -1311,80 +1283,6 @@ def queued_job(monkeypatch):
     return main
 
 
-def _switch_off(main, monkeypatch):
-    monkeypatch.setattr(main, "_runtime_active", lambda: False)
-    monkeypatch.setattr(
-        main,
-        "TranslatorFactory",
-        SimpleNamespace(
-            create_translator=lambda *a, **k: pytest.fail(
-                "the old translator ran without the pick"
-            )
-        ),
-    )
-
-
-def test_a_queued_translation_with_a_pick_fails_with_the_reason_when_the_new_translator_was_switched_off(
-    queued_job, monkeypatch
-):
-    main = queued_job
-    _pin(main, 5)  # the request with the pick adds the queue job
-    assert _request(main) == 101
-    _switch_off(
-        main, monkeypatch
-    )  # the new translator is switched off while that job waits
-    with pytest.raises(main.JobFailed) as caught:
-        _request(main, job_id=101)
-    assert (
-        str(caught.value) == pick.SWITCHED_OFF
-        and caught.value.reason == pick.SWITCHED_OFF_REASON
-    )
-
-
-def test_a_retry_through_the_jobs_page_of_a_picked_translation_is_still_a_picked_one(
-    queued_job, monkeypatch
-):
-    """A retryable failure, a retry (a new queue job for the same call), the switch turned off, then the job runs."""
-    from subtitles.tools.translate.runtime import service
-
-    main = queued_job
-    _pin(main, 5)
-    assert _request(main) == 101
-
-    class Failing:
-        partial_error = None
-        skipped = False
-
-        def __init__(self, **kwargs):
-            pass
-
-        def translate(self, job_id=None):
-            from subtitles.tools.translate.runtime.service import (
-                TranslationRuntimeError,
-            )
-
-            raise TranslationRuntimeError(
-                "The engine is rate limited.", "rate_limited", retry_later=True
-            )
-
-    monkeypatch.setattr(service, "RuntimeTranslatorService", Failing)
-    with pytest.raises(Exception, match="rate limited"):
-        _request(
-            main, job_id=101
-        )  # the first attempt runs and fails with a retryable error
-    # The Jobs page retries it: the same call under a new queue id. Then the switch is turned off.
-    _switch_off(main, monkeypatch)
-    with pytest.raises(main.JobFailed) as caught:
-        _request(main, job_id=102)
-    assert (
-        str(caught.value) == pick.SWITCHED_OFF
-        and caught.value.reason == pick.SWITCHED_OFF_REASON
-    )
-    # It stays a picked one for the next retry too.
-    with pytest.raises(main.JobFailed):
-        _request(main, job_id=103)
-
-
 def test_a_finished_picked_translation_forgets_its_pick(queued_job, monkeypatch):
     from subtitles.tools.translate.runtime import service
 
@@ -1419,75 +1317,6 @@ def test_a_later_request_for_the_same_pair_replaces_the_note_of_an_earlier_pick(
     # A request with no pick queues its own job: the pair is no longer a picked one.
     assert _request(main) == 102
     assert pick.noted(key) is False
-
-
-def test_a_request_with_no_pick_that_the_queue_dedupes_onto_a_picked_job_cannot_take_its_guard_away(
-    queued_job, monkeypatch
-):
-    """The queue hands an identical pending call its own job id back. With the switch off the picked job must still
-    fail with the reason, not run on the old translator because a second request wiped its note."""
-    main = queued_job
-    _pin(main, 5)
-    assert _request(main) == 101
-    # The switch is turned off, and the identical request with no pick is deduplicated onto job 101.
-    monkeypatch.setattr(main, "_runtime_active", lambda: False)
-    monkeypatch.setattr(
-        main,
-        "jobs_queue",
-        SimpleNamespace(add_job_from_function=lambda label, **kwargs: 101),
-    )
-    assert _request(main) == 101
-    _switch_off(main, monkeypatch)
-    monkeypatch.setattr(
-        main,
-        "jobs_queue",
-        SimpleNamespace(
-            get_job_name=lambda job_id: "Translating Film",
-            update_job_name=lambda **kwargs: None,
-        ),
-    )
-    with pytest.raises(main.JobFailed) as caught:
-        _request(main, job_id=101)
-    assert str(caught.value) == pick.SWITCHED_OFF
-
-
-def test_a_request_with_no_pick_that_makes_its_own_job_runs_on_its_own(
-    queued_job, monkeypatch
-):
-    main = queued_job
-    _pin(main, 5)
-    assert _request(main) == 101
-    assert (
-        _request(main) == 102
-    )  # another job: the arguments differ, so the queue did not deduplicate
-    monkeypatch.setattr(main, "_runtime_active", lambda: False)
-    monkeypatch.setattr(
-        main,
-        "TranslatorFactory",
-        SimpleNamespace(
-            create_translator=lambda *a, **k: Mock(
-                partial_error=None, skipped=False, translate=lambda job_id=None: True
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        main,
-        "jobs_queue",
-        SimpleNamespace(
-            get_job_name=lambda job_id: "Translating Film",
-            update_job_name=lambda **kwargs: None,
-        ),
-    )
-    monkeypatch.setattr(
-        main,
-        "settings",
-        SimpleNamespace(translator=SimpleNamespace(translator_type="google_translate")),
-    )
-    _request(
-        main, job_id=102
-    )  # the job with no pick runs, and is not failed by the other job's note
-    with pytest.raises(main.JobFailed):
-        _request(main, job_id=101)
 
 
 def test_a_request_that_joins_a_picked_job_leaves_it_picked(queued_job, monkeypatch):

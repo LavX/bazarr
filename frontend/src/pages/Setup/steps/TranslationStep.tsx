@@ -108,13 +108,9 @@ const TranslationStep: FC<WizardStepProps> = ({
     data?.available_engines?.find(
       (item) => item.plugin_id === GOOGLE_PLUGIN_ID,
     ) ?? null;
-  // Any other engine that is installed and ready is offered as it is, as on the page. Lingarr is a
-  // legacy engine and stays one: it is set up in its own place, not offered here.
+  // Any other engine that is installed and ready is offered as it is, as on the page.
   const others = engines.filter(
-    (item) =>
-      !isPrimaryAiEngine(item) &&
-      !item.legacy &&
-      item.plugin_id !== GOOGLE_PLUGIN_ID,
+    (item) => !isPrimaryAiEngine(item) && item.plugin_id !== GOOGLE_PLUGIN_ID,
   );
   const busy = starting || pointers.isPending || install.busy;
   // Translation is already set up (an engine is selected, or a back end is saved): the step says so and

@@ -24,7 +24,6 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSettingsMutation } from "@/apis/hooks";
 import { useInstanceName } from "@/apis/hooks/site";
-import { useTranslationRuntime } from "@/apis/hooks/translation";
 import { useMediaServerDisconnectPending } from "./steps/mediaServer/operations";
 import { PHASE_LABELS, type StepOutcome, WIZARD_PHASES } from "./steps/types";
 import { clearPersistedConnectionTests } from "./connectionTests";
@@ -103,12 +102,9 @@ const OnboardingWizardBody: FunctionComponent = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature],
   );
-  // The translation step offers the new engines while the new translator is
-  // on, and is the step it always was while it is off.
-  const translationRuntime = useTranslationRuntime();
   const steps = useMemo(
-    () => buildSteps({ intent, mediaServers, translationRuntime }),
-    [intent, mediaServers, translationRuntime],
+    () => buildSteps({ intent, mediaServers }),
+    [intent, mediaServers],
   );
 
   const { index, step: current, goTo, reset } = useWizardStep(steps);

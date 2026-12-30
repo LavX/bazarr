@@ -55,7 +55,7 @@ from .failure import (
     publish_failed_exhausted_message,
     publish_failed_permanent_message,
 )
-from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, LegacyResult
+from .dispatch import DispatchFailed, Dispatcher, JobSpec
 from .jobs import line_digest, target_key
 
 logger = logging.getLogger(__name__)
@@ -69,20 +69,6 @@ class TranslationRuntimeError(JobFailed):
     def __init__(self, message: str, reason: str, retry_later: bool = False):
         super().__init__(message, reason=reason, retryable=retry_later)
         self.retry_later = retry_later
-
-
-def _unreachable(error: BaseException) -> bool:
-    """Whether an in-core service failed because its server could not be reached."""
-    import requests
-    from deep_translator.exceptions import RequestError
-
-    if isinstance(
-        error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
-    ):
-        return True
-    return isinstance(error, RequestError) and str(error).startswith(
-        ("Connection error", "Request timed out")
-    )
 
 
 def _media_context(
@@ -370,58 +356,6 @@ class RuntimeTranslatorService:
         self._check()
         validate_source_translation_input(self)
 
-    def _legacy(self, engine, instance):
-        from ..services.translator_factory import TranslatorFactory
-
-        service = TranslatorFactory.create_translator(
-            engine.translator_type,
-            source_srt_file=self.source_srt_file,
-            dest_srt_file=self.dest_srt_file,
-            lang_obj=self.lang_obj,
-            from_lang=self.from_lang,
-            to_lang=self.to_lang,
-            media_type=self.media_type,
-            video_path=self.video_path,
-            orig_to_lang=self.orig_to_lang,
-            forced=self.forced,
-            hi=self.hi,
-            sonarr_series_id=self.sonarr_series_id,
-            sonarr_episode_id=self.sonarr_episode_id,
-            radarr_id=self.radarr_id,
-            arr_instance_id=self.arr_instance_id,
-            expected_destination_versions=self.expected_destination_versions,
-            **(
-                {"sports_operation": self.sports_operation, "cancel": self.cancel}
-                if self.sports_operation
-                else {}
-            ),
-            **(
-                {
-                    "source": self.source,
-                    "source_video_version": self.source_video_version,
-                }
-                if self.source is not None
-                else {}
-            ),
-        )
-        if self.source is not None:
-            # The legacy service reopens the input and publishes it itself. Keep
-            # the source selection and this job's input and destination versions.
-            service.source_tool = getattr(self, "source_tool", None)
-            service.expected_runtime_versions = self._versions
-        try:
-            published = service.translate(job_id=self._job_id)
-        except Exception as error:
-            if _unreachable(error):
-                raise LegacyDeclined(
-                    f"The {engine.name} server could not be reached."
-                ) from error
-            raise
-        return LegacyResult(
-            published=published or self.dest_srt_file,
-            partial_error=getattr(service, "partial_error", None),
-        )
-
     def translate(self, job_id=None):
         self._job_id = job_id
         if self.source is not None and self.source_video_version is None:
@@ -434,6 +368,12 @@ class RuntimeTranslatorService:
             raise TranslationRuntimeError(
                 MESSAGES["destination_is_link"], "destination_is_link"
             )
+        if self.sports_operation is not None:
+            expected_versions = tuple(
+                translation_write_kwargs(self, job_id).get("expected_versions") or ()
+            )
+            if expected_versions:
+                validate_subtitle_versions(expected_versions)
         # The versions of the source and of the destination as they are when the job starts, before the source
         # is read and before the engine is asked: whatever the remote call took, an edit made meanwhile must not
         # be published over. A source that is a link is followed, as the old services followed it.
@@ -532,7 +472,6 @@ class RuntimeTranslatorService:
             pin_from_job=True,
             check_cancel=self._check,
             progress=self._progress,
-            legacy=self._legacy,
             before_send=self._check_source_before_send
             if self.source is not None
             else None,
@@ -755,57 +694,6 @@ def translate_lines(
                 progress_message=message,
             )
 
-    def legacy(engine, instance):
-        from ..services.translator_factory import TranslatorFactory
-
-        # Lingarr reads the two languages from the service it is built with.
-        service = TranslatorFactory.create_translator(
-            engine.translator_type,
-            source_srt_file=None,
-            dest_srt_file=None,
-            lang_obj=None,
-            to_lang=None,
-            from_lang=source_language,
-            media_type=media_type,
-            video_path=None,
-            orig_to_lang=target_language,
-            forced=False,
-            hi=False,
-            sonarr_series_id=None,
-            sonarr_episode_id=None,
-            radarr_id=None,
-        )
-        try:
-            answered = service._translate_content(list(lines), job_id=job_id)
-        except Exception as error:
-            if _unreachable(error):
-                raise LegacyDeclined(
-                    f"The {engine.name} server could not be reached."
-                ) from error
-            raise
-        if not isinstance(answered, list):
-            # The service answers None when the reply was not what it expected. That is a failure, not a
-            # translation that left every line as it was.
-            raise TranslationRuntimeError(
-                f"{engine.name} did not return a usable translation.", "invalid_result"
-            )
-        by_position = {
-            item["position"]: item["line"]
-            for item in answered
-            if isinstance(item, dict) and isinstance(item.get("line"), str)
-        }
-        missing = sum(
-            1
-            for index, text in enumerate(lines)
-            if text.strip() and index not in by_position
-        )
-        return LegacyResult(
-            lines=[by_position.get(index, text) for index, text in enumerate(lines)],
-            partial_error=f"No translated text was returned for {missing} of {len(lines)} cues."
-            if missing
-            else None,
-        )
-
     spec = JobSpec(
         source_key="editor:" + line_digest(lines),
         target_key=target_key(target_language),
@@ -822,7 +710,6 @@ def translate_lines(
         },
         check_cancel=check,
         progress=progress,
-        legacy=legacy,
         queue_job_id=job_id,
     )
     try:

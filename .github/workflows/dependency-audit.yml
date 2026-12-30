@@ -65,10 +65,9 @@ jobs:
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet -r requirements.txt -r postgres-requirements.txt
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet --no-deps signalrcore==1.0.2
           "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet pip-audit
-          # PYSEC-2022-252 affects deep-translator==1.11.4, which has no upstream fix release.
           # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) affects pillow==13.0.0 in PIL.ImageMath,
           # which has no upstream fix release yet and is not used by Bazarr+.
-          "$RUNNER_TEMP/audit-venv/bin/pip-audit" --local --ignore-vuln PYSEC-2022-252 --ignore-vuln CVE-2026-137940
+          "$RUNNER_TEMP/audit-venv/bin/pip-audit" --local --ignore-vuln CVE-2026-137940
 
   frontend-audit:
     name: Frontend dependency audit

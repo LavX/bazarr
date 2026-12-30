@@ -32,9 +32,8 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from uuid import uuid4
 
 from provider_hub.plugin_manifest import parse_plugin_manifest
-from secret_store.scrub import mask_credential_refusal
 
-from . import catalog_view, legacy_engines
+from . import catalog_view
 from .destinations import (
     DestinationError,
     DestinationSchema,
@@ -506,7 +505,6 @@ class TranslatorSettingsService:
         update_lookup: Callable[[str], str | None] | None = None,
         cost_limits: Callable[[], "CostLimits"] | None = None,
         legacy: bool = False,
-        lingarr: legacy_engines.ConfigLingarr | None = None,
         test_ready: Callable[[], bool] | None = None,
     ):
         self._store = store
@@ -520,10 +518,8 @@ class TranslatorSettingsService:
         self._catalog_engines = catalog_engines or catalog_view.available_engines
         self._update_lookup = update_lookup or catalog_view.update_version
         self._cost_limits = cost_limits
-        # Whether the engines served by code in Bazarr+ itself (Lingarr) are listed. Their settings stay in the
-        # settings they always used, so nothing is migrated.
+        # Controls whether pre-2.8 cached-install takeover state is attached to the official engine view.
         self._legacy = legacy
-        self._lingarr = lingarr or legacy_engines.ConfigLingarr()
 
     # ------------------------------------------------------------- schema
     def _parsed(self, plugin: InstalledPlugin | None):
@@ -619,11 +615,6 @@ class TranslatorSettingsService:
         return self._store.pointers()
 
     def snapshot(self) -> dict[str, Any]:
-        if self._legacy:
-            for legacy in legacy_engines.LEGACY_ENGINES.values():
-                self._store.ensure_instance(
-                    legacy.plugin_id, name=legacy.name, settings_version=1
-                )
         engine, fallback = self.pointers()
         return {
             "enabled": True,
@@ -650,9 +641,6 @@ class TranslatorSettingsService:
         return listed + ["queue"]
 
     def instance_view(self, instance) -> dict[str, Any]:
-        legacy = legacy_engines.legacy_engine_for(instance.plugin_id)
-        if legacy is not None:
-            return self._legacy_view(instance, legacy)
         store = self._store
         plugin = self._plugin(instance.plugin_id)
         schema = self._engine_schema(plugin)
@@ -705,12 +693,9 @@ class TranslatorSettingsService:
             view["description"] = description.strip()[:300]
         # Legacy 2.7 migration only: cached-install takeover state belongs solely to the official engine.
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and self._legacy:
-            from . import cached_install, runtime_v2_flag
+            from . import cached_install
 
-            if (
-                runtime_v2_flag()
-                and (install := cached_install.view(store, instance)) is not None
-            ):
+            if (install := cached_install.view(store, instance)) is not None:
                 view["legacy_install"] = install
         return view
 
@@ -728,42 +713,6 @@ class TranslatorSettingsService:
             and getattr(plugin, "source_id", None) == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
             and not getattr(plugin, "development_source", False)
         )
-
-    def _legacy_view(self, instance, legacy) -> dict[str, Any]:
-        """An engine Bazarr+ runs itself: its address, and whether a token is set, never the token."""
-        fields = legacy_engines.LINGARR_FIELDS
-        token = self._lingarr.token()
-        secrets: dict[str, Any] = {}
-        if token:
-            secrets[legacy_engines.TOKEN_KEY] = {"configured": True}
-            if len(token) >= legacy_engines.LAST_FOUR_MIN_LENGTH:
-                secrets[legacy_engines.TOKEN_KEY]["last4"] = token[-4:]
-        return {
-            "id": instance.id,
-            "plugin_id": instance.plugin_id,
-            "name": instance.name or legacy.name,
-            "official": False,
-            "legacy": True,
-            "description": legacy_engines.DESCRIPTION,
-            "enabled": bool(instance.enabled),
-            "revision": instance.revision,
-            "awaiting_secrets": False,
-            "configured": self._store.instance_configured(instance),
-            "settings_version": 1,
-            "plugin_version": None,
-            "plugin": None,
-            "schema": {
-                "settings_version": 1,
-                "endpoints": [],
-                "backend_types": {},
-                "fields": [dict(item) for item in fields],
-            },
-            "values": _without_unsafe_addresses(
-                fields, {legacy_engines.URL_KEY: self._lingarr.url()}
-            ),
-            "secrets": secrets,
-            "connections": [],
-        }
 
     def connection_view(self, instance, connection) -> dict[str, Any]:
         plugin = self._serving_plugin(instance, connection)
@@ -825,7 +774,6 @@ class TranslatorSettingsService:
     # ------------------------------------------------------------ pointers
     def set_pointers(self, payload: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Change the engine, the fallback or both. Both are checked before either is saved."""
-        from . import runtime_v2_flag
         from .legacy_migration import settle_legacy_selection
 
         proposed: dict[str, Any] = {}
@@ -840,7 +788,7 @@ class TranslatorSettingsService:
         try:
             with self._store._pointer_cycle():
                 change = self._store.set_pointer_pair(**proposed)
-                if proposed and runtime_v2_flag():
+                if proposed:
                     settle_legacy_selection(self._store)
         except TranslatorStoreError as error:
             raise ServiceError(str(error)) from error
@@ -882,58 +830,36 @@ class TranslatorSettingsService:
                 revision=instance.revision,
             )
         # Everything that may call the plugin (its validate hook) or read the manifest is done first, before any
-        # lock is taken: a slow plugin must not hold the config lock. The revision check inside the transaction
-        # still refuses a save whose state moved in the meantime.
-        legacy = legacy_engines.legacy_engine_for(instance.plugin_id) is not None
+        # transaction is opened. The revision check inside the transaction still refuses a save whose state moved.
         commit: Callable[[], None] | None = None
         if values is not None or clear:
-            if not legacy:
-                plugin = self._plugin(instance.plugin_id)
-                if plugin is None or not plugin.active:
-                    raise PluginUnavailableError(
-                        "The plugin for this engine is not installed."
-                    )
-                commit = self._prepare_engine_values(
-                    instance, plugin, values, clear, payload, expected
+            plugin = self._plugin(instance.plugin_id)
+            if plugin is None or not plugin.active:
+                raise PluginUnavailableError(
+                    "The plugin for this engine is not installed."
                 )
+            commit = self._prepare_engine_values(
+                instance, plugin, values, clear, payload, expected
+            )
         elif enabled is True:
             self._check_engine_before_turning_on(instance)
-        # The config lock is taken before the write transaction, the one order every writer of both keeps, and it
-        # is held to the end, the undo included, so nothing else writes config.yaml between the save and its undo.
-        #
-        # The settings and the switch are one save: if the switch loses a race, the settings are not kept either.
-        # An engine that keeps its settings in config.yaml has already written them when the database part fails,
-        # so it hands back an undo that puts them as they were.
-        with self._lingarr.lock():
-            undo: Callable[[], None] | None = None
-            try:
-                with self._store.transaction():
-                    if legacy and (values is not None or clear):
-                        undo = self._save_legacy_values(
-                            instance, values or {}, clear, payload, expected
-                        )
-                    elif commit is not None:
-                        commit()
-                    if enabled is not None and bool(instance.enabled) != enabled:
-                        # The switch is swapped against the revision the client sent. Only when this request's own
-                        # save has just moved it on does the switch use the revision that save produced.
-                        produced = (
-                            expected + 1 if (values is not None or clear) else expected
-                        )
-                        try:
-                            change = self._store.set_instance_enabled(
-                                instance_id, enabled, expected_revision=produced
-                            )
-                        except StoreStale as error:
-                            raise StaleRevisionError(
-                                "The engine settings changed since they were loaded.",
-                                revision=error.revision,
-                            ) from error
-                        notices += [self._notice(item) for item in change.notices]
-            except BaseException:
-                if undo is not None:
-                    undo()
-                raise
+        with self._store.transaction():
+            if commit is not None:
+                commit()
+            if enabled is not None and bool(instance.enabled) != enabled:
+                # The switch is swapped against the revision the client sent. Only when this request's own
+                # save has just moved it on does the switch use the revision that save produced.
+                produced = expected + 1 if (values is not None or clear) else expected
+                try:
+                    change = self._store.set_instance_enabled(
+                        instance_id, enabled, expected_revision=produced
+                    )
+                except StoreStale as error:
+                    raise StaleRevisionError(
+                        "The engine settings changed since they were loaded.",
+                        revision=error.revision,
+                    ) from error
+                notices += [self._notice(item) for item in change.notices]
         return {
             "engine": self.instance_view(self._instance(instance_id)),
             "notices": notices,
@@ -1024,111 +950,6 @@ class TranslatorSettingsService:
 
         return commit
 
-    def _save_legacy_values(
-        self, instance, values: Mapping[str, Any], clear: list[str], payload, expected
-    ) -> Callable[[], None]:
-        """Save the address and token of an engine served by code in Bazarr+, in the settings it always used.
-
-        The rules are those of any engine: the address is a destination, so a new one needs the person's
-        consent in the same request, a changed address never keeps the stored token, a token goes in and never
-        comes out, and the save claims the revision the caller loaded.
-        """
-        # From the read of the old address to the write of the new one no other writer of config.yaml gets in.
-        with self._lingarr.lock():
-            errors: dict[str, str] = {}
-            for key in values:
-                if key not in (legacy_engines.URL_KEY, legacy_engines.TOKEN_KEY):
-                    errors[str(key)] = "is not a setting of this engine"
-            for name in clear:
-                if name != legacy_engines.TOKEN_KEY:
-                    errors[name] = "is not a secret of this engine"
-            before = self._lingarr.url()
-            before_token = self._lingarr.token()
-            url = before
-            if legacy_engines.URL_KEY in values:
-                raw = values[legacy_engines.URL_KEY]
-                if raw is None or (isinstance(raw, str) and not raw.strip()):
-                    errors[legacy_engines.URL_KEY] = "is required"
-                elif not isinstance(raw, str):
-                    errors[legacy_engines.URL_KEY] = "must be text"
-                elif len(raw) > legacy_engines.URL_LIMIT:
-                    errors[legacy_engines.URL_KEY] = (
-                        f"must be at most {legacy_engines.URL_LIMIT} characters"
-                    )
-                else:
-                    try:
-                        url = normalize_destination(raw)
-                    except DestinationError as error:
-                        errors[legacy_engines.URL_KEY] = error.message
-            token: str | None = None  # None keeps the stored token
-            if legacy_engines.TOKEN_KEY in values:
-                given = values[legacy_engines.TOKEN_KEY]
-                if given is not None and not isinstance(given, str):
-                    errors[legacy_engines.TOKEN_KEY] = "must be text"
-                elif isinstance(given, str) and given.strip():
-                    refusal = mask_credential_refusal(
-                        legacy_engines.TOKEN_KEY, given, before_token or None
-                    )
-                    if refusal:
-                        errors[legacy_engines.TOKEN_KEY] = refusal
-                    else:
-                        token = given.strip()
-            if legacy_engines.TOKEN_KEY in clear and token is None:
-                token = ""
-            if errors:
-                raise InvalidValuesError(
-                    "The values are not valid.", field_errors=errors
-                )
-            schema = DestinationSchema(fields=legacy_engines.LINGARR_FIELDS)
-            self._require_consent(
-                schema,
-                {legacy_engines.URL_KEY: before},
-                {legacy_engines.URL_KEY: url},
-                payload,
-                new_owner=False,
-            )
-            if (
-                effective_destinations(schema, {legacy_engines.URL_KEY: before})
-                != effective_destinations(schema, {legacy_engines.URL_KEY: url})
-                and token is None
-            ):
-                token = ""  # a changed address never reuses a stored token
-            kept = dict(self._store.settings_of(instance))
-            if legacy_engines.URL_KEY in values:
-                kept[legacy_engines.SAVED_FLAG] = (
-                    True  # the person has set the address, the default included
-                )
-            try:
-                self._store.save_instance_settings(
-                    instance.id,
-                    kept,
-                    schema=DestinationSchema(),
-                    settings_version=1,
-                    expected_revision=expected,
-                )
-            except StoreStale as error:
-                raise StaleRevisionError(
-                    "The engine settings changed since they were loaded.",
-                    revision=error.revision,
-                ) from error
-            if not self._lingarr.set(url, token):
-                raise ServiceError("The Lingarr settings could not be saved.")
-
-            wrote = (url, before_token if token is None else token)
-
-            def undo() -> None:
-                # Compare and restore: only the values this save wrote are put back. Anything that changed
-                # them since belongs to a newer save and stays.
-                with self._lingarr.lock():
-                    if (self._lingarr.url(), self._lingarr.token()) != wrote:
-                        return
-                    if not self._lingarr.set(before, before_token, restoring=True):
-                        logger.error(
-                            "The Lingarr settings could not be put back after a failed save"
-                        )
-
-            return undo
-
     # -------------------------------------------------------- connections
     def request_legacy_install(
         self, connection_id: int, payload: Mapping[str, Any], *, decline: bool = False
@@ -1167,8 +988,6 @@ class TranslatorSettingsService:
         self, instance_id: int, payload: Mapping[str, Any]
     ) -> dict[str, Any]:
         instance = self._instance(instance_id)
-        if legacy_engines.legacy_engine_for(instance.plugin_id) is not None:
-            raise ServiceError("This engine has no back ends to add.")
         backend_type = payload.get("backend_type")
         if not isinstance(backend_type, str) or not backend_type:
             raise ServiceError("backend_type is required")
@@ -1304,14 +1123,12 @@ class TranslatorSettingsService:
             # Legacy 2.7 migration only: only the official engine owns TableTranslatorLegacyMigration
             # receipts for pre-2.8 OpenRouter and Gemini credentials; third-party plugins must never touch them.
             if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
-                from . import runtime_v2_flag
                 from .legacy_migration import (
                     pending_secret_field,
                     record_legacy_connection_edit,
                 )
 
-                if runtime_v2_flag():
-                    pending = pending_secret_field(self._store, connection)
+                pending = pending_secret_field(self._store, connection)
                 changed_fields = {
                     name
                     for name in before.keys() | after.keys()

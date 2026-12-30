@@ -9615,9 +9615,7 @@ def _translator_removal_pending(row) -> bool:
 
 
 def _translator_cleanup_enabled() -> bool:
-    from app.config import settings
-
-    return getattr(getattr(settings, "translator", None), "runtime_v2", False) is True
+    return True
 
 
 def _boot_data_workers_ready(

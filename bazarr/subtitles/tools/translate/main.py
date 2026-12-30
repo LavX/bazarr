@@ -19,9 +19,7 @@ from .core.translator_utils import (
 from . import pick as _pick
 from .availability import runtime_active as _runtime_active, translation_available
 from .failure_record import clear_failed_translation, record_failed_translation
-from .services.translator_factory import TranslatorFactory
 from languages.get_languages import alpha3_from_alpha2
-from app.config import settings
 from app import activity
 from app.jobs_queue import jobs_queue, JobCancelled, JobFailed
 from subtitles.tools.subsync_engines import (
@@ -227,11 +225,7 @@ def pin_translation(
 
 
 def _runtime_queue_admission():
-    if not _runtime_active():
-        return nullcontext()
-    from .runtime.gate import HOLDS
-
-    return HOLDS.drain_admission()
+    return nullcontext()
 
 
 def _runtime_follow(
@@ -657,7 +651,7 @@ def translate_subtitles_file(
                 _pick.forget_expected()
                 raise
 
-    translator_label = settings.translator.translator_type.replace("_", " ").title()
+    translator_label = "Translator"
     with _SOURCE_ENQUEUE_LOCK if source is not None else nullcontext():
         runtime_on = _runtime_active()
         source_key = (
@@ -879,14 +873,6 @@ def translate_subtitles_file(
                 _report_destination_skip(job_id, from_lang, to_lang)
                 return None
 
-        # The stored setting is what the factory gets. Every spelling of "no
-        # translator" is normalized to 'none' at boot and at save time, and the
-        # availability gate keeps any of them from reaching this job at all, so
-        # there is no default to invent here: a switched off translator is not
-        # secretly a Google one.
-        translator_type = settings.translator.translator_type
-        logging.debug(f"Using translator type: {translator_type}")  # noqa: G004
-
         translator_arguments = dict(
             source_srt_file=source_srt_file,
             dest_srt_file=dest_srt_file,
@@ -914,24 +900,13 @@ def translate_subtitles_file(
                 else {}
             ),
         )
-        if runtime_on:
-            # The selected engine of the runtime, with its failover, fallback and checkpoints, replaces the
-            # factory. The service it returns answers the same translate() call.
-            from .runtime.service import RuntimeTranslatorService
+        from .runtime.service import RuntimeTranslatorService
 
-            translator = RuntimeTranslatorService(
-                **translator_arguments,
-                source_key=source_key,
-                **(
-                    {"pinned_connection_id": source_pin}
-                    if source_pin is not None
-                    else {}
-                ),
-            )
-        else:
-            translator = TranslatorFactory.create_translator(
-                translator_type, **translator_arguments
-            )
+        translator = RuntimeTranslatorService(
+            **translator_arguments,
+            source_key=source_key,
+            **({"pinned_connection_id": source_pin} if source_pin is not None else {}),
+        )
 
         if source_tool is not None:
             translator.source_tool = source_tool

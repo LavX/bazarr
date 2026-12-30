@@ -1711,8 +1711,6 @@ def google_startup(monkeypatch, schema_session):
             return True
 
     pointers = Pointers()
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
     monkeypatch.setattr(settings.general, "provider_hub_auto_install", False)
     monkeypatch.setattr(runtime, "_runtime_tables_exist", lambda: True)
     monkeypatch.setattr(store, "ConfigPointers", lambda: pointers)
@@ -1961,7 +1959,6 @@ def test_opt_in_provider_activates_after_the_real_application_migration(
     monkeypatch.setattr(settings.general, "enabled_providers", ["exampleother"])
     monkeypatch.setattr(settings.general, "disabled_providers", ["examplehub"])
     monkeypatch.setattr(settings.general, "provider_priorities", {"exampleother": 60})
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr("app.config.write_config", lambda: True)
     monkeypatch.setattr(
         hub.PluginEnvironment,

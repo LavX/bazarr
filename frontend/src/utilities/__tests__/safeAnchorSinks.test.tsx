@@ -6,7 +6,6 @@ import queryClient from "@/apis/queries";
 import { ManualSearchView } from "@/components/modals/ManualSearchModal";
 import FieldRenderer from "@/components/plugin-settings/FieldRenderer";
 import { SourcesDrawer } from "@/pages/Settings/Providers/hub/SourcesDrawer";
-import ModelDetailsCard from "@/pages/Settings/Translator/ModelDetails";
 import AnnouncementCard from "@/pages/System/Announcements/Card";
 import HarnessAuthSection from "@/pages/Translation/HarnessAuthSection";
 import { KeyStart } from "@/pages/Translation/QuickStart";
@@ -14,7 +13,7 @@ import { customRender, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 import type { TranslationEngine } from "@/types/translation";
 
-describe("external URL sink validation and ModelDetails fetch hardening", () => {
+describe("external URL sink validation", () => {
   beforeEach(() => {
     queryClient.clear();
   });
@@ -270,31 +269,5 @@ describe("external URL sink validation and ModelDetails fetch hardening", () => 
     expect(await screen.findByText(/ABCD-1234/)).toBeInTheDocument();
     expect(screen.getByText(/the verification link/)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
-  it("hardens ModelDetails OpenRouter fetch with credentials omit, no-referrer, and response.ok check", async () => {
-    const fetcher = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 503,
-      json: async () => ({ data: [] }),
-    });
-    vi.stubGlobal("fetch", fetcher);
-
-    customRender(<ModelDetailsCard modelId="openai/gpt-4o-mini" />);
-
-    expect(
-      await screen.findByText(
-        /Model details unavailable for openai\/gpt-4o-mini/,
-      ),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(fetcher).toHaveBeenCalledWith(
-        "https://openrouter.ai/api/v1/models",
-        expect.objectContaining({
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-        }),
-      ),
-    );
   });
 });

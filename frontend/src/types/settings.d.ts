@@ -249,23 +249,9 @@ declare namespace Settings {
     default_score: number;
     min_source_score?: number;
     min_source_wait_minutes?: number;
-    gemini_keys: string[];
-    gemini_model: string;
-    gemini_batch_size: number;
-    lingarr_url: string;
-    lingarr_token: string;
     translator_info: boolean;
     use_context_memory?: boolean;
-    translator_type: string;
-    openrouter_url?: string;
-    openrouter_api_key?: string;
-    openrouter_model?: string;
-    openrouter_temperature?: number;
     openrouter_max_concurrent?: number;
-    openrouter_reasoning?: string;
-    openrouter_parallel_batches?: number;
-    openrouter_provider_routing?: string;
-    openrouter_provider_order?: string[];
   }
 
   interface Plex {

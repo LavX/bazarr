@@ -687,7 +687,7 @@ describe("OnboardingWizardView", () => {
     expect(await screen.findByText("Error 500")).toBeInTheDocument();
   });
 
-  it.each(["general", "languages", "translator"])(
+  it.each(["general", "languages"])(
     "holds Back, the skip and Set up later while the %s step's save is in flight",
     async (step) => {
       // Leaving mid-save unmounted the step and dropped its callbacks, and a
@@ -1138,34 +1138,28 @@ describe("the rail, visited and completed", () => {
     const user = userEvent.setup();
     writeLandsAtOnce();
     localStorage.setItem("bazarr.onboarding.intent", "discover");
-    localStorage.setItem("bazarr.onboarding.step", "translator");
+    localStorage.setItem("bazarr.onboarding.step", "general");
     customRender(<OnboardingWizardView />);
 
-    await user.type(
-      await screen.findByLabelText(/openrouter api key/i),
-      "sk-or-typed",
-    );
+    await user.click(await screen.findByRole("switch"));
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
-    await screen.findByRole("heading", { name: /^plugins$/i });
+    await screen.findByRole("heading", { name: /you are all set/i });
     expect(
       JSON.parse(localStorage.getItem("bazarr.onboarding.answered") ?? "[]"),
-    ).toEqual(["translator"]);
+    ).toEqual(["general"]);
 
-    // Back to it, and on again with the key field empty, as it always is on a revisit.
+    // Back to it, restore the toggle so Continue writes nothing, and advance again.
     await user.click(screen.getByRole("button", { name: /^back$/i }));
-    await user.click(
-      await screen.findByRole("button", {
-        name: /continue without translation/i,
-      }),
-    );
-    await screen.findByRole("heading", { name: /^plugins$/i });
+    await user.click(await screen.findByRole("switch"));
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await screen.findByRole("heading", { name: /you are all set/i });
 
     expect(
       JSON.parse(localStorage.getItem("bazarr.onboarding.skipped") ?? "[]"),
     ).toEqual([]);
     expect(
       JSON.parse(localStorage.getItem("bazarr.onboarding.answered") ?? "[]"),
-    ).toEqual(["translator"]);
+    ).toEqual(["general"]);
   });
 
   it("draws no check for a phase whose steps were all continued with nothing written", async () => {
@@ -1511,19 +1505,16 @@ describe("the rail, visited and completed", () => {
     const user = userEvent.setup();
     writeLandsAtOnce();
     localStorage.setItem("bazarr.onboarding.intent", "discover");
-    localStorage.setItem("bazarr.onboarding.step", "translator");
+    localStorage.setItem("bazarr.onboarding.step", "general");
     localStorage.setItem(
       "bazarr.onboarding.skipped",
-      JSON.stringify(["translator"]),
+      JSON.stringify(["general"]),
     );
     customRender(<OnboardingWizardView />);
 
-    await user.type(
-      await screen.findByLabelText(/openrouter api key/i),
-      "sk-or-typed",
-    );
+    await user.click(await screen.findByRole("switch"));
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
-    await screen.findByRole("heading", { name: /^plugins$/i });
+    await screen.findByRole("heading", { name: /you are all set/i });
 
     expect(mutate).toHaveBeenCalled();
     expect(
@@ -1603,7 +1594,7 @@ describe("the rail, visited and completed", () => {
   });
 });
 
-describe("the translation step and the new translator", () => {
+describe("the translation step", () => {
   beforeEach(() => {
     localStorage.clear();
     routeParams = {};
@@ -1619,21 +1610,7 @@ describe("the translation step and the new translator", () => {
     localStorage.clear();
   });
 
-  it("is the step it always was while the new translator is off", async () => {
-    server.use(
-      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
-    );
-    customRender(<OnboardingWizardView />);
-
-    expect(
-      await screen.findByLabelText(/openrouter api key/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Install Google Translate" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("offers the new engines once the new translator is on", async () => {
+  it("offers the v2 translation engines", async () => {
     server.use(
       http.get("/api/system/status", () =>
         HttpResponse.json({ data: { translation_runtime_v2: true } }),

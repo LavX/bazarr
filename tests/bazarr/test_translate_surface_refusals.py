@@ -23,30 +23,29 @@ NO_TRANSLATOR_REASON = "No translator is configured"
 URL_REASON = "The AI Subtitle Translator service URL is not configured"
 
 
-def _gate_settings(translator_type="none", **translator_overrides):
-    translator = dict(
-        translator_type=translator_type,
-        gemini_keys=[],
-        lingarr_url="",
-        openrouter_url="",
-        openrouter_api_key="",
-        openrouter_encryption_key="",
-    )
-    translator.update(translator_overrides)
-    return SimpleNamespace(translator=SimpleNamespace(**translator))
-
-
 def _close_the_gate(monkeypatch, reason=NO_TRANSLATOR_REASON):
     from subtitles.tools.translate import availability
+    from subtitles.tools.translate.runtime import gate
 
-    monkeypatch.setattr(availability, "settings", _gate_settings())
+    monkeypatch.setattr(availability, "runtime_active", lambda: True)
+    monkeypatch.setattr(
+        gate,
+        "translation_gate",
+        lambda: availability.TranslationAvailability(False, reason),
+    )
     return reason
 
 
 def _open_the_gate(monkeypatch):
     from subtitles.tools.translate import availability
+    from subtitles.tools.translate.runtime import gate
 
-    monkeypatch.setattr(availability, "settings", _gate_settings("google_translate"))
+    monkeypatch.setattr(availability, "runtime_active", lambda: True)
+    monkeypatch.setattr(
+        gate,
+        "translation_gate",
+        lambda: availability.TranslationAvailability(True, ""),
+    )
 
 
 # ------------------------------------------------------------- manual action
@@ -484,65 +483,22 @@ def test_the_system_status_carries_an_open_gate(monkeypatch):
     assert body["data"]["translation_availability"] == {"available": True, "reason": ""}
 
 
-def _editor_gate_settings(monkeypatch, translator_type, **overrides):
-    from subtitles.tools.translate import availability
-
-    monkeypatch.setattr(
-        availability, "settings", _gate_settings(translator_type, **overrides)
-    )
-
-
-def test_the_system_status_answers_the_editor_about_its_own_engine(monkeypatch):
-    """The editor translates through the AI Subtitle Translator service
-    whatever the settings page selected, so the status carries it a second
-    answer for that engine. A switched-off configured engine with a working
-    service must not disable an operation the editor endpoint accepts."""
-    _editor_gate_settings(
-        monkeypatch, "none", openrouter_url="http://subtitle-translator:8765"
-    )
-
+def test_the_system_status_answers_the_editor_from_the_runtime_gate(monkeypatch):
+    _open_the_gate(monkeypatch)
     body = _system_status_call(monkeypatch)
-
-    assert body["data"]["translation_availability"] == {
-        "available": False,
-        "reason": "No translator is configured",
-    }
+    assert body["data"]["translation_availability"] == {"available": True, "reason": ""}
     assert body["data"]["editor_translation_availability"] == {
         "available": True,
         "reason": "",
     }
 
 
-def test_the_editor_answer_is_closed_while_the_configured_engine_is_open(monkeypatch):
-    """The other direction: a configured engine that needs no service URL can
-    run while the editor's service has none, so the editor's controls must
-    read their own answer and not enable an operation its endpoint refuses."""
-    _editor_gate_settings(monkeypatch, "google_translate")
-
-    body = _system_status_call(monkeypatch)
-
-    assert body["data"]["translation_availability"] == {"available": True, "reason": ""}
-    assert body["data"]["editor_translation_availability"] == {
-        "available": False,
-        "reason": "The AI Subtitle Translator service URL is not configured",
-    }
-
-
 def test_the_system_status_says_whether_an_ai_translator_is_configured(monkeypatch):
-    """Onboarding reads this instead of the OpenRouter key: the shipped Google
-    engine passes the gate without any AI setup, and a sidecar can hold its own
-    key."""
-    _editor_gate_settings(
-        monkeypatch,
-        "google_translate",
-        openrouter_url="http://subtitle-translator:8765",
-    )
+    from subtitles.tools.translate import availability
+
+    _open_the_gate(monkeypatch)
+    monkeypatch.setattr(availability, "ai_translator_configured", lambda: False)
     assert _system_status_call(monkeypatch)["data"]["ai_translator_configured"] is False
 
-    _editor_gate_settings(
-        monkeypatch,
-        "openrouter",
-        openrouter_url="http://subtitle-translator:8765",
-        openrouter_encryption_key="a" * 64,
-    )
+    monkeypatch.setattr(availability, "ai_translator_configured", lambda: True)
     assert _system_status_call(monkeypatch)["data"]["ai_translator_configured"] is True

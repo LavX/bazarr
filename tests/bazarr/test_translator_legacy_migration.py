@@ -317,7 +317,7 @@ def test_pending_google_pointer_respects_deferred_activation_and_prior_choice(
     assert "select" not in run(section)
 
 
-def test_normal_boot_runs_after_hub_and_keeps_switch_off_read_free(
+def test_normal_boot_runs_after_hub_and_migrates_legacy_settings(
     migration_store, monkeypatch
 ):
     from app import config, startup
@@ -331,12 +331,12 @@ def test_normal_boot_runs_after_hub_and_keeps_switch_off_read_free(
 
     store, _ = migration_store
     config_section = _settings("lingarr")
-    config_section.runtime_v2 = False
     monkeypatch.setattr(config, "settings", SimpleNamespace(translator=config_section))
     monkeypatch.setattr(database, "database", store.session)
     monkeypatch.setattr(store_module, "ConfigPointers", lambda: store._pointers)
     monkeypatch.setattr(runtime, "_runtime_tables_exist", lambda: True)
     monkeypatch.setattr(seed_startup, "start_google_from_seed", lambda: False)
+    monkeypatch.setattr(seed_startup, "start_ai_translator_from_seed", lambda: False)
     monkeypatch.setattr(seed_startup, "pending_google_seed_release", lambda: None)
     monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda: None)
     monkeypatch.setattr(database, "upgrade_languages_profile_values", lambda: None)
@@ -356,15 +356,10 @@ def test_normal_boot_runs_after_hub_and_keeps_switch_off_read_free(
     monkeypatch.setattr(migration, "_official_schema", lambda _kind: None)
     monkeypatch.setattr("secret_store.get_master_key", lambda: uuid4().hex)
     assert startup.prepare_database_and_plugins(object())
-    assert events == ["database", "hub"]
-    assert not store.list_instances()
-
-    config_section.runtime_v2 = True
-    assert startup.prepare_database_and_plugins(object())
-    assert events[-3:] == ["database", "runtime", "hub"]
+    assert events == ["database", "runtime", "hub"]
     (lingarr,) = store.list_instances("lingarr")
     assert store.pointers() == (lingarr.id, None)
-    assert gate.evaluate(store).available
+    assert store.settings_of(lingarr)["server_url"] == "http://lingarr.invalid:9876"
 
 
 @pytest.fixture
@@ -792,9 +787,13 @@ def test_model_change_uses_cleared_credential_on_boot(
         row = store.get_connection(before["id"], fresh=True)
         assert row.model == original_model
         assert store.settings_of(row)["temperature"] == 0.8
-        assert not store.secret_summary((CONNECTION, row.id), frozenset())
+        if user_cleared:
+            assert not store.secret_summary((CONNECTION, row.id), frozenset())
+        else:
+            # Once bound and cleaned up from config.yaml, subsequent boots preserve the bound secret and model.
+            assert store.secret_summary((CONNECTION, row.id), frozenset())
         record = _receipt(store)["connections"]["openrouter"]
-        assert record["fields"]["model"] == before["fields"]["model"]
+        assert record["retired"] is True
         assert "temperature" not in record["fields"]
 
 
@@ -1056,7 +1055,7 @@ def _development_translator_removal(
 def test_startup_recovers_removed_translator_with_an_old_hub_row(
     migration_store, boot, translator_hub, monkeypatch, active, delete_data
 ):
-    from provider_hub import kinds, service, state
+    from provider_hub import service, state
     from subtitles.tools.translate.runtime.worker_binding import KEPT_MARKER
     from translator_dispatch_helpers import manifest
 
@@ -1079,20 +1078,14 @@ def test_startup_recovers_removed_translator_with_an_old_hub_row(
         hub_path, manifest(), source_id="official", delete_data=delete_data
     )
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: False)
-    boot.runtime_v2 = False
-    start()
-    assert "translator" not in kinds._KINDS
-    assert "ai_translator" in state.load_state_strict()["installations"]
-    _assert_secret_matches(
-        store, store.get_connection(connection_id), "api_keys", json.dumps(gemini_keys)
-    )
-
-    boot.runtime_v2 = True
     start()
     assert "ai_translator" in state.load_state_strict()["installations"]
     assert store.pointers() == (None, None)
     assert _receipt(store) is None
     assert (worker_data / "fixture").is_file()
+    _assert_secret_matches(
+        store, store.get_connection(connection_id), "api_keys", json.dumps(gemini_keys)
+    )
 
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
     for _ in range(2):
@@ -1608,7 +1601,10 @@ def test_boot_finishes_translator_removal_interrupted_after_hub_commit(
     migration.start_legacy_migration()
     assert store.pointers() == (None, None)
     if keep_data:
-        _assert_equal_credentials(boot.gemini_keys, original)
+        if active:
+            assert not hasattr(boot, "gemini_keys")
+        else:
+            _assert_equal_credentials(boot.gemini_keys, original)
         _assert_secret_matches(
             store, store.get_connection(connection_id), "api_keys", json.dumps(original)
         )
@@ -1617,7 +1613,10 @@ def test_boot_finishes_translator_removal_interrupted_after_hub_commit(
         assert not store.list_instances("ai_translator")
         assert not store.secret_summary((CONNECTION, connection_id), frozenset())
         assert _receipt(store)["ai_retired"]
-        _assert_equal_credentials(boot.gemini_keys, [])
+        if active:
+            assert not hasattr(boot, "gemini_keys")
+        else:
+            _assert_equal_credentials(boot.gemini_keys, [])
         assert not legacy_data.exists()
 
 
@@ -1734,7 +1733,18 @@ def test_failed_pointer_save_retries_without_recreating_rows_or_resurrecting_cle
     assert receipt["select"] and store.pointers() == (None, None)
     migration.start_legacy_migration()
     assert store.pointers() == (receipt["engine"], None)
-    assert _receipt(store)["connections"] == receipt["connections"]
+    after = _receipt(store)["connections"]
+    assert set(after) == set(receipt["connections"])
+    for backend, before_rec in receipt["connections"].items():
+        assert (
+            after[backend]["id"],
+            after[backend]["created_at"],
+            after[backend]["bound"],
+        ) == (
+            before_rec["id"],
+            before_rec["created_at"],
+            before_rec["bound"],
+        )
     store.set_engine(None)
     migration.start_legacy_migration()
     assert store.pointers() == (None, None)
@@ -1829,3 +1839,129 @@ def test_removal_keeps_a_new_fallback_key_that_never_bound(migration_store, boot
     store.delete_instance(receipt["ai"])
     migration.start_legacy_migration()
     _assert_equal_credentials(boot.gemini_keys, pending)
+
+
+def test_g2_upgrade_cleans_legacy_keys_preserves_live_keys_and_keeps_bound_secrets(
+    migration_store, boot
+):
+    """A 2.8 fallback install (runtime_v2: false) migrates on first 2.9 boot, deletes retired
+    legacy keys from config.yaml, preserves live translator keys, and keeps bound secrets intact
+    across a second boot."""
+    store, _ = migration_store
+    boot.runtime_v2 = False
+    boot.translator_type = "openrouter"
+    boot.openrouter_model = "anthropic/claude-3.5-sonnet"
+    boot.min_source_wait_minutes = 45
+    boot.min_source_score = 85
+    boot.openrouter_max_concurrent = 3
+    original_or_key = boot.openrouter_api_key
+    original_gemini_keys = list(boot.gemini_keys)
+
+    migration.start_legacy_migration()
+
+    # Legacy keys were migrated and removed from settings.translator.
+    for retired in (
+        "runtime_v2",
+        "translator_type",
+        "openrouter_api_key",
+        "openrouter_model",
+        "openrouter_url",
+        "openrouter_encryption_key",
+        "gemini_keys",
+        "gemini_model",
+        "lingarr_url",
+        "lingarr_token",
+    ):
+        assert not hasattr(boot, retired), f"{retired} was not removed"
+    # Live keys survive untouched.
+    assert boot.min_source_wait_minutes == 45
+    assert boot.min_source_score == 85
+    assert boot.openrouter_max_concurrent == 3
+
+    (ai_engine,) = store.list_instances("ai_translator")
+    assert store.pointers() == (ai_engine.id, None)
+    conns = {row.backend_type: row for row in store.list_connections(ai_engine.id)}
+    assert conns["openrouter"].model == "anthropic/claude-3.5-sonnet"
+    assert bool(conns["openrouter"].enabled) is True
+    assert bool(conns["gemini"].enabled) is False
+    _assert_secret_matches(store, conns["openrouter"], "api_key", original_or_key)
+    _assert_secret_matches(
+        store, conns["gemini"], "api_keys", json.dumps(original_gemini_keys)
+    )
+
+    # Second boot with cleaned config must NOT overwrite the migrated model or wipe bound secrets.
+    store.session.remove()
+    migration.start_legacy_migration()
+    conns = {row.backend_type: row for row in store.list_connections(ai_engine.id)}
+    assert conns["openrouter"].model == "anthropic/claude-3.5-sonnet"
+    _assert_secret_matches(store, conns["openrouter"], "api_key", original_or_key)
+    _assert_secret_matches(
+        store, conns["gemini"], "api_keys", json.dumps(original_gemini_keys)
+    )
+
+
+def test_g2_lingarr_2_8_legacy_engine_migrates_url_and_origin_bound_token(
+    migration_store, boot
+):
+    from subtitles.tools.translate.runtime.store import INSTANCE
+
+    store, _ = migration_store
+    boot.translator_type = "lingarr"
+    boot.lingarr_url = "http://lingarr.internal:9876/sub"
+    boot.lingarr_token = "lingarr-secret-token"
+    legacy_row = store.create_instance("lingarr", settings={"address_saved": True})
+    store.set_pointer_pair(legacy_row.id, None)
+
+    migration.start_legacy_migration()
+
+    row = store.get_instance(legacy_row.id, fresh=True)
+    assert row is not None
+    saved = store.settings_of(row)
+    assert saved["server_url"] == "http://lingarr.internal:9876/sub"
+    assert "address_saved" not in saved
+    assert store.secrets_for_request(
+        (INSTANCE, row.id), frozenset({"http://lingarr.internal:9876/sub"})
+    ) == {"api_token": "lingarr-secret-token"}
+    assert (
+        store.secrets_for_request(
+            (INSTANCE, row.id), frozenset({"http://other.invalid:9876"})
+        )
+        == {}
+    )
+    assert not hasattr(boot, "lingarr_url")
+    assert not hasattr(boot, "lingarr_token")
+
+
+@pytest.mark.parametrize("lingarr_installed", [False, True])
+def test_g2_unused_2_8_lingarr_stub_is_deleted_unless_plugin_installed(
+    migration_store, boot, monkeypatch, lingarr_installed
+):
+    from provider_hub import state
+
+    store, _ = migration_store
+    boot.translator_type = "google_translate"
+    boot.openrouter_api_key = ""
+    boot.gemini_keys = []
+    boot.lingarr_url = "http://lingarr:9876"
+    boot.lingarr_token = ""
+    stub = store.create_instance("lingarr", settings={})
+    google = store.create_instance("google_translate")
+    store.set_pointer_pair(google.id, None)
+    if lingarr_installed:
+        monkeypatch.setattr(
+            state,
+            "load_state_strict",
+            lambda: {
+                "installations": {"lingarr": {"state": "active", "kind": "translator"}}
+            },
+        )
+    else:
+        monkeypatch.setattr(state, "load_state_strict", lambda: {"installations": {}})
+
+    migration.start_legacy_migration()
+
+    remaining = store.get_instance(stub.id, fresh=True)
+    if lingarr_installed:
+        assert remaining is not None
+    else:
+        assert remaining is None

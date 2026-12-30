@@ -12,7 +12,6 @@ from flask_restx import Api
 from plugin_platform_helpers import service_manifest
 from signed_feed_helpers import HEAD, SignedWorld
 from test_provider_hub_bundled_wheels import _deny_network, _make_wheel, _sha
-from test_translator_legacy_drain import sidecar as sidecar
 from test_translator_legacy_migration import (
     _schema,
     _settings,
@@ -181,18 +180,15 @@ def world(tmp_path, monkeypatch, migration_store):
         service._write_manifest_file(validated, folder)
         return folder
 
-    def boot(legacy=None, *, legacy_drain_scheduler=None, **overrides):
+    def boot(legacy=None, **overrides):
         if legacy is not None:
             section = _settings(legacy)
-            section.runtime_v2 = True
             for name, value in overrides.items():
                 setattr(section, name, value)
             monkeypatch.setattr(config.settings, "translator", DynaBox(vars(section)))
         store.session.remove()
         count = len(feed.requests)
-        assert startup.prepare_database_and_plugins(
-            object(), legacy_drain_scheduler=legacy_drain_scheduler
-        )
+        assert startup.prepare_database_and_plugins(object())
         assert len(feed.requests) == count
         store.session.remove()
 
@@ -372,10 +368,14 @@ def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(
     if staged:
         assert hub_needs_restart()
     keys = getattr(settings.translator, credential)
+    # Retired legacy translator keys are ignored by /api/system/settings.
     response = world.client.post(
         "/api/system/settings", data={f"settings-translator-{credential}": ""}
     )
     assert response.status_code == 204, response.json
+    assert getattr(settings.translator, credential) == keys
+    # Clearing the key directly in config blocks the reviewed install.
+    setattr(settings.translator, credential, [] if isinstance(keys, list) else "")
     assert not getattr(settings.translator, credential)
     blocked = actions()
     assert blocked[backend]["revision"] == row.revision
@@ -402,10 +402,7 @@ def test_cleared_legacy_key_blocks_reviewed_install_but_keeps_withdrawal(
     assert not getattr(settings.translator, credential)
 
     assert decline(world, row).status_code == 204
-    response = world.client.post(
-        "/api/system/settings", data={f"settings-translator-{credential}": keys}
-    )
-    assert response.status_code == 204, response.json
+    setattr(settings.translator, credential, keys)
     ready = actions()[backend]
     assert ready["can_install"] and not ready["pending"]
     if record().get("next_attempt"):
@@ -439,13 +436,9 @@ def test_key_saved_for_approval_then_cleared_before_boot_blocks_install(
             item for item in install_view(world)["connections"] if item["id"] == row.id
         )
 
-    field = "settings-translator-openrouter_api_key"
     if not previous_receipt:
         assert actions()["can_install"]
-        assert (
-            world.client.post("/api/system/settings", data={field: key}).status_code
-            == 204
-        )
+        settings.translator.openrouter_api_key = key
     assert review(world, row, offer).status_code == 204
     if previous_receipt:
         # Before either presence marker existed, even a seen but unbound key left no proof.
@@ -459,9 +452,7 @@ def test_key_saved_for_approval_then_cleared_before_boot_blocks_install(
         )
     assert actions()["pending"]
     approval = record()
-    assert (
-        world.client.post("/api/system/settings", data={field: ""}).status_code == 204
-    )
+    settings.translator.openrouter_api_key = ""
     assert not settings.translator.openrouter_api_key
     blocked = actions()
     world.now[0] = record()["next_attempt"]
@@ -482,9 +473,7 @@ def test_key_saved_for_approval_then_cleared_before_boot_blocks_install(
 
     assert decline(world, row).status_code == 204
     assert not actions()["can_install"]
-    assert (
-        world.client.post("/api/system/settings", data={field: key}).status_code == 204
-    )
+    settings.translator.openrouter_api_key = key
     assert actions()["can_install"] and not actions()["pending"]
     world.now[0] = record()["next_attempt"]
     world.boot()
@@ -536,37 +525,23 @@ def test_selected_openrouter_without_a_retained_key_installs_and_asks_for_it(
     assert not settings.translator.openrouter_api_key
 
 
-def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(
-    world, sidecar, monkeypatch
-):
+def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(world, monkeypatch):
     from app.config import settings
     from app.database import Base
     from provider_hub.runtime.pool import WorkerPool
-    from subtitles.tools.translate.runtime import legacy_drain
     from subtitles.tools.translate.runtime.dispatch import Dispatcher
     from subtitles.tools.translate.runtime.worker_binding import TranslatorWorkers
     from subtitles.tools.translate.runtime.workers import PoolWorkers
     from translator_dispatch_helpers import make_spec, tables
 
     section = _settings("openrouter")
-    section.runtime_v2 = True
-    section.openrouter_url = sidecar.url
-    section.openrouter_encryption_key = ""
-    sidecar.available = False
     monkeypatch.setattr(settings, "translator", section)
-    monkeypatch.setattr(legacy_drain, "_controller", None)
-    scheduled = {}
-    scheduler = SimpleNamespace(
-        add_job=lambda check, *_args, **_kwargs: scheduled.update(check=check)
-    )
 
     def boot():
-        world.boot(legacy_drain_scheduler=scheduler)
-        scheduled.pop("check")()
+        world.boot()
 
     offer, payloads = world.publish(wheels=False)
     boot()
-    notice = legacy_drain.announcement()["action_token"]
     instance, rows = world.rows()
     openrouter = rows["openrouter"]
     initial_model = openrouter.model
@@ -620,15 +595,8 @@ def test_missing_bundle_and_wheels_fail_offline_with_durable_retry(
     )
     assert not gemini.enabled
     assert not world.store.secret_summary((CONNECTION, gemini.id), frozenset())
-    assert settings.translator.gemini_keys == []
 
     Base.metadata.create_all(world.store.session.get_bind(), tables=tables())
-    assert HOLDS.paused(instance.id, instance.plugin_id)
-    assert legacy_drain.announcement()["action_token"] == notice
-    assert legacy_drain.confirm_stopped(notice)
-    boot()
-    assert legacy_drain.announcement() is None
-    assert not HOLDS.paused(instance.id, instance.plugin_id)
     definitions = TranslatorWorkers()
     with WorkerPool() as pool:
         dispatcher = Dispatcher(

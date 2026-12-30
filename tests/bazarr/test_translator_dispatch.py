@@ -28,8 +28,6 @@ from subtitles.tools.translate.runtime.dispatch import (
     DispatchFailed,
     Declined,
     GateClosed,
-    LegacyDeclined,
-    LegacyResult,
 )
 from subtitles.tools.translate.runtime.jobs import TranslationJobs
 from subtitles.tools.translate.runtime.store import CONNECTION
@@ -421,10 +419,10 @@ def test_the_notice_for_a_skipped_fallback_names_the_cause(env):
     env.engine(SECOND_PLUGIN)
     fallback = env.engine(PLUGIN, select=False)
     env.pointers.fallback = fallback.id
-    env.holds.pause_for_drain(fallback.id)
+    env.holds.hold_for_install(fallback.id)
     outcome = env.dispatcher().run(make_spec())
     assert [notice.code for notice in outcome.notices] == ["fallback_skipped"]
-    assert "paused" in outcome.notices[0].message
+    assert "waiting" in outcome.notices[0].message
 
 
 def test_the_fallback_starts_from_its_own_checkpoints(env):
@@ -698,18 +696,13 @@ def test_a_job_whose_gate_closed_while_it_waited_ends_quietly_and_asks_nobody(en
     assert row["status"] == "declined" and row["error_class"] == "gate_closed"
 
 
-@pytest.mark.parametrize(
-    "hold, cause", [("install", "awaiting_install"), ("drain", "sidecar_drain")]
-)
-def test_the_two_holds_close_the_gate_for_the_selected_engine(env, hold, cause):
+def test_the_install_hold_closes_the_gate_for_the_selected_engine(env):
     instance = env.engine()
     env.connection(instance)
-    (env.holds.hold_for_install if hold == "install" else env.holds.pause_for_drain)(
-        instance.id
-    )
+    env.holds.hold_for_install(instance.id)
     with pytest.raises(GateClosed) as caught:
         env.dispatcher().run(make_spec())
-    assert caught.value.cause == cause
+    assert caught.value.cause == "awaiting_install"
 
 
 def test_no_engine_selected_closes_the_gate(env):
@@ -1168,100 +1161,6 @@ def test_a_job_that_is_already_running_elsewhere_is_skipped(env):
     assert outcome.kind == "skipped" and env.requests() == []
 
 
-# --------------------------------------------------------------------------------------- engines with no worker
-
-
-def lingarr_instance(env, select=True, settings=None):
-    from subtitles.tools.translate.runtime import legacy_engines
-
-    instance = env.store.create_instance(
-        legacy_engines.LINGARR_PLUGIN_ID,
-        name="Lingarr",
-        settings=settings or {legacy_engines.SAVED_FLAG: True},
-    )
-    if select:
-        env.pointers.engine = instance.id
-    return instance
-
-
-@pytest.fixture
-def lingarr_url(monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-
-
-def test_lingarr_is_served_by_the_in_core_service_with_no_worker_no_cost_and_its_own_history(
-    env, lingarr_url
-):
-    instance = lingarr_instance(env)
-    asked = []
-
-    def legacy(engine, row):
-        asked.append((engine.plugin_id, engine.translator_type, row.id))
-        return LegacyResult(published="/media/film/film.fr.srt")
-
-    outcome = env.dispatcher().run(make_spec(legacy=legacy))
-    assert (
-        outcome.kind == "published" and outcome.published == "/media/film/film.fr.srt"
-    )
-    assert asked == [("lingarr", "lingarr", instance.id)] and env.requests() == []
-    job = env.last_job()
-    assert job.state == "completed"
-    row = env.history(job)
-    assert (
-        row["plugin_id"],
-        row["status"],
-        row["connections"],
-        row["cost_micros"],
-    ) == ("lingarr", "completed", [], 0)
-
-
-def test_lingarr_with_no_address_is_not_configured(env, monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "lingarr_url", "")
-    lingarr_instance(env, settings={})
-    with pytest.raises(GateClosed) as caught:
-        env.dispatcher().run(make_spec(legacy=lambda *_: LegacyResult(published="x")))
-    assert "no URL" in caught.value.reason
-
-
-def test_a_lingarr_server_that_is_down_declines_and_the_fallback_engine_takes_the_job(
-    env, lingarr_url
-):
-    lingarr_instance(env)
-    fallback = env.ai_engine(select=False)
-    env.pointers.fallback = fallback.id
-
-    def legacy(engine, row):
-        raise LegacyDeclined("The Lingarr server could not be reached.")
-
-    outcome = env.dispatcher().run(make_spec(legacy=legacy))
-    assert outcome.kind == "lines" and outcome.engine_instance_id == fallback.id
-    row = env.history(env.last_job())
-    assert (
-        "could not be reached" in row["declined_reason"]
-        and row["taken_over_by_instance_id"] == fallback.id
-    )
-
-
-def test_lingarr_can_be_the_fallback_of_a_worker_engine(env, lingarr_url):
-    env.engine(SECOND_PLUGIN)
-    env.pointers.fallback = lingarr_instance(env, select=False).id
-    env.scripts[SECOND_PLUGIN] = {"*": [decline()]}
-    outcome = env.dispatcher().run(
-        make_spec(legacy=lambda *_: LegacyResult(lines=[f"L {x}" for x in LINES]))
-    )
-    assert (
-        outcome.kind == "lines"
-        and outcome.lines[0] == "L One"
-        and outcome.plugin_id == "lingarr"
-    )
-
-
 def test_an_engine_with_no_connections_takes_one_attempt(env):
     env.engine(SECOND_PLUGIN)
     outcome = env.dispatcher().run(make_spec())
@@ -1608,14 +1507,6 @@ def test_a_stop_during_the_write_cancels_the_job(env):
         env.last_job().state == "cancelled"
         and env.history(env.last_job())["status"] == "cancelled"
     )
-
-
-def test_an_engine_that_published_by_itself_completes_the_job_at_once(env, lingarr_url):
-    lingarr_instance(env)
-    env.dispatcher().run(
-        make_spec(legacy=lambda *_: LegacyResult(published="/media/film/film.fr.srt"))
-    )
-    assert env.last_job().state == "completed"
 
 
 # ---------------------------------------------------------------------------------------------- the budget

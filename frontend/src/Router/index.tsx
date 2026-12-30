@@ -510,7 +510,6 @@ export function useRoutes(): CustomRouteObject[] {
   } = useMediaNavigation();
   const { runtime } = useTranslationRouteStatus();
   const translationReady = runtime === "ready";
-  const showLegacyTranslator = runtime === "legacy";
   const { data: pluginSettingsPages } = usePluginSettingsPages();
   const { data: pluginUiSlots } = usePluginUiSlots();
   const pluginSettingsRoutes = useMemo<CustomRouteObject[]>(
@@ -819,8 +818,7 @@ export function useRoutes(): CustomRouteObject[] {
               },
               {
                 path: "translator",
-                name: "AI Translator",
-                hidden: !showLegacyTranslator,
+                hidden: true,
                 element: <TranslationSettingsRoute />,
               },
               {
@@ -993,7 +991,6 @@ export function useRoutes(): CustomRouteObject[] {
       folderMoviesSearchable,
       folderSportsSearchable,
       translationReady,
-      showLegacyTranslator,
       pluginSettingsRoutes,
       pluginPageRoutes,
     ],

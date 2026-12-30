@@ -3704,10 +3704,8 @@ def test_automatic_source_translation_checks_queued_video_version(
         capture_subtitle_versions,
         subtitle_source_version,
     )
-    from subtitles.tools.translate import main
-    from subtitles.tools.translate.services.lingarr_translator import (
-        LingarrTranslatorService,
-    )
+    from subtitles.tools.translate import availability, main
+    from subtitles.tools.translate.runtime import service as runtime_service
 
     profile = [
         {"id": 1, "language": "en", "forced": "False", "hi": "False"},
@@ -3723,16 +3721,30 @@ def test_automatic_source_translation_checks_queued_video_version(
         sa.update(TableLanguagesProfiles).values(items=json.dumps(profile))
     )
     update_profile_id_list.invalidate()
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test"
-    )
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 0)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
     monkeypatch.setattr(settings.translator, "translator_info", False)
-    translate = Mock(return_value=[{"position": 0, "line": "Translated"}])
-    monkeypatch.setattr(LingarrTranslatorService, "_translate_content", translate)
+
+    def _available(*a, **k):
+        return availability.TranslationAvailability(True, "")
+
+    monkeypatch.setattr(availability, "translation_available", _available)
+    monkeypatch.setattr(main, "translation_available", _available)
+    translate = Mock(return_value=["Translated"])
+
+    class _StubDispatcher:
+        def run(self, spec):
+            out = translate(spec.lines, job_id=spec.queue_job_id)
+            return SimpleNamespace(
+                kind="translated",
+                lines=out,
+                partial_error=None,
+                engine_name="Translator",
+                complete=lambda: None,
+                publication_failed=None,
+            )
+
+    monkeypatch.setattr(runtime_service, "Dispatcher", _StubDispatcher)
 
     context = _movie(world)
     media = Path(context.path)
@@ -3865,7 +3877,6 @@ def test_runtime_queues_a_new_source_translation_for_a_replacement_recording(
         sa.update(TableLanguagesProfiles).values(items=json.dumps(profile))
     )
     update_profile_id_list.invalidate()
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 0)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
     monkeypatch.setattr(settings.translator, "translator_info", False)
@@ -4224,7 +4235,6 @@ def test_episode_download_dispatches_runtime_and_indexes_translation_and_combine
     from app.database import TableLanguagesProfiles, update_profile_id_list
     from media_sources import repository, service
     from subliminal_patch.score import MAX_SCORES
-    from subtitles.tools.translate import main
     from subtitles.tools.translate import runtime
     from subtitles.tools.translate.runtime import gate, service as runtime_service
     from subtitles.tools.translate.runtime.summary import TranslationSummary
@@ -4247,16 +4257,10 @@ def test_episode_download_dispatches_runtime_and_indexes_translation_and_combine
         )
     )
     update_profile_id_list.invalidate()
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(database, "engine", world.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
     assert runtime.runtime_v2_enabled()
-    monkeypatch.setattr(
-        main.TranslatorFactory,
-        "create_translator",
-        Mock(side_effect=AssertionError("runtime test attempted a legacy service")),
-    )
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 0)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
     monkeypatch.setattr(settings.translator, "translator_info", False)
@@ -4382,21 +4386,13 @@ def test_episode_download_dispatches_runtime_and_indexes_translation_and_combine
     ]
 
 
-@pytest.mark.parametrize("engine", ["legacy", "runtime", "runtime-legacy"])
 def test_source_translation_keeps_engine_result_from_reaching_replaced_video(
-    world, monkeypatch, engine
+    world, monkeypatch
 ):
     from app import database
-    from app.config import settings
     from media_sources import repository
     from subtitles.tools.translate import main, runtime
-    from subtitles.tools.translate.runtime import (
-        legacy_engines,
-        service as runtime_service,
-    )
-    from subtitles.tools.translate.services.lingarr_translator import (
-        LingarrTranslatorService,
-    )
+    from subtitles.tools.translate.runtime import service as runtime_service
     from translator_dispatch_helpers import Env
 
     context = _movie(world)
@@ -4405,56 +4401,27 @@ def test_source_translation_keeps_engine_result_from_reaching_replaced_video(
     translated = Path(context.path).with_suffix(".hu.srt")
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **_: None)
     monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **_: None)
-    monkeypatch.setattr(settings.translator, "runtime_v2", engine != "legacy")
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
 
-    env = Env(world.db, world.tmp_path) if engine != "legacy" else None
+    env = Env(world.db, world.tmp_path)
     completed = []
 
-    def legacy_result(service, lines, job_id):
-        assert lines == ["Downloaded"]
-        if engine == "legacy":
-            _replace_and_scan_movie(world, context)
-        completed.append(True)
-        return [{"position": 0, "line": "Translated"}]
-
     try:
-        monkeypatch.setattr(
-            LingarrTranslatorService, "_translate_content", legacy_result
-        )
-        if env is not None:
-            monkeypatch.setattr(database, "engine", world.db.get_bind())
-            monkeypatch.setattr(runtime, "_tables_present", False)
-            monkeypatch.setattr(runtime, "_absent_until", 0.0)
-            if engine == "runtime-legacy":
-                monkeypatch.setattr(
-                    settings.translator,
-                    "lingarr_url",
-                    "http://lingarr.example.test:9876",
-                )
-                instance = env.store.create_instance(
-                    legacy_engines.LINGARR_PLUGIN_ID,
-                    settings={legacy_engines.SAVED_FLAG: True},
-                )
-                env.pointers.engine = instance.id
-            else:
-                env.ai_engine()
-            dispatcher = env.dispatcher()
-            run = dispatcher.run
+        monkeypatch.setattr(database, "engine", world.db.get_bind())
+        monkeypatch.setattr(runtime, "_tables_present", False)
+        monkeypatch.setattr(runtime, "_absent_until", 0.0)
+        env.ai_engine()
+        dispatcher = env.dispatcher()
+        run = dispatcher.run
 
-            def translate_with_replacement(spec):
-                if engine == "runtime-legacy":
-                    # The runtime already captured the file, before turning the write over to the legacy engine.
-                    _replace_and_scan_movie(world, context)
-                    return run(spec)
-                outcome = run(spec)
-                assert "[hu] Downloaded" in outcome.lines[0]
-                _replace_and_scan_movie(world, context)
-                completed.append(True)
-                return outcome
+        def translate_with_replacement(spec):
+            outcome = run(spec)
+            assert "[hu] Downloaded" in outcome.lines[0]
+            _replace_and_scan_movie(world, context)
+            completed.append(True)
+            return outcome
 
-            monkeypatch.setattr(dispatcher, "run", translate_with_replacement)
-            monkeypatch.setattr(runtime_service, "Dispatcher", lambda: dispatcher)
+        monkeypatch.setattr(dispatcher, "run", translate_with_replacement)
+        monkeypatch.setattr(runtime_service, "Dispatcher", lambda: dispatcher)
 
         main.translate_subtitles_file(
             context.path,
@@ -4472,8 +4439,7 @@ def test_source_translation_keeps_engine_result_from_reaching_replaced_video(
             job_id=42,
         )
     finally:
-        if env is not None:
-            env.close()
+        env.close()
 
     assert completed == [True]
     assert original.read_bytes() == CONTENT and not translated.exists()
@@ -4542,120 +4508,11 @@ def test_completed_source_translation_keeps_history_during_owner_removal(
     )
 
 
-@pytest.mark.parametrize(
-    "translator", ["google_translate", "gemini", "lingarr", "openrouter"]
-)
-def test_legacy_translation_writes_unmapped_source_history(
-    world, monkeypatch, translator
-):
-    from app.config import settings
-    from media_sources import repository
-    from subtitles.tools.translate import main
-    from subtitles.tools.translate.services import (
-        gemini_translator,
-        google_translator,
-        lingarr_translator,
-        openrouter_translator,
-    )
-    from utilities.path_mappings import path_mappings
-
-    context = _episode(world)
-    original = Path(context.path).with_suffix(".en.srt")
-    original.write_bytes(CONTENT)
-    translated = Path(context.path).with_suffix(".hu.srt")
-
-    monkeypatch.setattr(settings.translator, "translator_type", translator)
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_info", False)
-    monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: None)
-    monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **kwargs: None)
-    monkeypatch.setattr(
-        main.jobs_queue, "get_job_name", lambda job_id: "Translating Bluey (EN to HU)"
-    )
-
-    for name in (
-        "path_replace_reverse",
-        "path_replace_reverse_movie",
-        "path_replace_reverse_instance",
-    ):
-        monkeypatch.setattr(
-            path_mappings,
-            name,
-            Mock(side_effect=AssertionError("source tried to map a path")),
-        )
-    monkeypatch.setattr(
-        google_translator.GoogleTranslatorService,
-        "_translate_text",
-        lambda self, text, job_id: "Translated",
-    )
-    monkeypatch.setattr(
-        gemini_translator.GeminiTranslatorService,
-        "_get_configured_api_keys",
-        lambda self: ["fixture"],
-    )
-
-    def translate_gemini(engine, *, source_text):
-        assert "Downloaded" in source_text
-        Path(engine.output_file).write_text(
-            source_text.replace("Downloaded", "Translated")
-        )
-
-    monkeypatch.setattr(
-        gemini_translator.GeminiTranslatorService,
-        "_translate_with_gemini",
-        translate_gemini,
-    )
-    monkeypatch.setattr(
-        lingarr_translator.LingarrTranslatorService,
-        "_translate_content",
-        lambda self, lines, job_id: [{"position": 0, "line": "Translated"}],
-    )
-    monkeypatch.setattr(
-        openrouter_translator.OpenRouterTranslatorService,
-        "_submit_and_poll",
-        lambda self, lines, bazarr_job_id: [{"position": 0, "line": "Translated"}],
-    )
-
-    main.translate_subtitles_file(
-        context.path,
-        str(original),
-        "en",
-        "hu",
-        False,
-        False,
-        "episode",
-        None,
-        None,
-        None,
-        None,
-        source=context,
-        job_id=42,
-    )
-
-    assert "Translated" in translated.read_text()
-    (row,) = world.db.execute(sa.select(repository.History)).all()
-    assert (
-        row.item_id,
-        row.action,
-        row.video_path,
-        row.subtitles_path,
-        row.language,
-    ) == (context.item_id, 6, context.path, str(translated), "hu")
-    (mutation,) = world.published
-    assert (mutation.media_type, mutation.source_item_id, mutation.arr_instance_id) == (
-        "episode",
-        context.item_id,
-        None,
-    )
-
-
 def test_failed_source_translation_applies_its_own_language_hold(world, monkeypatch):
-    from app.config import settings
     from subtitles.tools.translate import failure_record, main
 
     context = _movie(world)
     failure_record.clear_failed_translations()
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **kwargs: None)
 
     try:
@@ -4754,31 +4611,25 @@ def test_source_refresh_uses_the_show_ids_and_publishes_sports_as_sports(
     assert dispatcher._metadata(sports_event).title == "Monaco Grand Prix Race"
 
 
-@pytest.mark.parametrize("engine", ["google_translate", "lingarr"])
-def test_source_translation_refuses_output_with_no_translated_cue(
-    world, monkeypatch, engine
-):
-    from app.config import settings
+def test_source_translation_refuses_output_with_no_translated_cue(world, monkeypatch):
     from media_sources import repository
     from subtitles.tools.translate import main
     from subtitles.tools.translate.failure_record import clear_failed_translations
-    from subtitles.tools.translate.services import google_translator, lingarr_translator
+    from subtitles.tools.translate.runtime import dispatch, service as runtime_service
 
     context = _episode(world)
     original = Path(context.path).with_suffix(".en.srt")
     original.write_bytes(CONTENT)
-    monkeypatch.setattr(settings.translator, "translator_type", engine)
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(
-        google_translator.GoogleTranslatorService,
-        "_translate_text",
-        lambda self, text, job_id: None,
-    )
-    monkeypatch.setattr(
-        lingarr_translator.LingarrTranslatorService,
-        "_translate_content",
-        lambda self, lines, job_id: [],
-    )
+
+    class _EmptyDispatcher:
+        def run(self, spec):
+            raise dispatch.DispatchFailed(
+                "empty_translation",
+                "Translation produced no translated cues",
+                retry_later=False,
+            )
+
+    monkeypatch.setattr(runtime_service, "Dispatcher", _EmptyDispatcher)
     try:
         with pytest.raises(main.JobFailed, match="no translated cues"):
             main.translate_subtitles_file(
@@ -4832,9 +4683,10 @@ def test_source_outputs_refuse_ambiguous_shared_destination(
     original.write_bytes(CONTENT)
     extra = destination / Path(video_name).with_suffix(".de.srt")
     extra.write_bytes(CONTENT)
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     factory = Mock(side_effect=AssertionError("ambiguous target reached the engine"))
-    monkeypatch.setattr(main.TranslatorFactory, "create_translator", factory)
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", factory)
 
     assert (
         main.translate_subtitles_file(
@@ -4892,7 +4744,7 @@ def test_source_wait_resumes_in_normal_queue_and_rechecks_item(
     from media_sources import repository, service
     from media_sources.context import resolve_item
     from subtitles import download
-    from subtitles.tools.translate import main, runtime
+    from subtitles.tools.translate import runtime
     from subtitles.tools.translate.failure_record import (
         clear_failed_translations,
         record_failed_translation,
@@ -4920,18 +4772,12 @@ def test_source_wait_resumes_in_normal_queue_and_rechecks_item(
         update_profile_id_list.invalidate()
 
     write_profile(profile)
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 10)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
     monkeypatch.setattr(settings.translator, "translator_info", False)
     monkeypatch.setattr(database, "engine", world.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
-    monkeypatch.setattr(
-        main.TranslatorFactory,
-        "create_translator",
-        Mock(side_effect=AssertionError("runtime test attempted a legacy service")),
-    )
     monkeypatch.setattr(settings.general, "subfolder", "relative")
     monkeypatch.setattr(settings.general, "subfolder_custom", "../Subs")
     context = _movie(world)
@@ -5075,7 +4921,6 @@ def test_ambiguous_translation_input_leaves_provider_search_available(
     from media_sources import service, wanted
     from media_sources.indexer import index_item
     from subtitles.tools.combine import main as combine
-    from subtitles.tools.translate import main
 
     profile = [
         {"id": 1, "language": "en", "forced": "False", "hi": "False"},
@@ -5091,16 +4936,23 @@ def test_ambiguous_translation_input_leaves_provider_search_available(
         sa.update(TableLanguagesProfiles).values(items=json.dumps(profile))
     )
     update_profile_id_list.invalidate()
+    from subtitles.tools.translate import availability, main
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     monkeypatch.setattr(settings.general, "subfolder", "relative")
     monkeypatch.setattr(settings.general, "subfolder_custom", "..")
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 0)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
+
+    def _available(*a, **k):
+        return availability.TranslationAvailability(True, "")
+
+    monkeypatch.setattr(availability, "translation_available", _available)
+    monkeypatch.setattr(main, "translation_available", _available)
     factory = Mock(
         side_effect=AssertionError("ambiguous subtitle was sent to a translator")
     )
-    monkeypatch.setattr(main.TranslatorFactory, "create_translator", factory)
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", factory)
 
     context = _movie(world)
     media = Path(context.path)
@@ -5148,132 +5000,6 @@ def test_ambiguous_translation_input_leaves_provider_search_available(
     )
     assert result.status == "skipped" and "input" in result.reason
     assert not (world.tmp_path / media.with_suffix(".en.combined-de.srt").name).exists()
-
-
-def test_gemini_formatting_cannot_make_unchanged_rtl_dialogue_a_source_translation(
-    world, monkeypatch
-):
-    import srt
-    from app.config import settings
-    from media_sources import repository
-    from subtitles.tools.translate import main
-    from subtitles.tools.translate.failure_record import clear_failed_translations
-    from subtitles.tools.translate.services.gemini_translator import (
-        GeminiTranslatorService,
-    )
-
-    context = _episode(world)
-    original = Path(context.path).with_suffix(".en.srt")
-    original.write_bytes(CONTENT.replace(b"Downloaded", "مرحبا".encode()))
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "gemini")
-    monkeypatch.setattr(
-        GeminiTranslatorService, "_get_configured_api_keys", lambda self: ["fixture"]
-    )
-
-    def format_unchanged_lines(engine, *, source_text):
-        cues = list(srt.parse(source_text))
-        GeminiTranslatorService._process_translated_lines(
-            [{"index": "0", "content": cues[0].content}], cues
-        )
-        assert cues[0].content.startswith("\u202b")
-        Path(engine.output_file).write_text(srt.compose(cues))
-
-    monkeypatch.setattr(
-        GeminiTranslatorService, "_translate_with_gemini", format_unchanged_lines
-    )
-    try:
-        with pytest.raises(main.JobFailed, match="no translated cues"):
-            main.translate_subtitles_file(
-                context.path,
-                str(original),
-                "en",
-                "hu",
-                False,
-                False,
-                "episode",
-                None,
-                None,
-                None,
-                None,
-                source=context,
-                job_id=42,
-            )
-    finally:
-        clear_failed_translations()
-    assert not Path(context.path).with_suffix(".hu.srt").exists()
-    assert world.db.execute(sa.select(repository.History)).all() == []
-
-
-def test_runtime_lingarr_empty_source_translation_is_terminal(
-    world, monkeypatch, isolated_jobs
-):
-    from app import database
-    from app.config import settings
-    from media_sources import repository
-    from subtitles.tools.translate import main, runtime
-    from subtitles.tools.translate.failure_record import clear_failed_translations
-    from subtitles.tools.translate.runtime import (
-        legacy_engines,
-        service as runtime_service,
-    )
-    from subtitles.tools.translate.runtime.summary import TranslationSummary
-    from subtitles.tools.translate.services.lingarr_translator import (
-        LingarrTranslatorService,
-    )
-    from translator_dispatch_helpers import Env
-
-    context = _movie(world)
-    original = Path(context.path).with_suffix(".en.srt")
-    original.write_bytes(CONTENT)
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
-    monkeypatch.setattr(database, "engine", world.db.get_bind())
-    monkeypatch.setattr(runtime, "_tables_present", False)
-    monkeypatch.setattr(runtime, "_absent_until", 0.0)
-    requests = Mock(return_value=[])
-    monkeypatch.setattr(LingarrTranslatorService, "_translate_content", requests)
-
-    env = Env(world.db, world.tmp_path)
-    try:
-        env.pointers.engine = env.store.create_instance(
-            legacy_engines.LINGARR_PLUGIN_ID,
-            settings={
-                legacy_engines.SAVED_FLAG: True,
-            },
-        ).id
-        monkeypatch.setattr(runtime_service, "Dispatcher", env.dispatcher)
-        main.translate_subtitles_file(
-            context.path,
-            str(original),
-            "en",
-            "hu",
-            False,
-            False,
-            "movies",
-            None,
-            None,
-            None,
-            None,
-            source=context,
-        )
-        assert not isolated_jobs._run_job(isolated_jobs._reserve_next_job())
-        requests.assert_called_once()
-        (failed,) = isolated_jobs.jobs_failed_queue
-        assert failed.error["reason"] == "empty_translation" and not failed.retryable
-        assert (
-            env.last_job().state == "failed"
-            and env.history(env.last_job())["status"] == "failed"
-        )
-        assert TranslationSummary(world.db).queue()["data"] == []
-        assert world.db.execute(sa.select(repository.History)).all() == []
-        assert not Path(context.path).with_suffix(".hu.srt").exists()
-    finally:
-        clear_failed_translations()
-        env.close()
 
 
 @pytest.mark.parametrize(

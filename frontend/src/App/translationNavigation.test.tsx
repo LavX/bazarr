@@ -46,13 +46,6 @@ const successfulStatuses = [
     legacy: false,
   },
   {
-    name: "explicitly off",
-    data: { translation_runtime_v2: false },
-    runtime: false,
-    legacy: true,
-  },
-  { name: "older server", data: {}, runtime: false, legacy: true },
-  {
     name: "enabled but unavailable",
     data: { translation_runtime_v2_unavailable: true },
     runtime: false,

@@ -45,7 +45,6 @@ def boot(tmp_path, monkeypatch):
     monkeypatch.setattr(
         config.settings.general, "provider_priorities", {PROVIDERS[0]: 60}
     )
-    monkeypatch.setattr(config.settings.translator, "runtime_v2", False)
     # Another test in the same process may have left a Plex sign-in behind; startup would then call plex.tv.
     for key in ("token", "apikey"):
         monkeypatch.setattr(config.settings.plex, key, "")
@@ -157,7 +156,8 @@ def test_post_migration_boot_registers_all_enabled_seeded_providers(
     assert not state.state_file().exists()
     assert start()
     installed = state.load_state()["installations"]
-    assert set(installed) == set(PROVIDERS)
+    assert set(installed) == set(PROVIDERS) | {"google_translate"}
+    assert installed["google_translate"]["state"] == "active"
     for provider_id in PROVIDERS:
         row = installed[provider_id]
         assert row["state"] == "active"

@@ -9,8 +9,8 @@ import type {
 export function engineInstallations(
   engines: TranslationEngine[],
 ): PluginInstallation[] {
-  return engines.flatMap(({ plugin, plugin_id: id, legacy }) =>
-    plugin && !legacy
+  return engines.flatMap(({ plugin, plugin_id: id }) =>
+    plugin
       ? [
           {
             provider_id: id,
@@ -196,9 +196,7 @@ export const job = (
 };
 
 /**
- * Lingarr as the server lists it: run by Bazarr+ itself, no plugin, a URL and a token from a small
- * schema. This mirrors the server's contract for the state snapshot (the `legacy` flag, a null
- * `plugin`, the two fields and the write-only token); keep the two in step.
+ * Lingarr as an installed translator plugin engine with a URL and optional token.
  */
 export const lingarr = (
   patch: Partial<TranslationEngine> = {},
@@ -207,15 +205,19 @@ export const lingarr = (
   plugin_id: "lingarr",
   name: "Lingarr",
   official: false,
-  legacy: true,
   description: "Sends each job to your own Lingarr service.",
   enabled: true,
   revision: 1,
   awaiting_secrets: false,
   configured: true,
   settings_version: 1,
-  plugin_version: null,
-  plugin: null,
+  plugin_version: "0.1.0",
+  plugin: {
+    name: "Lingarr",
+    active: true,
+    version: "0.1.0",
+    update_version: null,
+  },
   schema: {
     settings_version: 1,
     endpoints: [],

@@ -93,7 +93,7 @@ describe("pickableChoices", () => {
     ]);
   });
 
-  it("does not offer an engine as a whole while it cannot take a job, or when it has back ends or is legacy", () => {
+  it("does not offer an engine as a whole while it cannot take a job or when it has back ends", () => {
     // Off, or its plugin does not run.
     expect(
       pickableChoices(state(engine({ ...second, enabled: false }))),
@@ -110,13 +110,21 @@ describe("pickableChoices", () => {
     expect(pickableChoices(state({ ...second, configured: false }))).toEqual(
       [],
     );
-    // An engine that has back ends is picked through them, and Lingarr is used where it always was.
+    // An engine that has back ends is picked through them.
     expect(
       pickableChoices(
         state(engine({ connections: [connection(1, { enabled: false })] })),
       ),
     ).toEqual([]);
-    expect(pickableChoices(state(lingarr()))).toEqual([]);
+    // A configured Lingarr plugin engine with no back ends is pickable like any other plugin engine.
+    expect(pickableChoices(state(lingarr()))).toEqual([
+      {
+        key: "engine:5",
+        engineId: 5,
+        label: "Lingarr",
+        engine: ENGINES_GROUP,
+      },
+    ]);
   });
 });
 

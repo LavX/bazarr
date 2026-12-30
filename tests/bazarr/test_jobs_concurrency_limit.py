@@ -273,26 +273,9 @@ def test_the_mass_translate_job_does_not_hold_a_translation_slot(queue, monkeypa
     )
 
 
-def test_the_translator_status_counts_the_same_jobs_the_lane_does(queue, monkeypatch):
-    """The Bazarr queue figures on the translator status card count
-    translations the way the lane does, so a download named after a film about
-    translation is not reported as one."""
-    from types import SimpleNamespace
-
-    from flask import Flask
-
-    from api.translator import translator as api_mod
-
-    monkeypatch.setattr(api_mod, "jobs_queue", queue)
-    monkeypatch.setattr(
-        api_mod.settings.translator, "openrouter_url", "http://translator:8765"
-    )
-    monkeypatch.setattr(api_mod, "get_translator_auth_headers", lambda: {})
-    monkeypatch.setattr(
-        api_mod.requests,
-        "get",
-        lambda url, **kwargs: SimpleNamespace(status_code=200, json=lambda: {}),
-    )
+def test_the_translator_lane_counts_match_the_lane_jobs(queue, monkeypatch):
+    """Translation lane counts count translations the way the lane does, so a
+    download named after a film about translation is not reported as one."""
     _one_translation_at_a_time(monkeypatch)
 
     _feed(queue, "Translating Example (EN to HU)", TRANSLATION, 0)
@@ -302,13 +285,7 @@ def test_the_translator_status_counts_the_same_jobs_the_lane_does(queue, monkeyp
     _feed(queue, "Example in the editor", EDITOR_TRANSLATION, 2)
     _feed(queue, "Translating Subtitles (3 items)", MASS_OPERATION, 3)
 
-    with Flask(__name__).test_request_context("/api/translator/status"):
-        body, status = api_mod.TranslatorStatus.get.__wrapped__(
-            api_mod.TranslatorStatus()
-        )
-
-    assert status == 200
-    assert body["bazarr_queue"] == {"pending": 1, "running": 1}
+    assert queue.translation_lane_counts() == {"pending": 1, "running": 1}
 
 
 def test_every_translation_job_names_a_function_its_module_defines():

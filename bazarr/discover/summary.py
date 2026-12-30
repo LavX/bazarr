@@ -1538,7 +1538,7 @@ def _onboarding(instances):
             {
                 "id": "translator",
                 "summary": "The optional AI translator is not configured.",
-                "target": "/settings/translator",
+                "target": "/translation",
             }
         )
     return {

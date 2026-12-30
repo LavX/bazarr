@@ -402,12 +402,9 @@ def request_install(store, row, instance, digest):
 
 def _stage_owner(state, installation, store, offer, *, lock=False):
     """Return the still-authorized owner of this exact migration stage."""
-    from . import runtime_v2_flag
-
     authorization = installation.get("migration_install")
     if (
-        not runtime_v2_flag()
-        or not isinstance(authorization, dict)
+        not isinstance(authorization, dict)
         or installation.get("source_id") != SOURCE
         or installation.get("origin") != "catalog"
         or kind_of(installation) != TRANSLATOR

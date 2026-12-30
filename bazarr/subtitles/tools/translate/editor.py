@@ -18,9 +18,6 @@ from app.jobs_queue import jobs_queue, JobCancelled, JobFailed, UNEXPECTED_JOB_E
 from secret_store.scrub import scrub_text
 from utilities.job_dedupe import enqueue_or_existing
 
-from . import pick
-from .services.openrouter_translator import OpenRouterTranslatorService
-
 EDITOR_TRANSLATION_MODULE = "subtitles.tools.translate.editor"
 EDITOR_TRANSLATION_FUNC = "translate_editor_lines"
 
@@ -200,14 +197,8 @@ class _RuntimeEditorService:
 
 
 def _runtime_editor_service(media_type, pinned_connection_id=None):
-    """The runtime's stand-in for the editor's translation service, or None with the runtime off."""
-    from .availability import runtime_active
-
-    return (
-        _RuntimeEditorService(media_type, pinned_connection_id)
-        if runtime_active()
-        else None
-    )
+    """The runtime's editor translation service."""
+    return _RuntimeEditorService(media_type, pinned_connection_id)
 
 
 def translate_editor_lines(
@@ -220,7 +211,7 @@ def translate_editor_lines(
     job_id=None,
     pinned_connection_id=None,
 ):
-    """Translate editor lines through the AI Subtitle Translator.
+    """Translate editor lines through the translation runtime.
 
     Returns ``{"lines": [{"position", "line"}], "partial": <reason or None>}``.
     Raises with the service's reason when nothing usable comes back, so the job is
@@ -238,37 +229,12 @@ def translate_editor_lines(
         job_id=job_id,
         progress_value=0,
         progress_max=100,
-        progress_message="Sending to the AI Subtitle Translator",
+        progress_message="Sending to the translator",
     )
 
     try:
-        runtime_service = _runtime_editor_service(media_type, pinned_connection_id)
-        service = runtime_service
+        service = _runtime_editor_service(media_type, pinned_connection_id)
         try:
-            if runtime_service is None:
-                if pinned_connection_id is not None:
-                    # The new translator was switched off while the job waited: the old service cannot honour a
-                    # pick.
-                    raise JobFailed(
-                        pick.SWITCHED_OFF,
-                        reason=pick.SWITCHED_OFF_REASON,
-                        retryable=False,
-                    )
-                service = OpenRouterTranslatorService(
-                    source_srt_file=None,
-                    dest_srt_file=None,
-                    lang_obj=None,
-                    to_lang=None,
-                    from_lang=None,
-                    media_type=media_type,
-                    video_path=None,
-                    orig_to_lang=None,
-                    forced=False,
-                    hi=False,
-                    sonarr_series_id=None,
-                    sonarr_episode_id=None,
-                    radarr_id=None,
-                )
             translated = service.submit_content(
                 lines,
                 source_language,

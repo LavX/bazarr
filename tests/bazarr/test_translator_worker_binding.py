@@ -692,22 +692,9 @@ def unbound():
     workers.unbind()
 
 
-def test_with_the_switch_off_nothing_is_bound(unbound, monkeypatch):
-    monkeypatch.setattr(
-        "subtitles.tools.translate.runtime.runtime_v2_flag", lambda: False
-    )
-    assert worker_binding.bind_when_enabled() is False
-    assert not workers.is_bound()
-    worker_binding.plugin_changed(PLUGIN)  # nothing to retire
-    worker_binding.shutdown()
-
-
-def test_with_the_switch_on_the_dispatcher_is_bound_to_the_pool_once_and_shutdown_unbinds(
+def test_the_dispatcher_is_bound_to_the_pool_once_and_shutdown_unbinds(
     unbound, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(
-        "subtitles.tools.translate.runtime.runtime_v2_flag", lambda: True
-    )
     monkeypatch.setattr(worker_binding, "_config_dir", lambda: str(tmp_path))
     assert worker_binding.bind_when_enabled() is True
     port = workers.bound_port()
@@ -763,17 +750,11 @@ def test_the_kind_retires_the_worker_when_a_release_activates_or_the_plugin_is_t
     assert removed == [PLUGIN]
 
 
-@pytest.mark.parametrize("switch,bound", [(False, False), (True, True)])
-def test_startup_binds_the_workers_only_with_the_switch_on(tmp_path, switch, bound):
-    """``init`` is what a start imports first. With the switch off it never loads the binding."""
-    import yaml
-
+def test_startup_binds_the_workers(tmp_path):
+    """``init`` is what a start imports first and binds the translation worker pool."""
     root = Path(__file__).resolve().parents[2]
     config_dir = tmp_path / "data"
     (config_dir / "config").mkdir(parents=True)
-    (config_dir / "config" / "config.yaml").write_text(
-        yaml.safe_dump({"translator": {"runtime_v2": switch}}), encoding="utf-8"
-    )
     start = (
         "import sys, time; sys.path[:0] = [sys.argv[1], sys.argv[2]]; "
         "wait = time.sleep; time.sleep = lambda seconds: wait(min(seconds, 0.01)); "
@@ -796,7 +777,7 @@ def test_startup_binds_the_workers_only_with_the_switch_on(tmp_path, switch, bou
         timeout=180,
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    assert done.stdout.strip().splitlines()[-1] == f"state {bound} {bound}"
+    assert done.stdout.strip().splitlines()[-1] == "state True True"
 
 
 def test_the_first_start_after_an_upgrade_runs_its_startup_tasks_as_soon_as_the_migration_made_the_tables(
@@ -818,7 +799,6 @@ def test_the_first_start_after_an_upgrade_runs_its_startup_tasks_as_soon_as_the_
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
     monkeypatch.setattr(runtime, "_startup_done", False)
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
     calls = []
     monkeypatch.setattr(
         scrub, "refresh_secret_values", lambda settings: calls.append("scrub")
@@ -882,7 +862,6 @@ def test_a_start_where_the_tables_exist_at_init_runs_its_startup_tasks_once(
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
     monkeypatch.setattr(runtime, "_startup_done", False)
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
     calls = []
     monkeypatch.setattr(
         scrub, "refresh_secret_values", lambda settings: calls.append("scrub")
@@ -895,14 +874,6 @@ def test_a_start_where_the_tables_exist_at_init_runs_its_startup_tasks_once(
     )  # init, then main
     assert calls == ["scrub", "recover"]
     engine.dispose()
-
-
-def test_the_startup_tasks_do_nothing_with_the_switch_off(monkeypatch):
-    import subtitles.tools.translate.runtime as runtime
-
-    monkeypatch.setattr(runtime, "_startup_done", False)
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: False)
-    assert runtime.run_startup_tasks() is False
 
 
 # ------------------------------------------------------------------ a probe has folders and a budget of its own

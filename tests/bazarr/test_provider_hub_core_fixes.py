@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-from pathlib import Path
 import struct
 import sys
 import threading
@@ -12,10 +11,8 @@ import time
 from types import SimpleNamespace
 import zlib
 
-from deep_translator.exceptions import RequestError, TooManyRequests
 import pytest
 import rarfile
-import requests
 from subliminal.video import Episode, Movie
 from subzero.language import Language
 
@@ -25,7 +22,6 @@ from subliminal_patch import core, pitcher
 from subliminal_patch.exceptions import SubtitleCandidateRejected
 from subliminal_patch.subtitle import Subtitle
 from subtitles.tools.translate.core import translator_utils
-from subtitles.tools.translate.services import lingarr_translator
 
 
 def _hub_candidate(worker_id: str = "sub-1", provider: str = "fixture"):
@@ -461,182 +457,6 @@ class TestTranslatorUtilsFixes:
                 str(tmp_path / "video.mkv"), str(srt_file), "en", "es"
             )
             is True
-        )
-
-
-class TestLingarrTranslatorFixes:
-    @staticmethod
-    def _service(
-        tmp_path: Path,
-        *,
-        media_type: str = "episode",
-        from_lang: str = "en",
-        orig_to_lang: str = "ea",
-        to_lang: str = "spl",
-        sonarr_series_id: int | None = 101,
-        sonarr_episode_id: int | None = 202,
-        radarr_id: int | None = None,
-    ):
-        return lingarr_translator.LingarrTranslatorService(
-            source_srt_file=str(tmp_path / "in.srt"),
-            dest_srt_file=str(tmp_path / "out.srt"),
-            lang_obj=Language("spa", "MX"),
-            to_lang=to_lang,
-            from_lang=from_lang,
-            media_type=media_type,
-            video_path=str(tmp_path / "video.mkv"),
-            orig_to_lang=orig_to_lang,
-            forced=False,
-            hi=False,
-            sonarr_series_id=sonarr_series_id,
-            sonarr_episode_id=sonarr_episode_id,
-            radarr_id=radarr_id,
-        )
-
-    def test_episode_payload_uses_sonarr_episode_id_and_ea_maps_to_es_mx(
-        self, monkeypatch, tmp_path
-    ):
-        captured = []
-
-        def fake_post(url, **kwargs):
-            captured.append((url, kwargs["json"]))
-            return SimpleNamespace(
-                status_code=200,
-                text="",
-                json=lambda: [{"position": 0, "line": "Hola"}],
-            )
-
-        monkeypatch.setattr(
-            lingarr_translator, "request_target", lambda: ("http://lingarr.test", "")
-        )
-        monkeypatch.setattr(lingarr_translator, "get_title", lambda **kw: "Show S01E02")
-        monkeypatch.setattr(lingarr_translator.requests, "post", fake_post)
-
-        service = self._service(
-            tmp_path,
-            media_type="episode",
-            orig_to_lang="ea",
-            sonarr_series_id=101,
-            sonarr_episode_id=202,
-        )
-        assert service.language_code_convert_dict["ea"] == "es-MX"
-
-        result = service._translate_content(["Hello"], job_id=None)
-
-        assert result == [{"position": 0, "line": "Hola"}]
-        assert len(captured) == 1
-        payload = captured[0][1]
-        assert payload["mediaType"] == "Episode"
-        assert payload["arrMediaId"] == 202
-        assert payload["targetLanguage"] == "es-MX"
-
-    def test_no_retry_on_read_timeout_or_server_5xx(self, monkeypatch, tmp_path):
-        import retry.api as retry_api
-
-        monkeypatch.setattr(retry_api.time, "sleep", lambda _seconds: None)
-        monkeypatch.setattr(
-            lingarr_translator, "request_target", lambda: ("http://lingarr.test", "")
-        )
-        monkeypatch.setattr(lingarr_translator, "get_title", lambda **kw: "Movie")
-        monkeypatch.setattr(
-            lingarr_translator.jobs_queue,
-            "update_job_progress",
-            lambda **kw: True,
-        )
-
-        timeout_calls = []
-
-        def timeout_post(url, **kwargs):
-            timeout_calls.append(url)
-            raise requests.exceptions.ReadTimeout("timed out")
-
-        monkeypatch.setattr(lingarr_translator.requests, "post", timeout_post)
-        service = self._service(
-            tmp_path, media_type="movie", orig_to_lang="fr", to_lang="fra", radarr_id=7
-        )
-        with pytest.raises(RequestError, match="Request timed out"):
-            service._translate_content(["Hello"], job_id=1)
-        assert len(timeout_calls) == 1
-
-        server_error_calls = []
-
-        def server_error_post(url, **kwargs):
-            server_error_calls.append(url)
-            return SimpleNamespace(status_code=502, text="bad gateway")
-
-        monkeypatch.setattr(lingarr_translator.requests, "post", server_error_post)
-        with pytest.raises(RequestError, match="Server error: 502"):
-            service._translate_content(["Hello"], job_id=1)
-        assert len(server_error_calls) == 1
-
-    def test_retries_on_429_and_connection_error(self, monkeypatch, tmp_path):
-        import retry.api as retry_api
-
-        monkeypatch.setattr(retry_api.time, "sleep", lambda _seconds: None)
-        monkeypatch.setattr(
-            lingarr_translator, "request_target", lambda: ("http://lingarr.test", "")
-        )
-        monkeypatch.setattr(lingarr_translator, "get_title", lambda **kw: "Movie")
-        monkeypatch.setattr(
-            lingarr_translator.jobs_queue,
-            "update_job_progress",
-            lambda **kw: True,
-        )
-
-        attempts = []
-
-        def flaky_post(url, **kwargs):
-            attempts.append(len(attempts) + 1)
-            if len(attempts) == 1:
-                raise requests.exceptions.ConnectionError("refused")
-            if len(attempts) == 2:
-                return SimpleNamespace(status_code=429, text="rate limited")
-            return SimpleNamespace(
-                status_code=200,
-                text="",
-                json=lambda: [{"position": 0, "line": "Bonjour"}],
-            )
-
-        monkeypatch.setattr(lingarr_translator.requests, "post", flaky_post)
-        service = self._service(
-            tmp_path, media_type="movie", orig_to_lang="fr", to_lang="fra", radarr_id=9
-        )
-        result = service._translate_content(["Hello"], job_id=1)
-
-        assert result == [{"position": 0, "line": "Bonjour"}]
-        assert len(attempts) == 3
-
-        exhausted_calls = []
-
-        def always_429(url, **kwargs):
-            exhausted_calls.append(url)
-            return SimpleNamespace(status_code=429, text="rate limited")
-
-        monkeypatch.setattr(lingarr_translator.requests, "post", always_429)
-        with pytest.raises(TooManyRequests):
-            service._translate_content(["Hello"], job_id=1)
-        assert len(exhausted_calls) == 5
-
-        conn_progress_updates = []
-        monkeypatch.setattr(
-            lingarr_translator.jobs_queue,
-            "update_job_progress",
-            lambda **kw: conn_progress_updates.append(kw) or True,
-        )
-        conn_attempts = []
-
-        def always_conn_error(url, **kwargs):
-            conn_attempts.append(url)
-            raise requests.exceptions.ConnectionError("refused")
-
-        monkeypatch.setattr(lingarr_translator.requests, "post", always_conn_error)
-        with pytest.raises(requests.exceptions.ConnectionError):
-            service._translate_content(["Hello"], job_id=7)
-        assert len(conn_attempts) == 5
-        assert len(conn_progress_updates) == 5
-        assert all(
-            u["job_id"] == 7 and "Lingarr API error:" in u["progress_message"]
-            for u in conn_progress_updates
         )
 
 

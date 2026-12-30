@@ -1492,7 +1492,6 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     from provider_hub import capabilities as hub_caps
     from subzero.language import Language
     from subtitles import whisper as whisper_mod
-    from subtitles.tools.translate.services.gemini_translator import _clean_json_string
     from utilities import backup as backup_mod
 
     # 1. host_translation_call ignores worker-supplied ffprobe_path / ffmpeg_path
@@ -1564,9 +1563,6 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     )
     assert len(subs) == 1
     assert isinstance(subs[0].score, int) and subs[0].score > 0
-
-    # 3. Gemini fence cleaner strips trailing newline after closing fence
-    assert _clean_json_string('```json\n[{"index": 1}]\n```\n') == '[{"index": 1}]'
 
     # 6. Disabled transcriber reports unavailable even when a GPU service is active
     monkeypatch.setattr(

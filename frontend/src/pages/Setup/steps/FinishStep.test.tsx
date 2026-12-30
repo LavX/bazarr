@@ -487,9 +487,7 @@ describe("FinishStep", () => {
       screen.getByText("Also available when you want it"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /translate subtitles with ai, under settings, translator/i,
-      ),
+      screen.getByText(/translate subtitles with ai, under translation/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -558,15 +556,8 @@ describe("FinishStep", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not read the OpenRouter key to decide the translator is set up", () => {
-    // A sidecar that holds its own credential leaves the key empty and is
-    // configured; a key saved while another engine is selected configures
-    // nothing. The backend decides, the key does not.
-    setGeneral(
-      { enabled_providers: ["opensubtitles"], use_seerr: true },
-      // eslint-disable-next-line camelcase
-      { openrouter_api_key: "sk-or-leftover" },
-    );
+  it("reads AI translation readiness from system status rather than local translator settings", () => {
+    setGeneral({ enabled_providers: ["opensubtitles"], use_seerr: true });
     setAiTranslator(false);
 
     customRender(<FinishStep onNext={vi.fn()} />);

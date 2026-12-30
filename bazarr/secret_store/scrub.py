@@ -640,16 +640,13 @@ def collect_settings_secret_values(settings_obj) -> set[str]:
 
 
 def collect_translator_secret_values(settings_obj) -> set[str]:
-    """Every decrypted translator secret, while the translation runtime is on.
+    """Every decrypted translator secret from the translation runtime.
 
-    Empty with the switch off, and before the database module has finished
-    loading (the first refresh runs while the settings module is still being
-    imported). With the switch off this reads one setting and imports nothing
-    from the translation modules. A database error raises, so the caller keeps
-    the set it already registered instead of publishing one without these.
+    Empty before the database module has finished loading (the first refresh runs
+    while the settings module is still being imported) or before the runtime tables
+    exist. A database error raises, so the caller keeps the set it already
+    registered instead of publishing one without these.
     """
-    if _read_setting(settings_obj, "translator", "runtime_v2") is not True:
-        return set()
     database_module = sys.modules.get("app.database")
     if database_module is None or not hasattr(database_module, "init_db"):
         return set()

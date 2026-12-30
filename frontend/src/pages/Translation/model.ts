@@ -210,9 +210,7 @@ export function pickableChoices(
   const running = orderedEngines(state.instances)
     .filter(
       (engine) =>
-        engine.enabled &&
-        !engine.awaiting_secrets &&
-        (engine.legacy || present(engine.plugin_id)),
+        engine.enabled && !engine.awaiting_secrets && present(engine.plugin_id),
     )
     .filter(canRun);
   const backEnds = running.flatMap((engine) =>
@@ -230,7 +228,6 @@ export function pickableChoices(
   const engines = running
     .filter(
       (engine) =>
-        !engine.legacy &&
         !hasBackends(engine) &&
         engine.connections.length === 0 &&
         engineStatus(engine).tone === "success",
@@ -250,15 +247,14 @@ export const engineUnavailable = (engine: TranslationEngine) =>
   !!engine.legacy_install ||
   engine.awaiting_restart === "install" ||
   engine.awaiting_restart === "removal" ||
-  (!engine.legacy && engine.plugin === null);
+  engine.plugin === null;
 
 export const engineSelectable = (engine: TranslationEngine) =>
   !engineUnavailable(engine) && !engine.pluginDisabled;
 
-/** Whether there is something to run: an engine's plugin, or Bazarr+ itself for an engine it runs. */
+/** Whether there is an active plugin to run this engine. */
 export const canRun = (engine: TranslationEngine) =>
-  engineSelectable(engine) &&
-  (engine.legacy === true || engine.plugin?.active === true);
+  engineSelectable(engine) && engine.plugin?.active === true;
 
 export interface Status {
   tone: Tone;
