@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from app.database import TableSubtitleInventory, TableSubtitleScanCache, database
+from app.database import TableSubtitleScanCache, database
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +243,7 @@ def _read_subtitle_for_scan(local_path: str) -> tuple[str, int, int]:
 
 def _upsert_scan_cache(
     session,
-    row: TableSubtitleInventory,
+    row: Any,
     *,
     tier: str,
     verdict: str,
@@ -299,7 +299,7 @@ def _upsert_scan_cache(
     session.execute(stmt)
 
 
-def _resolve_local_subtitle_path(row: TableSubtitleInventory) -> str | None:
+def _resolve_local_subtitle_path(row: Any) -> str | None:
     if row.is_embedded or not row.subtitles_path:
         return None
     if row.media_type == "source":
@@ -313,7 +313,7 @@ def _resolve_local_subtitle_path(row: TableSubtitleInventory) -> str | None:
 
 
 def scan_inventory_heuristic(
-    rows: list[TableSubtitleInventory],
+    rows: list[Any],
     *,
     session=None,
     cancel_check=None,
@@ -378,7 +378,7 @@ def scan_inventory_heuristic(
 
 
 def scan_inventory_ai_sample(
-    rows: list[TableSubtitleInventory],
+    rows: list[Any],
     *,
     evaluator=None,
     engine_label: str | None = None,

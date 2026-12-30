@@ -44,7 +44,7 @@ VALID_BULK_ACTIONS = (
 )
 
 
-def is_row_blacklistable(row: TableSubtitleInventory) -> bool:
+def is_row_blacklistable(row: Any) -> bool:
     """Whether an inventory row can be added to a provider blacklist."""
     if row.is_embedded:
         return False
@@ -71,7 +71,7 @@ def select_inventory_rows(
     ids: list[int] | None = None,
     filter_params: dict[str, Any] | None = None,
     session=None,
-) -> list[TableSubtitleInventory]:
+) -> list[Any]:
     """Resolve explicit row IDs or a filter selection into inventory rows."""
     db = database if session is None else session
     t = TableSubtitleInventory
@@ -81,16 +81,18 @@ def select_inventory_rows(
         ]
         if not clean_ids:
             return []
-        return (
+        return list(
             db.execute(select(t).where(t.id.in_(clean_ids)).order_by(t.id.asc()))
             .scalars()
             .all()
         )
     conditions = build_inventory_filters(filter_params or {})
-    return db.execute(select(t).where(*conditions).order_by(t.id.asc())).scalars().all()
+    return list(
+        db.execute(select(t).where(*conditions).order_by(t.id.asc())).scalars().all()
+    )
 
 
-def _blacklist_arr_row(session, row: TableSubtitleInventory) -> bool:
+def _blacklist_arr_row(session, row: Any) -> bool:
     """Idempotently blacklist an episode or movie subtitle row."""
     if not is_row_blacklistable(row):
         return False
@@ -150,7 +152,7 @@ def _blacklist_arr_row(session, row: TableSubtitleInventory) -> bool:
     return False
 
 
-def _blacklist_sports_row(session, row: TableSubtitleInventory) -> bool:
+def _blacklist_sports_row(session, row: Any) -> bool:
     """Idempotently blacklist a sports subtitle using its composite key."""
     if not is_row_blacklistable(row) or row.arr_instance_id is None:
         return False
@@ -190,19 +192,20 @@ def _enable_global_mt_block() -> None:
 
 def _refresh_provider_pool() -> None:
     try:
-        from subtitles.pool import _reset_pools
+        from subtitles import pool as subtitles_pool
 
-        _reset_pools()
+        subtitles_pool._pools.clear()
     except Exception:
-        try:
-            reset_throttled_providers()
-        except Exception:
-            logger.debug("Provider pool refresh skipped", exc_info=True)
+        pass
+    try:
+        reset_throttled_providers()
+    except Exception:
+        logger.debug("Provider pool refresh skipped", exc_info=True)
 
 
 def _delete_one_row(
     session,
-    row: TableSubtitleInventory,
+    row: Any,
     *,
     do_blacklist: bool,
 ) -> tuple[bool, bool, str | None]:
@@ -341,9 +344,9 @@ def _queue_research_for_items(
                 search_event(media_id, arr_instance_id)
                 queued += 1
             elif media_type == "source":
-                from media_sources.wanted import search_item
+                from media_sources.service import queue_search
 
-                search_item(media_id)
+                queue_search(media_id)
                 queued += 1
         except Exception:
             logger.debug(
@@ -454,7 +457,13 @@ def run_inventory_bulk_job(
         )
 
     def _cancelled():
-        return jobs_queue.is_job_cancelled(job_id)
+        from app.jobs_queue import JobCancelled
+
+        try:
+            jobs_queue.raise_if_cancelled(job_id)
+        except JobCancelled:
+            return True
+        return False
 
     def _progress(done: int, total: int):
         jobs_queue.update_job_progress(
@@ -494,7 +503,13 @@ def run_inventory_scan_job(
     rows = select_inventory_rows(ids=ids, filter_params=filter_params)
 
     def _cancelled():
-        return jobs_queue.is_job_cancelled(job_id)
+        from app.jobs_queue import JobCancelled
+
+        try:
+            jobs_queue.raise_if_cancelled(job_id)
+        except JobCancelled:
+            return True
+        return False
 
     def _progress(done: int, total: int):
         jobs_queue.update_job_progress(

@@ -453,13 +453,10 @@ def store_subtitles(
                         owner_instance_id,
                     )
                 )
-            from subtitles.inventory import safe_sync_item_inventory
-
-            for row in sharing_file:
-                safe_sync_item_inventory("episode", row.id, session=database)
         matching_episodes = database.execute(
             scoped(
                 select(
+                    TableEpisodes.id,
                     TableEpisodes.sonarrEpisodeId,
                     TableEpisodes.sonarrSeriesId,
                     TableEpisodes.arr_instance_id,
@@ -469,8 +466,11 @@ def store_subtitles(
             )
         ).all()
 
+        from subtitles.inventory import safe_sync_item_inventory
+
         for episode in matching_episodes:
             if episode:
+                safe_sync_item_inventory("episode", episode.id, session=database)
                 logging.debug(
                     f"BAZARR subtitles found for this episode: {actual_subtitles}"  # noqa: G004
                 )

@@ -1159,9 +1159,7 @@ def inventory_capabilities() -> dict[str, Any]:
     }
 
 
-def _scan_map_for_rows(
-    session, rows: list[TableSubtitleInventory]
-) -> dict[tuple, dict[str, Any]]:
+def _scan_map_for_rows(session, rows: list[Any]) -> dict[tuple, dict[str, Any]]:
     if not rows:
         return {}
     keys = {
@@ -1218,7 +1216,7 @@ def _scan_map_for_rows(
     return out
 
 
-def _trust_set_for_rows(session, rows: list[TableSubtitleInventory]) -> set[tuple]:
+def _trust_set_for_rows(session, rows: list[Any]) -> set[tuple]:
     if not rows:
         return set()
     paths = list({r.subtitles_path for r in rows})
@@ -1268,7 +1266,7 @@ def query_subtitle_inventory(
 
     total = db.execute(select(func.count(t.id)).where(*conditions)).scalar() or 0
 
-    rows = (
+    rows: list[Any] = list(
         db.execute(
             select(t)
             .where(*conditions)
@@ -1461,5 +1459,5 @@ def set_subtitle_trust(
                     TableSubtitleTrust.subtitles_path == row.subtitles_path,
                 )
             )
-            count += res.rowcount or 0
+            count += int(getattr(res, "rowcount", 0) or 0)
     return count
