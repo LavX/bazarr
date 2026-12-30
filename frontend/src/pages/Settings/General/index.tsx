@@ -1,6 +1,8 @@
 import { FunctionComponent, useState } from "react";
+import { Link } from "react-router";
 import {
   Alert,
+  Anchor,
   Box,
   Divider,
   Group as MantineGroup,
@@ -266,15 +268,14 @@ const SettingsGeneralView: FunctionComponent = () => {
           settingKey="settings-auth-type"
         ></Selector>
         <CollapseBox settingKey="settings-auth-type">
-          <Text
-            label="Username"
-            autoComplete="username"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            settingKey="settings-auth-username"
-          ></Text>
-          <AuthPasswordInput />
+          <Message>
+            User accounts, passwords, roles, and per-user API keys are managed
+            in{" "}
+            <Anchor component={Link} to="/settings/users">
+              Settings &gt; Users
+            </Anchor>
+            .
+          </Message>
           <Number
             label="Session Lifetime (days)"
             min={1}
