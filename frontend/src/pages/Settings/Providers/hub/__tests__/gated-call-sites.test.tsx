@@ -1,10 +1,10 @@
 /* eslint-disable camelcase */
 
 /**
- * Call-site tests for the gated Provider Hub actions: the marketplace install
- * and local upload, and the catalog source add and ref change.
+ * Call-site tests for the gated Provider Hub actions: the marketplace install,
+ * repair, uninstall and local upload, and the catalog source add and ref change.
  *
- * Why: all four are gated behind the password confirmation on the backend, so
+ * Why: all of these are gated behind the password confirmation on the backend, so
  * each call site routes its action through the gated action: with login on and
  * no live window the prompt appears before the request rather than as a
  * refusal toast after it.
@@ -181,6 +181,51 @@ describe("MarketplacePanel and the password confirmation", () => {
     await confirmThePassword(user);
 
     await waitFor(() => expect(repairs).toEqual(["repaired"]));
+  });
+
+  it("prompts before uninstalling a provider, then uninstalls", async () => {
+    const user = userEvent.setup();
+    const uninstalls: string[] = [];
+    server.use(
+      http.delete("/api/provider-hub/installations/someprovider", () => {
+        uninstalls.push("uninstalled");
+        return HttpResponse.json({ job_id: null });
+      }),
+    );
+
+    customRender(
+      <MarketplacePanel
+        catalog={catalog}
+        providers={[
+          {
+            provider_id: "someprovider",
+            name: "Some Provider",
+            active_version: "1.0.0",
+            state: "active",
+            needs_restart: false,
+            source_id: "official",
+            source_bound: true,
+            manifest,
+          },
+        ]}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Some Provider actions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: /uninstall|remove/i }),
+    );
+
+    expect(
+      await screen.findByText("Confirm your password"),
+    ).toBeInTheDocument();
+    expect(uninstalls).toEqual([]);
+
+    await confirmThePassword(user);
+
+    await waitFor(() => expect(uninstalls).toEqual(["uninstalled"]));
   });
 
   it("prompts before uploading a local package, then uploads", async () => {

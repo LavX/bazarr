@@ -360,7 +360,12 @@ export const MarketplacePanel: FunctionComponent<MarketplacePanelProps> = ({
           installBlocked={installBlocked}
           isInstalling={isInstalling}
           onTest={(providerId) => testProvider.mutate(providerId)}
-          onUninstall={(providerId) => uninstall.mutate(providerId)}
+          onUninstall={(providerId) =>
+            void runGated(
+              () => uninstall.mutate(providerId),
+              "uninstall this provider",
+            )
+          }
           onRepair={(providerId) =>
             void runGated(
               () => repair.mutate(providerId),

@@ -46,6 +46,14 @@ function renderSettingsPage() {
             label="Stage the trusted proxy"
           />
           <Stager
+            value={{ "settings-general-provider_hub_sandbox": false }}
+            label="Stage the plugin sandbox"
+          />
+          <Stager
+            value={{ "settings-cors-enabled": true }}
+            label="Stage CORS"
+          />
+          <Stager
             value={{ "settings-general-theme": "dark" }}
             label="Stage an ordinary key"
           />
@@ -159,6 +167,37 @@ describe("Settings layout and the password confirmation", () => {
       expect(saved).toHaveLength(1);
     });
     expect(saved[0]["settings-general-trusted_proxy"]).toBe("10.0.0.5");
+  });
+
+  it.each([
+    [
+      "the plugin sandbox",
+      "Stage the plugin sandbox",
+      "settings-general-provider_hub_sandbox",
+      "false",
+    ],
+    ["CORS", "Stage CORS", "settings-cors-enabled", "true"],
+  ])("prompts before saving %s", async (_name, label, key, value) => {
+    const user = userEvent.setup();
+    const saved = recordSettingsSaves();
+    renderSettingsPage();
+
+    await user.click(await screen.findByText(label));
+    await user.click(
+      await screen.findByRole("button", { name: /save 1 pending change/i }),
+    );
+
+    expect(
+      await screen.findByText("Confirm your password"),
+    ).toBeInTheDocument();
+    expect(saved).toEqual([]);
+
+    await confirmThePassword(user);
+
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    expect(saved[0][key]).toBe(value);
   });
 
   it("saves an ordinary key without a prompt", async () => {
