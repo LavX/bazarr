@@ -9,7 +9,7 @@ on:
     branches:
       - development
       - master
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
 concurrency:
@@ -23,9 +23,35 @@ env:
   UI_DIRECTORY: ./frontend
 
 jobs:
+  plan:
+    name: SonarCloud Plan
+    if: ${{ github.event_name != 'pull_request' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      backend: ${{ steps.plan.outputs.backend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Plan SonarCloud coverage and scan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/sonar_plan.py
+
   frontend-coverage-shards:
     name: SonarCloud Frontend Coverage ${{ matrix.shard }}/3
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [plan]
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -80,7 +106,8 @@ jobs:
 
   backend-coverage-non-isolation:
     name: SonarCloud Backend Coverage (${{ matrix.job }})
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [plan]
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -134,7 +161,8 @@ jobs:
 
   backend-coverage-isolation:
     name: SonarCloud Backend Coverage (isolation ${{ matrix.shard }}/4)
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [plan]
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -204,8 +232,13 @@ jobs:
 
   sonarcloud:
     name: SonarCloud Scan
-    needs: [frontend-coverage-shards, backend-coverage-non-isolation, backend-coverage-isolation]
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [plan, frontend-coverage-shards, backend-coverage-non-isolation, backend-coverage-isolation]
+    if: >-
+      always() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.run == 'true' &&
+      (needs.plan.outputs.frontend != 'true' || needs.frontend-coverage-shards.result == 'success') &&
+      (needs.plan.outputs.backend != 'true' || (needs.backend-coverage-non-isolation.result == 'success' && needs.backend-coverage-isolation.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -218,6 +251,7 @@ jobs:
           persist-credentials: false
 
       - name: Cache frontend node_modules
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: "${{ env.UI_DIRECTORY }}/node_modules"
@@ -225,18 +259,22 @@ jobs:
           restore-keys: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-
 
       - name: Setup NodeJS
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
 
       - name: Enable pnpm
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         run: corepack enable
 
       - name: Install frontend dependencies
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         run: pnpm install --frozen-lockfile
         working-directory: ${{ env.UI_DIRECTORY }}
 
       - name: Download frontend coverage shards
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: sonar-vitest-blob-*
@@ -244,6 +282,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge frontend LCOV coverage
+        if: ${{ needs.plan.outputs.frontend == 'true' }}
         run: |
           count=$(find .vitest-reports -name 'blob-*.json' | wc -l)
           if [ "$count" -ne 3 ]; then
@@ -258,11 +297,13 @@ jobs:
         working-directory: ${{ env.UI_DIRECTORY }}
 
       - name: Set up Python for coverage merge
+        if: ${{ needs.plan.outputs.backend == 'true' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.15"
 
       - name: Download Python coverage shards
+        if: ${{ needs.plan.outputs.backend == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: sonar-py-cov-*
@@ -270,6 +311,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge Python Cobertura coverage
+        if: ${{ needs.plan.outputs.backend == 'true' }}
         run: |
           count=$(find .coverage-download -maxdepth 1 -name '.coverage.shard-*' | wc -l)
           if [ "$count" -ne 6 ]; then
@@ -284,7 +326,10 @@ jobs:
       - name: Run SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
-          args: -Dsonar.ws.timeout=300
+          args: >-
+            -Dsonar.ws.timeout=300
+            ${{ needs.plan.outputs.frontend != 'true' && '-Dsonar.javascript.lcov.reportPaths=' || '' }}
+            ${{ needs.plan.outputs.backend != 'true' && '-Dsonar.python.coverage.reportPaths=' || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

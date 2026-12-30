@@ -495,3 +495,160 @@ def test_local_ci_resolve_local_path_rejects_traversal_and_outside_roots(tmp_pat
         local_ci._resolve_local_path(str(tmp_path / ".." / "escape"), label="--logs")
     with pytest.raises(SystemExit):
         local_ci._resolve_local_path("/etc/passwd", label="--history")
+
+
+def test_local_ci_skips_frontend_suites_when_frontend_untouched(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    local_ci = _load_local_ci()
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    )
+    args = SimpleNamespace(
+        mode="all",
+        python="3.15",
+        venv=str(tmp_path / "venv"),
+        pg_port="5432",
+        databases=2,
+        jobs=4,
+        vitest_workers=2,
+        docs_base="origin/development",
+        hero=False,
+        full_frontend=False,
+    )
+    monkeypatch.setattr(local_ci, "hero_changed", lambda base: False)
+    monkeypatch.setattr(local_ci, "frontend_changed", lambda base: False)
+    monkeypatch.setattr(local_ci, "frontend_build_current", lambda d=None: True)
+
+    tasks = local_ci.build_tasks(args, workflow, tmp_path)
+    groups = {task.group for task in tasks}
+    assert "Frontend build" not in groups
+    assert "Frontend checks" not in groups
+    assert "Frontend tests" not in groups
+    assert "Frontend coverage" not in groups
+    assert all(local_ci.UI_BUILD not in task.after for task in tasks)
+
+    # When frontend/build is missing or stale, build UI once for backend but skip checks/tests.
+    monkeypatch.setattr(local_ci, "frontend_build_current", lambda d=None: False)
+    tasks_need_build = local_ci.build_tasks(args, workflow, tmp_path)
+    groups_need_build = {task.group for task in tasks_need_build}
+    assert "Frontend build" in groups_need_build
+    assert "Frontend checks" not in groups_need_build
+    assert "Frontend tests" not in groups_need_build
+    assert "Frontend coverage" not in groups_need_build
+
+    # --full-frontend forces the full frontend suite even when frontend/ is untouched.
+    args.full_frontend = True
+    tasks_forced = local_ci.build_tasks(args, workflow, tmp_path)
+    groups_forced = {task.group for task in tasks_forced}
+    assert "Frontend build" in groups_forced
+    assert "Frontend checks" in groups_forced
+    assert "Frontend tests" in groups_forced
+    assert "Frontend coverage" in groups_forced
+
+
+# ---------------------------------------------------------------------------
+# SonarCloud planner, .github/scripts/sonar_plan.py.
+# ---------------------------------------------------------------------------
+
+SONAR_PLAN = REPO_ROOT / ".github" / "scripts" / "sonar_plan.py"
+
+
+def _load_sonar_plan():
+    spec = importlib.util.spec_from_file_location("_sonar_plan_under_test", SONAR_PLAN)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_sonar_plan_skips_docs_only_pr_and_push():
+    sonar_plan = _load_sonar_plan()
+    for event, ref, base in (
+        ("pull_request", "refs/pull/10/merge", "development"),
+        ("pull_request", "refs/pull/11/merge", "master"),
+        ("push", "refs/heads/development", ""),
+        ("push", "refs/heads/master", ""),
+    ):
+        decision = sonar_plan.plan(event, ref, base, ["docs/release-notes/v2.9.0.md"])
+        assert decision["run"] is False
+        assert decision["frontend"] is False
+        assert decision["backend"] is False
+
+
+def test_sonar_plan_scopes_pr_coverage_to_affected_side():
+    sonar_plan = _load_sonar_plan()
+    fe_only = sonar_plan.plan(
+        "pull_request", "refs/pull/12/merge", "development", ["frontend/src/App.tsx"]
+    )
+    assert (fe_only["run"], fe_only["frontend"], fe_only["backend"]) == (
+        True,
+        True,
+        False,
+    )
+    be_only = sonar_plan.plan(
+        "pull_request", "refs/pull/13/merge", "development", ["bazarr/main.py"]
+    )
+    assert (be_only["run"], be_only["frontend"], be_only["backend"]) == (
+        True,
+        False,
+        True,
+    )
+    both = sonar_plan.plan(
+        "pull_request",
+        "refs/pull/14/merge",
+        "development",
+        ["frontend/src/App.tsx", "bazarr/main.py"],
+    )
+    assert (both["run"], both["frontend"], both["backend"]) == (True, True, True)
+
+
+def test_sonar_plan_skips_duplicate_development_push_when_release_pr_matches_sha():
+    sonar_plan = _load_sonar_plan()
+    skipped = sonar_plan.plan(
+        "push",
+        "refs/heads/development",
+        "",
+        ["bazarr/main.py"],
+        release_pr_matches_sha=True,
+    )
+    assert (skipped["run"], skipped["frontend"], skipped["backend"]) == (
+        False,
+        False,
+        False,
+    )
+    runs = sonar_plan.plan(
+        "push",
+        "refs/heads/development",
+        "",
+        ["bazarr/main.py"],
+        release_pr_matches_sha=False,
+    )
+    assert (runs["run"], runs["frontend"], runs["backend"]) == (True, True, True)
+    master = sonar_plan.plan(
+        "push",
+        "refs/heads/master",
+        "",
+        ["bazarr/main.py"],
+        release_pr_matches_sha=True,
+    )
+    assert (master["run"], master["frontend"], master["backend"]) == (True, True, True)
+
+
+def test_sonar_plan_workflow_dispatch_runs_everything():
+    sonar_plan = _load_sonar_plan()
+    decision = sonar_plan.plan("workflow_dispatch", "refs/heads/development", "", None)
+    assert (decision["run"], decision["frontend"], decision["backend"]) == (
+        True,
+        True,
+        True,
+    )
+
+
+def test_build_docker_triggers_only_on_version_tags_not_master_push():
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "build-docker.yml").read_text()
+    )
+    push = workflow[True]["push"]
+    assert "branches" not in push
+    assert push["tags"] == ["v*"]
+    assert "concurrency" in workflow

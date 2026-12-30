@@ -43,20 +43,19 @@ Example: v2.8.0, v2.8.1, v2.8.2
 
 Bazarr+ publishes multi-arch images (`linux/amd64`, `linux/arm64`) to both GitHub Container Registry (`ghcr.io/lavx/bazarr`) and Docker Hub (`lavx/bazarr`).
 
-### Release and Mainline Builds (`build-docker.yml`)
+### Release Builds (`build-docker.yml`)
 
 **Triggers:**
 
-- Push to `master`
 - Version tag creation (`v*`)
 - Manual `workflow_dispatch`
 
 **Tags published:**
 
 - `latest` (on stable `v*` tags without a prerelease suffix, and on a manual `workflow_dispatch` from `master` with a non-prerelease `version_tag`)
+- `master` on GHCR (updated alongside `latest` on stable `v*` release tags without running a duplicate multi-arch build on `master` push)
 - `X.Y.Z` (versioned release tag)
 - `sha-XXXXXXX` (short Git SHA tag)
-- Branch ref tag
 
 ### Manual and RC Builds (`build-docker-manual.yml`)
 

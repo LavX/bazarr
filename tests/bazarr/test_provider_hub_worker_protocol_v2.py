@@ -1439,17 +1439,19 @@ def test_deeply_nested_json_before_the_handshake_ends_start_quickly(tmp_path):
 
 
 def test_flooding_host_calls_kills_the_worker(tmp_path):
-    body = """
+    body = with_reader("""
+    next_request()
     for cid in range(1, 200):
         out.write_control({"t": "call", "cid": cid, "name": "slow", "params": {}})
     time.sleep(30)
-    """
+    """)
     release = threading.Event()
     session = hostile_session(tmp_path, body, max_pending_calls=10)
     session.register_host_call("slow", lambda call: release.wait(5) and {})
     try:
         session.start()
         process = session.process
+        session.submit("go")
         assert wait_until(lambda: process.poll() is not None, timeout=8)
         assert not session.alive
     finally:

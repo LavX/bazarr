@@ -415,13 +415,12 @@ def _free_port() -> int:
         return probe.getsockname()[1]
 
 
-def hero_changed(base: str) -> bool:
-    """Whether the working tree touches what Release hero builds from, against
-    base's merge base. A change list git cannot give counts as touching it."""
+def _changed_files_against(base: str) -> list[str] | None:
+    """Tracked diff against base's merge base plus untracked files, or None on git failure."""
     if not isinstance(base, str) or not re.fullmatch(
         r"[A-Za-z0-9._/@~^][A-Za-z0-9._/@~^-]*", base
     ):
-        return True
+        return None
 
     def git(*command: str):
         result = subprocess.run(
@@ -432,17 +431,80 @@ def hero_changed(base: str) -> bool:
     merge_base = git("merge-base", base, "HEAD")
     commit = merge_base.strip() if merge_base else ""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        return True
+        return None
     listing = git("diff", "--name-only", "--no-renames", commit, "--")
     untracked = git("ls-files", "--others", "--exclude-standard")
     if listing is None or untracked is None:
-        return True
+        return None
+    return [line for line in (listing + untracked).splitlines() if line.strip()]
+
+
+def _load_planner():
     spec = importlib.util.spec_from_file_location("_ci_plan", PLANNER)
     planner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(planner)
-    return any(
-        planner.touches_hero(path) for path in (listing + untracked).splitlines()
+    return planner
+
+
+def hero_changed(base: str) -> bool:
+    """Whether the working tree touches what Release hero builds from, against
+    base's merge base. A change list git cannot give counts as touching it."""
+    changed = _changed_files_against(base)
+    if changed is None:
+        return True
+    planner = _load_planner()
+    return any(planner.touches_hero(path) for path in changed)
+
+
+def frontend_changed(base: str) -> bool:
+    """Whether the working tree touches frontend/ or shared CI files against base."""
+    changed = _changed_files_against(base)
+    if changed is None:
+        return True
+    if not changed:
+        return False
+    planner = _load_planner()
+    return bool(planner.plan("pull_request", "development", changed)["frontend"])
+
+
+def _frontend_build_stamp(frontend_dir: Path | None = None) -> str:
+    """Git tree hash of frontend/ when clean, or '' if dirty or unreadable."""
+    target = frontend_dir or (ROOT / "frontend")
+    if not target.is_dir():
+        return ""
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--", "frontend"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
     )
+    if status.returncode != 0 or status.stdout.strip():
+        return ""
+    tree = subprocess.run(
+        ["git", "rev-parse", "HEAD:frontend"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if tree.returncode != 0:
+        return ""
+    return tree.stdout.strip()
+
+
+def frontend_build_current(frontend_dir: Path | None = None) -> bool:
+    """Whether frontend/build already matches the current clean frontend/ tree."""
+    target = frontend_dir or (ROOT / "frontend")
+    index_html = target / "build" / "index.html"
+    stamp_file = target / "build" / ".bazarr-ci-build-stamp"
+    if not index_html.is_file() or not stamp_file.is_file():
+        return False
+    expected = _frontend_build_stamp(target)
+    if not expected:
+        return False
+    try:
+        return stamp_file.read_text(encoding="utf-8").strip() == expected
+    except OSError:
+        return False
 
 
 def _hero_stamp() -> str:
@@ -494,17 +556,57 @@ def hero_tasks(jobs: dict, work: Path) -> list:
     return tasks
 
 
+def frontend_plan(args, frontend_dir: Path | None = None) -> tuple[bool, bool]:
+    """Return (run_frontend_suite, need_ui_build) for the current mode and diff."""
+    target = frontend_dir or (ROOT / "frontend")
+    if args.mode == "frontend":
+        return True, True
+    if args.mode == "backend":
+        return False, not frontend_build_current(target)
+    if getattr(args, "full_frontend", False) or frontend_changed(args.docs_base):
+        return True, True
+    return False, not frontend_build_current(target)
+
+
 def build_tasks(args, workflow: dict, work: Path) -> list:
     jobs = workflow["jobs"]
     tasks = []
     ui = UI_BUILD
     frontend_dir = ROOT / "frontend"
+    run_frontend_suite, need_ui_build = frontend_plan(args, frontend_dir)
 
-    for job_id in ("frontend-build", "frontend-checks"):
-        if job_id == "frontend-checks" and args.mode == "backend":
-            continue
-        job = jobs[job_id]
-        group = _job_name(job_id, job, args.python)
+    if need_ui_build:
+        build_stamp = _frontend_build_stamp(frontend_dir)
+        job = jobs["frontend-build"]
+        group = _job_name("frontend-build", job, args.python)
+        for step in job.get("steps") or []:
+            script = step.get("run")
+            if not isinstance(script, str) or _is_setup(script):
+                continue
+            name = step.get("name") or "step"
+            key = f"{group}: {name}"
+            if key == ui and build_stamp:
+                stamp_path = shlex.quote(
+                    str(frontend_dir / "build" / ".bazarr-ci-build-stamp")
+                )
+                script = f"{script}\nprintf '%s\\n' {shlex.quote(build_stamp)} > {stamp_path}"
+            tasks.append(
+                Task(
+                    group,
+                    name,
+                    ["bash", "-e", "-c", script],
+                    cwd=frontend_dir,
+                    key=key,
+                )
+            )
+        if not any(task.key == ui for task in tasks):
+            raise SystemExit(
+                f"ci.yml has no step called {ui!r} any more; update {__file__}"
+            )
+
+    if run_frontend_suite:
+        job = jobs["frontend-checks"]
+        group = _job_name("frontend-checks", job, args.python)
         for step in job.get("steps") or []:
             script = step.get("run")
             if not isinstance(script, str) or _is_setup(script):
@@ -519,13 +621,9 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                     key=f"{group}: {name}",
                 )
             )
-    if not any(task.key == ui for task in tasks):
-        raise SystemExit(
-            f"ci.yml has no step called {ui!r} any more; update {__file__}"
-        )
-
-    if args.mode != "backend":
         tasks.extend(frontend_test_tasks(args, jobs, frontend_dir, work))
+
+    ui_deps = (ui,) if need_ui_build else ()
 
     if args.mode != "frontend":
         venv_bin = str(Path(args.venv) / "bin")
@@ -557,7 +655,7 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                             name,
                             ["bash", str(ROOT / ".github/scripts/build_test.sh")],
                             env=env,
-                            after=(ui,),
+                            after=ui_deps,
                             key=f"{group}: {name}",
                         )
                     )
@@ -584,7 +682,7 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                             env=env,
                             weight=_HEAVY_ISOLATION_WEIGHT.get(path, 1),
                             needs_db=needs_db,
-                            after=(ui,),
+                            after=ui_deps,
                             kind="loop",
                             key=path,
                         )
@@ -604,14 +702,14 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                                 env=env,
                                 weight=_HEAVY_ISOLATION_WEIGHT.get(path, 1),
                                 needs_db=needs_db,
-                                after=(ui,),
+                                after=ui_deps,
                                 kind="loop",
                                 key=path,
                             )
                         )
                 else:
                     py_exe = str(Path(args.venv) / "bin" / "python")
-                    deps = (ui,) if _needs_ui_build(script) else ()
+                    deps = ui_deps if _needs_ui_build(script) else ()
                     split = _split_pytest_step(script, py_exe, args.jobs)
                     if split is not None:
                         chunks, weight = split
@@ -861,7 +959,23 @@ def main() -> int:
         action="store_true",
         help="run Release hero even when nothing it builds from changed",
     )
+    parser.add_argument(
+        "--full-frontend",
+        action="store_true",
+        help="run frontend build, checks, tests and coverage even when frontend/ is untouched",
+    )
+    parser.add_argument(
+        "--print-frontend-plan",
+        action="store_true",
+        help="print whether frontend suites and UI build are needed, then exit",
+    )
     args = parser.parse_args()
+
+    if args.print_frontend_plan:
+        run_fe, need_build = frontend_plan(args)
+        print(f"RUN_FRONTEND_SUITE={1 if run_fe else 0}")
+        print(f"NEED_UI_BUILD={1 if need_build else 0}")
+        return 0
 
     workflow = yaml.safe_load(WORKFLOW.read_text())
     logs = _resolve_local_path(args.logs, label="--logs")

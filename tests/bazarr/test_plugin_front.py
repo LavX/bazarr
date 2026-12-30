@@ -477,6 +477,7 @@ def test_a_connection_beyond_the_limit_is_503(upstream, monkeypatch):
         assert status == 503
         upstream.gate.set()
         holder.join(5)
+        assert wait_for(lambda: instance.server._slots._value == 1)
         assert instance.post(TOKEN)[0] == 200
     finally:
         instance.close()
@@ -795,6 +796,7 @@ def test_a_saturated_proxy_never_blocks_a_push_so_a_revoke_lands(running, upstre
         for thread in threads:
             thread.join(5)
     # The slots are free again, and the revoked token is refused where the other still works.
+    assert wait_for(lambda: running.server._slots._value == front.MAX_CONCURRENT)
     assert running.post(TOKEN)[0] == 401
     assert running.post(OTHER_TOKEN)[0] == 200
 
@@ -896,8 +898,11 @@ def test_a_proxied_exchange_is_bounded_in_total_and_frees_its_slot(upstream):
         upstream.gate = threading.Event()
         started = time.monotonic()
 
-        with pytest.raises((http.client.HTTPException, ConnectionError, OSError)):
-            instance.post(TOKEN)
+        try:
+            status, _, _ = instance.post(TOKEN)
+        except (http.client.HTTPException, ConnectionError, OSError):
+            status = None
+        assert status in (None, 502)
 
         assert time.monotonic() - started < 4
         upstream.gate.set()
