@@ -12534,6 +12534,91 @@ def test_a_hub_key_replacement_does_not_vouch_for_the_settings_stores_copy(
         remove_settings_section("examplehub")
 
 
+def test_clearing_flaresolverr_url_override_with_legacy_secret_succeeds_without_external_endpoint(
+    tmp_path, monkeypatch
+):
+    """Clearing a stale per-provider flaresolverr_url back to empty so the
+    provider uses managed cloudflare_bypass (or no solver) must succeed even
+    when a legacy secret remains in config.yaml, provided no external
+    endpoints.flaresolverr_v1_url is configured. When an external FlareSolverr
+    URL is set, clearing still refuses without re-entering the secret."""
+    from app.config import remove_settings_section, settings
+    from provider_hub.state import load_state, save_state
+
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json")
+    )
+    monkeypatch.delenv("FLARESOLVERR_URL", raising=False)
+    state = load_state()
+    state["installations"]["examplehub"] = {
+        "provider_id": "examplehub",
+        "name": "Example",
+        "active_version": "1.0.0",
+        "state": "active",
+        "pending_restart": False,
+        "enabled": True,
+        "config": {"flaresolverr_url": "http://127.0.0.1:8191/v1"},
+        "manifest": {
+            "provider_id": "examplehub",
+            "version": "1.0.0",
+            "flaresolverr": True,
+            "config_schema": {
+                "type": "object",
+                "properties": {
+                    "flaresolverr_url": {"type": "string", "default": ""},
+                    "cookies": {"type": "string"},
+                },
+            },
+            "secret_fields": ["cookies"],
+        },
+    }
+    save_state(state)
+    settings.set("examplehub", {"cookies": "legacy-cookie"})
+    settings.set("endpoints", {"flaresolverr_v1_url": ""})
+
+    try:
+        # Moving to a different non-empty URL still refuses.
+        body, status = _patch_provider_config(
+            {"flaresolverr_url": "http://other-host:8191/v1"}
+        )
+        assert status == 400, body
+        assert body == "Re-enter the key to use a different address"
+
+        # With an external global FlareSolverr URL configured, clearing would
+        # redirect the legacy secret to that external address, so it refuses.
+        settings.set("endpoints", {"flaresolverr_v1_url": "http://external:8191/v1"})
+        body, status = _patch_provider_config({"flaresolverr_url": ""})
+        assert status == 400, body
+        assert body == "Re-enter the key to use a different address"
+
+        # With no external global FlareSolverr URL (managed cloudflare_bypass
+        # or none), clearing the stale override succeeds.
+        settings.set("endpoints", {"flaresolverr_v1_url": ""})
+        body, status = _patch_provider_config({"flaresolverr_url": ""})
+        assert status == 200, body
+        assert body["config"]["flaresolverr_url"] == ""
+        assert (
+            load_state()["installations"]["examplehub"]["config"]["flaresolverr_url"]
+            == ""
+        )
+
+        # An untrusted plugin that does not declare flaresolverr capability
+        # must still be refused when clearing a custom flaresolverr_url field.
+        state = load_state()
+        state["installations"]["examplehub"]["config"]["flaresolverr_url"] = (
+            "http://127.0.0.1:8191/v1"
+        )
+        state["installations"]["examplehub"]["manifest"].pop("flaresolverr", None)
+        state["installations"]["examplehub"]["trusted"] = False
+        save_state(state)
+        body, status = _patch_provider_config({"flaresolverr_url": ""})
+        assert status == 400, body
+        assert body == "Re-enter the key to use a different address"
+    finally:
+        remove_settings_section("examplehub")
+        remove_settings_section("endpoints")
+
+
 def test_a_malformed_state_document_refuses_a_hub_config_move(tmp_path, monkeypatch):
     """The state document is read strictly for the destination rule: a
     document whose root is not an object is the state being unreadable, not an

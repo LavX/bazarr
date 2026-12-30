@@ -20,6 +20,9 @@ if bazarr_version == "unknown" and "BAZARR_VERSION" in os.environ:
 os.environ["BAZARR_VERSION"] = bazarr_version.lstrip("v")
 
 import app.libs  # noqa: E402
+from utilities.rlimits import raise_open_file_limit  # noqa: E402
+
+raise_open_file_limit()
 
 from app.get_args import args  # noqa: E402
 from app.requirements import ensure_requirements  # noqa: E402

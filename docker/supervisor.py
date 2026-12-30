@@ -4115,9 +4115,48 @@ def create_app(config_dir: str, backend: BackendManager) -> web.Application:
 
 
 # ---------------------------------------------------------------------------
+# Process resource limits
+# ---------------------------------------------------------------------------
+DEFAULT_OPEN_FILE_LIMIT = 65536
+_FALLBACK_OPEN_FILE_LIMITS = (16384, 10240, 4096)
+
+
+def _raise_open_file_limit(target: int = DEFAULT_OPEN_FILE_LIMIT):
+    """Raise the soft RLIMIT_NOFILE toward target without exceeding hard."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    limit_key = getattr(resource, "RLIMIT_NOFILE", None)
+    if limit_key is None or target <= 0:
+        return None
+    try:
+        soft, hard = resource.getrlimit(limit_key)
+    except (OSError, ValueError):
+        return None
+    rlim_inf = getattr(resource, "RLIM_INFINITY", -1)
+    desired = target if hard == rlim_inf else min(target, hard)
+    if soft == rlim_inf or soft >= desired:
+        return (soft, hard)
+    candidates = [desired]
+    for fallback in _FALLBACK_OPEN_FILE_LIMITS:
+        capped = fallback if hard == rlim_inf else min(fallback, hard)
+        if soft < capped < desired and capped not in candidates:
+            candidates.append(capped)
+    for candidate in candidates:
+        try:
+            resource.setrlimit(limit_key, (candidate, hard))
+            return resource.getrlimit(limit_key)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 async def main():
+    _raise_open_file_limit()
     # Parse our args, pass the rest to bazarr
     port, bazarr_args = _split_listen_port(sys.argv[1:])
     config_dir = _backend_config_dir(bazarr_args)

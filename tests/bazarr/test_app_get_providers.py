@@ -783,9 +783,9 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
                 code="provider",
             ),
             "access refused by the provider",
-            "10 minutes",
-            600,
-            "WorkerError",
+            "12 hours",
+            43200,
+            "PermissionError",
         ),
         (
             WorkerError(
@@ -794,7 +794,7 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
             "address blocked by the provider",
             "10 minutes",
             600,
-            "WorkerError",
+            "IPAddressBlocked",
         ),
         (
             WorkerError(
@@ -805,7 +805,7 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
             "search limit reached",
             "10 minutes",
             600,
-            "WorkerError",
+            "SearchLimitReached",
         ),
         (
             WorkerError(
@@ -816,7 +816,7 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
             "automated access blocked",
             "10 minutes",
             600,
-            "WorkerError",
+            "CloudflareBlockedError",
         ),
         (
             WorkerError(
@@ -825,9 +825,9 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
                 code="provider",
             ),
             "timed out",
-            "10 minutes",
-            600,
-            "WorkerError",
+            "1 hour",
+            3600,
+            "TimeoutError",
         ),
         (
             WorkerError(
@@ -836,7 +836,7 @@ _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
             "connection failure",
             "10 minutes",
             600,
-            "WorkerError",
+            "ConnectionError",
         ),
         (
             WorkerError("fixture deadline", code="timeout"),

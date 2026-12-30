@@ -25,6 +25,7 @@ from subliminal_patch.exceptions import (
     SearchLimitReached,
     ProviderError,
     ForbiddenError,
+    CloudflareBlockedError,
 )
 from subliminal.exceptions import (
     DownloadLimitExceeded,
@@ -235,12 +236,24 @@ _REMOTE_TIMEOUTS = {
     "Timeout": requests.exceptions.Timeout,
     "ConnectTimeout": requests.exceptions.ConnectTimeout,
     "ReadTimeout": requests.exceptions.ReadTimeout,
+    "TimeoutError": TimeoutError,
 }
 # The same for a plugin that could not reach its upstream. The search outcome
-# already calls this name unreachable, so the backoff has to be the one a
+# already calls these names unreachable, so the backoff has to be the one a
 # ConnectionError raised in process earns, including any per-provider duration.
 _REMOTE_CONNECTION_FAILURES = {
     "ConnectionError": requests.exceptions.ConnectionError,
+    "URLError": requests.exceptions.ConnectionError,
+}
+# Named provider failures that are not rebuilt into host classes in worker.py
+# but still carry known throttle semantics or diagnostic names rather than
+# transport-level WorkerError failures.
+_REMOTE_PROVIDER_FAILURES = {
+    "CloudflareBlockedError": CloudflareBlockedError,
+    "ForbiddenError": ForbiddenError,
+    "HTTPError": requests.exceptions.HTTPError,
+    "IPAddressBlocked": IPAddressBlocked,
+    "SearchLimitReached": SearchLimitReached,
 }
 
 
@@ -888,11 +901,19 @@ def provider_throttle(
         cls = requests.exceptions.Timeout
     elif code == "provider":
         remote_name = getattr(exception, "remote_class_name", None)
-        cls = (
-            _REMOTE_TIMEOUTS.get(remote_name)
-            or _REMOTE_CONNECTION_FAILURES.get(remote_name)
-            or cls
-        )
+        if isinstance(remote_name, str):
+            cls = (
+                _REMOTE_TIMEOUTS.get(remote_name)
+                or _REMOTE_CONNECTION_FAILURES.get(remote_name)
+                or _REMOTE_PROVIDER_FAILURES.get(remote_name)
+                or (
+                    PermissionError
+                    if remote_name == "PermissionError"
+                    and getattr(exception, "remote_errno", None) is None
+                    else None
+                )
+                or cls
+            )
     cls_name = cls.__name__
     if cls not in VALID_THROTTLE_EXCEPTIONS:
         for valid_cls in VALID_THROTTLE_EXCEPTIONS:

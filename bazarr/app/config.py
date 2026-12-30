@@ -3579,7 +3579,7 @@ def _installed_provider_hub_manifest_fields():
                 # as unreadable, with only its own config store kept so a
                 # submission that changes nothing can still be told from one.
                 unreadable.add(provider_id)
-                declared[provider_id] = (set(), set(), {}, hub_config)
+                declared[provider_id] = (set(), set(), {}, hub_config, False)
                 continue
             uri_fields = set()
             secrets = set()
@@ -3594,10 +3594,28 @@ def _installed_provider_hub_manifest_fields():
                     field_defaults.extend(
                         choice for choice in choices if choice not in field_defaults
                     )
+            from provider_hub import endpoints
+
+            flaresolverr_eligible = all(
+                endpoints.may_receive_flaresolverr(
+                    {
+                        "provider_id": provider_id,
+                        "manifest": manifest,
+                        "trusted": item.get("trusted") is True,
+                    }
+                )
+                for manifest in manifests
+            )
             hub_config = (
                 item.get("config") if isinstance(item.get("config"), dict) else {}
             )
-            declared[provider_id] = (uri_fields, secrets, defaults, hub_config)
+            declared[provider_id] = (
+                uri_fields,
+                secrets,
+                defaults,
+                hub_config,
+                flaresolverr_eligible,
+            )
         return declared, unreadable
     except Exception:
         logging.exception("Unable to inspect installed Provider Hub providers")
@@ -3738,6 +3756,16 @@ def _refuse_unverified_plugin_destination(settings_items):
             # settings it needs are readable; a stored key wrongly followed to
             # a new address cannot be taken back.
             own_sections = set()
+    from provider_hub import endpoints
+
+    pending_external_flaresolverr = None
+    for sec_name, sec_fields in submitted.items():
+        if sec_name.lower() == endpoints.ENDPOINTS_SECTION:
+            for field_name, field_values in sec_fields.items():
+                if field_name.lower() == endpoints.FLARESOLVERR_SETTING_KEY:
+                    pending_external_flaresolverr = _plex_writer_value(
+                        field_name, field_values
+                    )
     for provider_id, fields in submitted.items():
         if declared is None and provider_id.lower() in own_sections:
             # A section Bazarr reserves for itself needs no plugin data to be
@@ -3767,7 +3795,7 @@ def _refuse_unverified_plugin_destination(settings_items):
             hub_config = (
                 None
                 if declared is None
-                else declared.get(provider_id, (set(), set(), {}, {}))[3]
+                else declared.get(provider_id, (set(), set(), {}, {}, False))[3]
             )
             retained = (
                 any(value not in (None, "") for value in section.values())
@@ -3798,9 +3826,9 @@ def _refuse_unverified_plugin_destination(settings_items):
                             "address was not changed"
                         )
             continue
-        uri_fields, secrets, defaults, hub_config = declared.get(
-            provider_id, (set(), set(), {}, {})
-        )
+        uri_fields, secrets, defaults, hub_config, flaresolverr_eligible = (
+            declared or {}
+        ).get(provider_id, (set(), set(), {}, {}, False))
         submitted_values = {
             field: _plex_writer_value(field, values) for field, values in fields.items()
         }
@@ -3812,6 +3840,8 @@ def _refuse_unverified_plugin_destination(settings_items):
             settings.get(provider_id, {}) if hasattr(settings, "get") else {},
             hub_config,
             the_save_writes_the_settings_section=True,
+            flaresolverr_eligible=flaresolverr_eligible,
+            pending_external_flaresolverr=pending_external_flaresolverr,
         )
 
 
@@ -3839,6 +3869,43 @@ def _credential_present(value):
     return isinstance(value, str) and value.strip()
 
 
+def _is_safe_flaresolverr_clear(
+    field,
+    after,
+    fallbacks,
+    *,
+    flaresolverr_eligible=False,
+    pending_external_flaresolverr=None,
+):
+    """Whether clearing a per-provider flaresolverr_url override back to empty
+    is safe without re-entering stored credentials.
+
+    Clearing flaresolverr_url to "" cannot redirect stored credentials to an
+    attacker-chosen destination when the plugin is eligible for host-delivered
+    FlareSolverr, the manifest declares no non-empty default, and no external
+    FlareSolverr URL is configured (or submitted in the same save), so at most
+    the host's own managed service is leased.
+    """
+    from provider_hub import endpoints
+
+    if not flaresolverr_eligible:
+        return False
+    if field != endpoints.FLARESOLVERR_PROVIDER_FIELD:
+        return False
+    if after != {""}:
+        return False
+    if any(value not in (None, "") for value in fallbacks):
+        return False
+    try:
+        if pending_external_flaresolverr is not None:
+            if endpoints.normalize_endpoint_url(pending_external_flaresolverr):
+                return False
+        external_url, _source = endpoints.flaresolverr_url_source(settings)
+    except Exception:
+        return False
+    return not external_url
+
+
 def _refuse_plugin_destination_move(
     submitted,
     uri_fields,
@@ -3848,6 +3915,8 @@ def _refuse_plugin_destination_move(
     hub_config,
     *,
     the_save_writes_the_settings_section,
+    flaresolverr_eligible=False,
+    pending_external_flaresolverr=None,
 ):
     """The one destination rule a plugin's two config stores and two save
     paths follow.
@@ -3903,6 +3972,14 @@ def _refuse_plugin_destination_move(
                 section.get(field, ""), True, value, fallbacks
             )
         if after != before:
+            if _is_safe_flaresolverr_clear(
+                field,
+                after,
+                fallbacks,
+                flaresolverr_eligible=flaresolverr_eligible,
+                pending_external_flaresolverr=pending_external_flaresolverr,
+            ):
+                continue
             moved = True
     if not moved:
         return
@@ -3975,7 +4052,7 @@ def refuse_unverified_provider_hub_config_move(provider_id, submitted):
         stored_config = (
             {}
             if declared is None
-            else declared.get(provider_id, (set(), set(), {}, {}))[3]
+            else declared.get(provider_id, (set(), set(), {}, {}, False))[3]
         )
         retained = (
             any(value not in (None, "") for value in section.values())
@@ -3994,8 +4071,8 @@ def refuse_unverified_provider_hub_config_move(provider_id, submitted):
                         "could not be read, so the address was not changed"
                     )
         return
-    uri_fields, secrets, defaults, hub_config = declared.get(
-        provider_id, (set(), set(), {}, {})
+    uri_fields, secrets, defaults, hub_config, flaresolverr_eligible = declared.get(
+        provider_id, (set(), set(), {}, {}, False)
     )
     section = settings.get(provider_id, {}) if hasattr(settings, "get") else {}
     try:
@@ -4007,6 +4084,7 @@ def refuse_unverified_provider_hub_config_move(provider_id, submitted):
             section,
             hub_config,
             the_save_writes_the_settings_section=False,
+            flaresolverr_eligible=flaresolverr_eligible,
         )
     except ValidationError as error:
         raise ValueError(str(error)) from None

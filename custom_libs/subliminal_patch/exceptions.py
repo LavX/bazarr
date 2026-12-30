@@ -26,6 +26,12 @@ class ForbiddenError(ProviderError):
     pass
 
 
+class CloudflareBlockedError(ProviderError):
+    """Exception raised when a provider request is blocked by Cloudflare."""
+
+    pass
+
+
 class ParseResponseError(ProviderError):
     """Exception raised by providers when they are not able to parse the response."""
 
