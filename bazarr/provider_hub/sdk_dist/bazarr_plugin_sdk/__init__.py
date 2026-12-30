@@ -1,8 +1,13 @@
 """Bazarr+ plugin SDK: the contract between a plugin and the Bazarr+ host.
 
 A plugin subclasses the base class of its kind (such as
+:class:`bazarr_plugin_sdk.egress_proxy.v1.EgressProxyPlugin`,
 :class:`bazarr_plugin_sdk.extension.v1.ExtensionPlugin`,
+:class:`bazarr_plugin_sdk.media_source.v1.MediaSourcePlugin`,
+:class:`bazarr_plugin_sdk.notifier.v1.NotifierPlugin`,
+:class:`bazarr_plugin_sdk.ocr_engine.v1.OcrEnginePlugin`,
 :class:`bazarr_plugin_sdk.post_processor.v1.PostProcessorPlugin`,
+:class:`bazarr_plugin_sdk.sync_engine.v1.SyncEnginePlugin`,
 :class:`bazarr_plugin_sdk.workflow.v1.WorkflowPlugin`,
 :class:`bazarr_plugin_sdk.subtitle_provider.v1.SubtitleProviderPlugin`,
 :class:`bazarr_plugin_sdk.translator.v1.TranslatorPlugin`, or
@@ -15,7 +20,7 @@ interface of each kind is the contract.
 Standard library only.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from ._protocol.frames import PROTOCOL_MAJOR, PROTOCOL_MINOR
 from .context import PluginContext

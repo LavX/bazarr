@@ -34,20 +34,59 @@ from typing import Any
 from .. import __version__
 from .._protocol import frames
 from ..contributions import validate_contributions
+from ..egress_proxy.v1 import EGRESS_MODES
 from ..errors import ERROR_CODES
 from ..kinds import LIFECYCLE_METHOD_NAMES, get_kind
 from .host import HostCallHandler, HostFailure, LoopbackHost, ProcessHost, Response
 
 CANCEL_GRACE = 5.0
 _SPENDING_CALLS = ("reserve", "checkpoint")
-_CANCEL_OPERATIONS = ("translate", "transcribe", "process", "run", "search", "download")
+_CANCEL_OPERATIONS = (
+    "translate",
+    "transcribe",
+    "process",
+    "sync",
+    "recognize",
+    "send",
+    "list_items",
+    "run",
+    "search",
+    "download",
+    "resolve_route",
+    "test",
+)
+_EGRESS_PROXY_KIND_API = "bazarr.egress_proxy.v1"
 _EXTENSION_KIND_API = "bazarr.extension.v1"
+_MEDIA_SOURCE_KIND_API = "bazarr.media_source.v1"
+_NOTIFIER_KIND_API = "bazarr.notifier.v1"
+_OCR_ENGINE_KIND_API = "bazarr.ocr_engine.v1"
 _POST_PROCESSOR_KIND_API = "bazarr.post_processor.v1"
 _SUBTITLE_PROVIDER_KIND_API = "bazarr.subtitle_provider.v1"
+_SYNC_ENGINE_KIND_API = "bazarr.sync_engine.v1"
 _WORKFLOW_KIND_API = "bazarr.workflow.v1"
-_CONTRIBUTIONS_KIND_APIS = frozenset({_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API, _WORKFLOW_KIND_API})
+_CONTRIBUTIONS_KIND_APIS = frozenset(
+    {
+        _EXTENSION_KIND_API,
+        _MEDIA_SOURCE_KIND_API,
+        _NOTIFIER_KIND_API,
+        _OCR_ENGINE_KIND_API,
+        _POST_PROCESSOR_KIND_API,
+        _SYNC_ENGINE_KIND_API,
+        _WORKFLOW_KIND_API,
+    }
+)
 _LIFECYCLE_KIND_APIS = frozenset(
-    {_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API, _SUBTITLE_PROVIDER_KIND_API, _WORKFLOW_KIND_API}
+    {
+        _EGRESS_PROXY_KIND_API,
+        _EXTENSION_KIND_API,
+        _MEDIA_SOURCE_KIND_API,
+        _NOTIFIER_KIND_API,
+        _OCR_ENGINE_KIND_API,
+        _POST_PROCESSOR_KIND_API,
+        _SUBTITLE_PROVIDER_KIND_API,
+        _SYNC_ENGINE_KIND_API,
+        _WORKFLOW_KIND_API,
+    }
 )
 
 
@@ -117,7 +156,14 @@ def run_conformance(
                 _assert_no_required_secrets(plugin_class, method.name)
 
         check("no_secrets", no_secrets)
-    elif kind_api in (_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API):
+    elif kind_api in (
+        _EXTENSION_KIND_API,
+        _MEDIA_SOURCE_KIND_API,
+        _NOTIFIER_KIND_API,
+        _OCR_ENGINE_KIND_API,
+        _POST_PROCESSOR_KIND_API,
+        _SYNC_ENGINE_KIND_API,
+    ):
 
         def secret_free_methods() -> None:
             for required_secret_free in ("on_webhook", "migrate", *LIFECYCLE_METHOD_NAMES):
@@ -130,6 +176,19 @@ def run_conformance(
                     _assert_no_required_secrets(plugin_class, method.name)
 
         check("no_secrets", secret_free_methods)
+    elif kind_api == _EGRESS_PROXY_KIND_API:
+
+        def egress_secret_free_methods() -> None:
+            for required_secret_free in ("describe", "validate", "migrate", *LIFECYCLE_METHOD_NAMES):
+                method = spec.methods[required_secret_free]
+                assert not method.secrets and method.embed_secrets_in is None, (
+                    f"{required_secret_free} must not declare worker-side secrets"
+                )
+            for method in spec.methods.values():
+                if not method.secrets and method.embed_secrets_in is None:
+                    _assert_no_required_secrets(plugin_class, method.name)
+
+        check("no_secrets", egress_secret_free_methods)
     elif kind_api == _SUBTITLE_PROVIDER_KIND_API:
 
         def provider_secret_free_methods() -> None:
@@ -261,6 +320,15 @@ def run_conformance(
 
                 check("migrate", migrate_check)
 
+        if kind_api == _EGRESS_PROXY_KIND_API and "migrate" not in samples:
+
+            def egress_migrate_check() -> None:
+                response = host.request("migrate", {"from_version": 1, "settings": {}}, wait=timeout)
+                _need_ok(response)
+                assert isinstance(response.value, dict), "migrate must return an object"
+
+            check("migrate", egress_migrate_check)
+
         if kind_api in _LIFECYCLE_KIND_APIS:
 
             def lifecycle_hooks_check() -> None:
@@ -317,6 +385,29 @@ def run_conformance(
     return passed
 
 
+def run_egress_proxy_conformance(
+    plugin_class: type,
+    *,
+    samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
+    entry: str | None = None,
+    paths: tuple[str, ...] = (),
+    timeout: float = 10.0,
+) -> list[str]:
+    """Run the conformance suite for a ``bazarr.egress_proxy.v1`` plugin."""
+    return run_conformance(
+        plugin_class,
+        kind_api=_EGRESS_PROXY_KIND_API,
+        samples=samples,
+        host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
+        entry=entry,
+        paths=paths,
+        timeout=timeout,
+    )
+
+
 def run_extension_conformance(
     plugin_class: type,
     *,
@@ -361,6 +452,26 @@ def run_post_processor_conformance(
         paths=paths,
         timeout=timeout,
     )
+
+
+def run_sync_engine_conformance(plugin_class: type, **kwargs: Any) -> list[str]:
+    """Run the conformance suite for a ``bazarr.sync_engine.v1`` plugin."""
+    return run_conformance(plugin_class, kind_api=_SYNC_ENGINE_KIND_API, **kwargs)
+
+
+def run_ocr_engine_conformance(plugin_class: type, **kwargs: Any) -> list[str]:
+    """Run the conformance suite for a ``bazarr.ocr_engine.v1`` plugin."""
+    return run_conformance(plugin_class, kind_api=_OCR_ENGINE_KIND_API, **kwargs)
+
+
+def run_notifier_conformance(plugin_class: type, **kwargs: Any) -> list[str]:
+    """Run the conformance suite for a ``bazarr.notifier.v1`` plugin."""
+    return run_conformance(plugin_class, kind_api=_NOTIFIER_KIND_API, **kwargs)
+
+
+def run_media_source_conformance(plugin_class: type, **kwargs: Any) -> list[str]:
+    """Run the conformance suite for a ``bazarr.media_source.v1`` plugin."""
+    return run_conformance(plugin_class, kind_api=_MEDIA_SOURCE_KIND_API, **kwargs)
 
 
 def run_workflow_conformance(
@@ -450,6 +561,48 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
     if name in LIFECYCLE_METHOD_NAMES:
         assert value is None or isinstance(value, dict), f"{name} must return None or an object"
         return
+    if kind_api == _EGRESS_PROXY_KIND_API:
+        if name == "validate":
+            assert isinstance(value, dict), "validate must return an object"
+            if "valid" in value:
+                assert isinstance(value["valid"], bool), "validate valid flag must be a boolean"
+            if "errors" in value:
+                assert isinstance(value["errors"], (list, dict)), "validate errors must be a list or object"
+        elif name == "migrate":
+            assert isinstance(value, dict), "migrate must return an object"
+        elif name == "resolve_route":
+            assert isinstance(value, dict), "resolve_route must return an object"
+            mode = value.get("mode")
+            assert isinstance(mode, str) and mode in EGRESS_MODES, (
+                f"resolve_route mode must be one of {sorted(EGRESS_MODES)!r}"
+            )
+            if "kill_switch" in value:
+                assert isinstance(value["kill_switch"], bool), "resolve_route kill_switch must be a boolean"
+            if "bypass_rules" in value:
+                assert isinstance(value["bypass_rules"], list) and all(
+                    isinstance(r, str) for r in value["bypass_rules"]
+                ), "resolve_route bypass_rules must be a list of strings"
+            if "runtime_env" in value:
+                assert isinstance(value["runtime_env"], dict) and all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in value["runtime_env"].items()
+                ), "resolve_route runtime_env must be a string-to-string object"
+            if "secret_files" in value:
+                assert isinstance(value["secret_files"], dict) and all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in value["secret_files"].items()
+                ), "resolve_route secret_files must be a string-to-string object"
+        elif name == "get_status":
+            assert isinstance(value, dict), "get_status must return an object"
+            state = value.get("state")
+            assert isinstance(state, str) and state.strip(), "get_status must include a non-empty string state"
+            for flag in ("connected", "kill_switch"):
+                if flag in value:
+                    assert isinstance(value[flag], bool), f"get_status {flag} must be a boolean"
+        elif name == "test":
+            assert isinstance(value, dict), "test must return an object"
+            assert isinstance(value.get("ok"), bool), "test must include a boolean ok flag"
+        elif name == "run_action":
+            assert isinstance(value, dict), "run_action must return an object"
+        return
     if kind_api == _SUBTITLE_PROVIDER_KIND_API:
         if name == "validate":
             assert isinstance(value, dict), "validate must return an object"
@@ -512,19 +665,44 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
     elif name == "run_action":
         assert isinstance(value, dict), "run_action must return an object"
 
-    if kind_api == _POST_PROCESSOR_KIND_API:
+    if kind_api in {
+        _POST_PROCESSOR_KIND_API,
+        _SYNC_ENGINE_KIND_API,
+        _OCR_ENGINE_KIND_API,
+        _NOTIFIER_KIND_API,
+        _MEDIA_SOURCE_KIND_API,
+    }:
         if name == "validate":
-            assert isinstance(value, dict), "validate must return an object"
-            if "valid" in value:
-                assert isinstance(value["valid"], bool), "validate valid flag must be a boolean"
-            if "errors" in value:
-                assert isinstance(value["errors"], list), "validate errors must be a list"
-            if "contributions" in value:
-                assert isinstance(value["contributions"], dict), "validate contributions must be an object"
-        elif name == "process":
+            _check_validate_result(value)
+        elif kind_api == _POST_PROCESSOR_KIND_API and name == "process":
             assert isinstance(value, dict), "process must return an object"
             if "warnings" in value:
                 assert isinstance(value["warnings"], list), "process warnings must be a list"
+        elif kind_api == _SYNC_ENGINE_KIND_API and name == "sync":
+            assert isinstance(value, dict), "sync must return an object"
+            if "offset_ms" in value and value["offset_ms"] is not None:
+                assert isinstance(value["offset_ms"], (int, float)) and not isinstance(value["offset_ms"], bool), (
+                    "sync offset_ms must be numeric"
+                )
+            if "warnings" in value:
+                assert isinstance(value["warnings"], list), "sync warnings must be a list"
+        elif kind_api == _OCR_ENGINE_KIND_API and name == "recognize":
+            assert isinstance(value, dict), "recognize must return an object"
+            if "content" in value and value["content"] is not None:
+                assert isinstance(value["content"], str), "recognize content must be a string"
+            if "cues" in value and value["cues"] is not None:
+                assert isinstance(value["cues"], list), "recognize cues must be a list"
+            if "warnings" in value:
+                assert isinstance(value["warnings"], list), "recognize warnings must be a list"
+        elif kind_api == _NOTIFIER_KIND_API and name == "send":
+            assert isinstance(value, dict), "send must return an object"
+            assert isinstance(value.get("ok"), bool), "send must include a boolean ok flag"
+        elif kind_api == _MEDIA_SOURCE_KIND_API and name == "list_items":
+            assert isinstance(value, dict), "list_items must return an object"
+            items = value.get("items")
+            assert isinstance(items, list) and all(isinstance(item, dict) for item in items), (
+                "list_items must include an items list of objects"
+            )
     else:
         if name == "validate":
             assert isinstance(value, dict), "validate must return an object"
@@ -537,6 +715,16 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
             assert isinstance(value.get("candidates"), list), "match result must include a candidates list"
         elif name == "run":
             assert isinstance(value, dict), "run must return an object"
+
+
+def _check_validate_result(value: Any) -> None:
+    assert isinstance(value, dict), "validate must return an object"
+    if "valid" in value:
+        assert isinstance(value["valid"], bool), "validate valid flag must be a boolean"
+    if "errors" in value:
+        assert isinstance(value["errors"], list), "validate errors must be a list"
+    if "contributions" in value:
+        assert isinstance(value["contributions"], dict), "validate contributions must be an object"
 
 
 def _need_ok(response: Response) -> None:
@@ -580,8 +768,13 @@ __all__ = [
     "CANCEL_GRACE",
     "ConformanceError",
     "run_conformance",
+    "run_egress_proxy_conformance",
     "run_extension_conformance",
+    "run_media_source_conformance",
+    "run_notifier_conformance",
+    "run_ocr_engine_conformance",
     "run_post_processor_conformance",
     "run_subtitle_provider_conformance",
+    "run_sync_engine_conformance",
     "run_workflow_conformance",
 ]

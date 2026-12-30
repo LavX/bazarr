@@ -89,6 +89,20 @@ def get_notifier_providers():
     ).all()
 
 
+def _has_notifier_plugins():
+    try:
+        from provider_hub.hooks.dispatch import has_active_plugins_of_kind
+        from provider_hub.kinds import NOTIFIER
+
+        return has_active_plugins_of_kind(NOTIFIER)
+    except Exception:
+        return False
+
+
+def _has_any_notifier(providers):
+    return bool(providers) or _has_notifier_plugins()
+
+
 def send_notifications(
     sonarr_series_id, sonarr_episode_id, message, arr_instance_id=None
 ):
@@ -98,7 +112,7 @@ def send_notifications(
     # instance's title/path into a custom-notifier URL. None = legacy unscoped
     # path (single default instance), byte-identical to before.
     providers = get_notifier_providers()
-    if not len(providers):
+    if not _has_any_notifier(providers):
         return
 
     # When no custom notifier is enabled, only the title/year/season/
@@ -198,7 +212,7 @@ def send_notifications_movie(radarr_id, message, arr_instance_id=None):
     # colliding radarrId under another instance never leaks its metadata into a
     # custom-notifier URL. None = legacy unscoped path.
     providers = get_notifier_providers()
-    if not len(providers):
+    if not _has_any_notifier(providers):
         return
 
     custom_notifier_used = _has_custom_notifier(providers)
@@ -255,7 +269,7 @@ def send_notifications_sports(sports_event_id, message, arr_instance_id=None):
     # same reason: sports event ids are per-instance, so an unscoped lookup
     # could expand another Sportarr's title into a custom-notifier URL.
     providers = get_notifier_providers()
-    if not len(providers):
+    if not _has_any_notifier(providers):
         return
 
     custom_notifier_used = _has_custom_notifier(providers)
@@ -310,7 +324,7 @@ def send_notifications_sports_league(league_id, message, arr_instance_id=None):
     instance for the same reason the event variant is.
     """
     providers = get_notifier_providers()
-    if not len(providers):
+    if not _has_any_notifier(providers):
         return
 
     custom_notifier_used = _has_custom_notifier(providers)
@@ -345,7 +359,7 @@ def send_notifications_sports_league(league_id, message, arr_instance_id=None):
 def send_notifications_source(source, message):
     """Notify for a source download using its own item and group."""
     providers = get_notifier_providers()
-    if not providers:
+    if not _has_any_notifier(providers):
         return
 
     from media_sources.context import source_item_title
@@ -497,6 +511,21 @@ def _send(providers, media_variables, media_title, message, links=()):
             body=body,
             body_format=NotifyFormat.TEXT,
         )
+
+    try:
+        from provider_hub.hooks.dispatch import dispatch_notifier_plugins
+
+        plugin_title, plugin_body = _format_enhanced_notification(
+            media_title, message, links
+        )
+        dispatch_notifier_plugins(
+            title=plugin_title,
+            message=plugin_body,
+            media={"title": media_title},
+            links=links,
+        )
+    except Exception:
+        logging.debug("Could not dispatch notifier plugins", exc_info=True)
 
 
 def _sports_league_title(league_id, arr_instance_id=None):

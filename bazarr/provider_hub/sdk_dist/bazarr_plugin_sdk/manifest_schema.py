@@ -46,12 +46,22 @@ SERVICE = "service"
 POST_PROCESSOR = "post_processor"
 WORKFLOW = "workflow"
 EXTENSION = "extension"
+EGRESS_PROXY = "egress_proxy"
+SYNC_ENGINE = "sync_engine"
+OCR_ENGINE = "ocr_engine"
+NOTIFIER = "notifier"
+MEDIA_SOURCE = "media_source"
 
 KNOWN_KINDS: tuple[str, ...] = (
+    EGRESS_PROXY,
     EXTENSION,
+    MEDIA_SOURCE,
+    NOTIFIER,
+    OCR_ENGINE,
     POST_PROCESSOR,
     SERVICE,
     SUBTITLE_PROVIDER,
+    SYNC_ENGINE,
     TRANSCRIBER,
     TRANSLATOR,
     WORKFLOW,
@@ -128,7 +138,9 @@ RUNTIME_COMBINATIONS = frozenset(
         ("none", "external"),
     }
 )
-PERMISSIONS = frozenset({"network", "media_read", "data_dir", "binaries", "docker", "interactive_login"})
+PERMISSIONS = frozenset(
+    {"network", "media_read", "data_dir", "binaries", "docker", "interactive_login", "vpn_tunnel"}
+)
 LOGIN_KEYS = frozenset({"argv", "flow", "paths"})
 LOGIN_FLOWS = frozenset({"device_code", "paste_code"})
 SETTING_TYPES = frozenset(
@@ -214,11 +226,19 @@ SCHEMA_2_ONLY_FIELDS = frozenset(
 SERVICE_SPEC_KEYS = frozenset(
     {
         "port",
+        "control_port",
         "health_path",
+        "health_mode",
         "gpu_profile",
+        "network_profile",
+        "lifecycle",
         "route_profile",
+        "egress_routing",
         "env",
+        "runtime_env_allowlist",
+        "secret_file_allowlist",
         "cache_volume",
+        "state_volume",
         "read_only_rootfs",
         "tmpfs",
         "memory_mb",
@@ -233,11 +253,17 @@ SERVICE_SPEC_KEYS = frozenset(
         "gpu_help",
     }
 )
-SERVICE_SPEC_REQUIRED_KEYS = frozenset({"port", "health_path", "gpu_profile", "route_profile"})
+SERVICE_SPEC_REQUIRED_KEYS = frozenset({"port", "gpu_profile", "route_profile"})
 SERVICE_GPU_PROFILES = frozenset({"none", "cuda", "vulkan"})
-SERVICE_ROUTE_PROFILES = frozenset({"flaresolverr", "ai_harness", "openai_audio"})
+SERVICE_NETWORK_PROFILES = frozenset({"none", "vpn_tunnel"})
+SERVICE_LIFECYCLES = frozenset({"on_demand", "persistent"})
+SERVICE_HEALTH_MODES = frozenset({"http_python", "image_default"})
+SERVICE_STATE_VOLUMES = frozenset({"/data"})
+SERVICE_EGRESS_ROUTING = frozenset({"inherit", "bypass"})
+SERVICE_ROUTE_PROFILES = frozenset({"flaresolverr", "ai_harness", "openai_audio", "egress_proxy"})
 SERVICE_SPEC_INT_RANGES: dict[str, tuple[int, int]] = {
     "port": (1024, 65535),
+    "control_port": (1024, 65535),
     "memory_mb": (128, 16384),
     "pids_limit": (32, 4096),
     "shm_mb": (64, 1024),
@@ -250,7 +276,10 @@ SERVICE_SPEC_INT_RANGES: dict[str, tuple[int, int]] = {
 SERVICE_SPEC_CPUS_RANGE = (0.25, 16.0)
 SERVICE_ENV_MAX_ENTRIES = 32
 SERVICE_ENV_MAX_VALUE = 512
+SERVICE_RUNTIME_ENV_ALLOWLIST_MAX = 64
+SERVICE_SECRET_FILE_ALLOWLIST_MAX = 32
 SERVICE_ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+SERVICE_SECRET_FILE_RE = re.compile(r"^/data/secrets/[A-Za-z0-9._-]{1,64}\Z")
 SERVICE_ENV_DENIED_KEYS = frozenset(
     {
         "PATH",
@@ -262,8 +291,10 @@ SERVICE_ENV_DENIED_KEYS = frozenset(
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
+        "ALL_PROXY",
         "HOME",
         "TMPDIR",
+        "CUDA_VISIBLE_DEVICES",
     }
 )
 SERVICE_ENV_DENIED_PREFIXES = ("NVIDIA_", "AMD_", "DOCKER_", "BAZARR_", "LD_")
@@ -404,7 +435,56 @@ _IGNORED_DIR_NAMES = frozenset({"__pycache__", "venv", "dist", "build", "node_mo
 _IGNORED_TOP_DIRS = frozenset({"tests"})
 _IGNORED_FILE_SUFFIXES = (".pyc", ".pyo", ".zip")
 
+_STANDARD_WORKER_METHODS: frozenset[str] = frozenset(
+    {
+        "describe",
+        "validate",
+        "migrate",
+        "contributions",
+        "options",
+        "test",
+        "on_task",
+        "on_event",
+        "on_webhook",
+        "run_action",
+        "on_install",
+        "on_upgrade",
+        "on_uninstall",
+        "on_enable",
+        "on_disable",
+    }
+)
+
+
+def _standard_worker_method_params(primary_op: str) -> dict[str, frozenset[str]]:
+    return {
+        "migrate": frozenset({"from_version", "settings"}),
+        "options": frozenset({"field"}),
+        primary_op: frozenset({"request"}),
+        "on_task": frozenset({"task_id"}),
+        "on_event": frozenset({"event"}),
+        "on_webhook": frozenset({"request"}),
+        "run_action": frozenset({"action"}),
+    }
+
+
 _FALLBACK_KIND_API_METHODS: dict[str, frozenset[str]] = {
+    "bazarr.egress_proxy.v1": frozenset(
+        {
+            "describe",
+            "validate",
+            "migrate",
+            "resolve_route",
+            "get_status",
+            "test",
+            "run_action",
+            "on_install",
+            "on_upgrade",
+            "on_uninstall",
+            "on_enable",
+            "on_disable",
+        }
+    ),
     "bazarr.extension.v1": frozenset(
         {
             "describe",
@@ -425,26 +505,10 @@ _FALLBACK_KIND_API_METHODS: dict[str, frozenset[str]] = {
             "on_disable",
         }
     ),
-    "bazarr.post_processor.v1": frozenset(
-        {
-            "describe",
-            "validate",
-            "migrate",
-            "contributions",
-            "options",
-            "test",
-            "process",
-            "on_task",
-            "on_event",
-            "on_webhook",
-            "run_action",
-            "on_install",
-            "on_upgrade",
-            "on_uninstall",
-            "on_enable",
-            "on_disable",
-        }
-    ),
+    "bazarr.media_source.v1": _STANDARD_WORKER_METHODS | {"list_items"},
+    "bazarr.notifier.v1": _STANDARD_WORKER_METHODS | {"send"},
+    "bazarr.ocr_engine.v1": _STANDARD_WORKER_METHODS | {"recognize"},
+    "bazarr.post_processor.v1": _STANDARD_WORKER_METHODS | {"process"},
     "bazarr.subtitle_provider.v1": frozenset(
         {
             "describe",
@@ -459,6 +523,7 @@ _FALLBACK_KIND_API_METHODS: dict[str, frozenset[str]] = {
             "on_disable",
         }
     ),
+    "bazarr.sync_engine.v1": _STANDARD_WORKER_METHODS | {"sync"},
     "bazarr.transcriber.v1": frozenset(
         {
             "describe",
@@ -496,6 +561,10 @@ _FALLBACK_KIND_API_METHODS: dict[str, frozenset[str]] = {
 }
 
 _FALLBACK_KIND_API_METHOD_PARAMS: dict[str, dict[str, frozenset[str]]] = {
+    "bazarr.egress_proxy.v1": {
+        "migrate": frozenset({"from_version", "settings"}),
+        "run_action": frozenset({"action"}),
+    },
     "bazarr.extension.v1": {
         "migrate": frozenset({"from_version", "settings"}),
         "options": frozenset({"field"}),
@@ -505,19 +574,15 @@ _FALLBACK_KIND_API_METHOD_PARAMS: dict[str, dict[str, frozenset[str]]] = {
         "on_webhook": frozenset({"request"}),
         "run_action": frozenset({"action"}),
     },
-    "bazarr.post_processor.v1": {
-        "migrate": frozenset({"from_version", "settings"}),
-        "options": frozenset({"field"}),
-        "process": frozenset({"request"}),
-        "on_task": frozenset({"task_id"}),
-        "on_event": frozenset({"event"}),
-        "on_webhook": frozenset({"request"}),
-        "run_action": frozenset({"action"}),
-    },
+    "bazarr.media_source.v1": _standard_worker_method_params("list_items"),
+    "bazarr.notifier.v1": _standard_worker_method_params("send"),
+    "bazarr.ocr_engine.v1": _standard_worker_method_params("recognize"),
+    "bazarr.post_processor.v1": _standard_worker_method_params("process"),
     "bazarr.subtitle_provider.v1": {
         "search": frozenset({"video", "languages"}),
         "download": frozenset({"subtitle"}),
     },
+    "bazarr.sync_engine.v1": _standard_worker_method_params("sync"),
     "bazarr.transcriber.v1": {
         "options": frozenset({"field"}),
         "detect_language": frozenset({"request"}),
@@ -1421,7 +1486,13 @@ def _under_roots(path: str, roots: tuple[str, ...]) -> bool:
     return any(path == root or path.startswith(root + "/") for root in roots)
 
 
-def _validate_service_spec(manifest: Mapping[str, Any], kind: str, artifact: str, process: str) -> None:
+def _validate_service_spec(
+    manifest: Mapping[str, Any],
+    kind: str,
+    artifact: str,
+    process: str,
+    permissions: tuple[str, ...] = (),
+) -> None:
     spec = manifest.get("service_spec")
     if spec is None:
         return
@@ -1440,25 +1511,59 @@ def _validate_service_spec(manifest: Mapping[str, Any], kind: str, artifact: str
             val = spec[key]
             if isinstance(val, bool) or not isinstance(val, int) or not low <= val <= high:
                 raise ManifestValidationError(f"service_spec.{key} must be an integer from {low} to {high}")
-    health_path = spec["health_path"]
-    if (
-        not isinstance(health_path, str)
-        or not health_path.startswith("/")
-        or len(health_path) > SERVICE_HEALTH_PATH_MAX
-        or ".." in health_path
-        or any(ch.isspace() or ch in "?#\\\x00" for ch in health_path)
-    ):
+    if "control_port" in spec and spec["control_port"] == spec["port"]:
+        raise ManifestValidationError("service_spec.control_port must differ from service_spec.port")
+    health_mode = spec.get("health_mode", "http_python")
+    if not isinstance(health_mode, str) or health_mode not in SERVICE_HEALTH_MODES:
         raise ManifestValidationError(
-            f"service_spec.health_path must be an absolute URL path of at most {SERVICE_HEALTH_PATH_MAX} characters"
+            f"service_spec.health_mode must be one of {', '.join(sorted(SERVICE_HEALTH_MODES))}"
         )
+    if "health_path" in spec:
+        health_path = spec["health_path"]
+        if (
+            not isinstance(health_path, str)
+            or not health_path.startswith("/")
+            or len(health_path) > SERVICE_HEALTH_PATH_MAX
+            or ".." in health_path
+            or any(ch.isspace() or ch in "?#\\\x00" for ch in health_path)
+        ):
+            raise ManifestValidationError(
+                f"service_spec.health_path must be an absolute URL path of at most {SERVICE_HEALTH_PATH_MAX} characters"
+            )
+    elif health_mode == "http_python":
+        raise ManifestValidationError("service_spec must declare health_path when health_mode is http_python")
     if spec["gpu_profile"] not in SERVICE_GPU_PROFILES:
         raise ManifestValidationError(
             f"service_spec.gpu_profile must be one of {', '.join(sorted(SERVICE_GPU_PROFILES))}"
+        )
+    network_profile = spec.get("network_profile", "none")
+    if not isinstance(network_profile, str) or network_profile not in SERVICE_NETWORK_PROFILES:
+        raise ManifestValidationError(
+            f"service_spec.network_profile must be one of {', '.join(sorted(SERVICE_NETWORK_PROFILES))}"
+        )
+    if network_profile == "vpn_tunnel" and "vpn_tunnel" not in permissions:
+        raise ManifestValidationError(
+            "service_spec.network_profile 'vpn_tunnel' requires the vpn_tunnel permission"
+        )
+    lifecycle = spec.get("lifecycle", "on_demand")
+    if not isinstance(lifecycle, str) or lifecycle not in SERVICE_LIFECYCLES:
+        raise ManifestValidationError(
+            f"service_spec.lifecycle must be one of {', '.join(sorted(SERVICE_LIFECYCLES))}"
         )
     if spec["route_profile"] not in SERVICE_ROUTE_PROFILES:
         raise ManifestValidationError(
             f"service_spec.route_profile must be one of {', '.join(sorted(SERVICE_ROUTE_PROFILES))}"
         )
+    if "egress_routing" in spec:
+        egress_routing = spec["egress_routing"]
+        if not isinstance(egress_routing, str) or egress_routing not in SERVICE_EGRESS_ROUTING:
+            raise ManifestValidationError(
+                f"service_spec.egress_routing must be one of {', '.join(sorted(SERVICE_EGRESS_ROUTING))}"
+            )
+        if spec["route_profile"] == "egress_proxy" and egress_routing == "inherit":
+            raise ManifestValidationError(
+                "service_spec.egress_routing cannot be inherit for an egress_proxy route_profile"
+            )
     env = spec.get("env", {})
     if not isinstance(env, dict) or len(env) > SERVICE_ENV_MAX_ENTRIES:
         raise ManifestValidationError(
@@ -1473,12 +1578,52 @@ def _validate_service_spec(manifest: Mapping[str, Any], kind: str, artifact: str
             raise ManifestValidationError(
                 f"service_spec.env.{key} must be single-line text of at most {SERVICE_ENV_MAX_VALUE} characters"
             )
+    if "runtime_env_allowlist" in spec:
+        allowlist = _string_list(spec["runtime_env_allowlist"], "service_spec.runtime_env_allowlist")
+        if not allowlist or len(allowlist) > SERVICE_RUNTIME_ENV_ALLOWLIST_MAX:
+            raise ManifestValidationError(
+                f"service_spec.runtime_env_allowlist must list 1 to {SERVICE_RUNTIME_ENV_ALLOWLIST_MAX} keys"
+            )
+        for key in allowlist:
+            if not SERVICE_ENV_KEY_RE.match(key):
+                raise ManifestValidationError(
+                    f"service_spec.runtime_env_allowlist key {key!r} must be an upper-case variable name"
+                )
+            if key in SERVICE_ENV_DENIED_KEYS or key.startswith(SERVICE_ENV_DENIED_PREFIXES):
+                raise ManifestValidationError(f"service_spec.runtime_env_allowlist must not allow {key}")
     if spec["route_profile"] == "flaresolverr" and env.get("LOG_LEVEL", "warning") != "warning":
         raise ManifestValidationError("service_spec.env.LOG_LEVEL must stay warning for a flaresolverr route profile")
+    cache: str | None = None
     if "cache_volume" in spec:
         cache = spec["cache_volume"]
         if not _spec_container_path(cache) or not _under_roots(cache, SERVICE_CACHE_ROOTS) or cache == "/home":
             raise ManifestValidationError("service_spec.cache_volume is not under an allowed root")
+    state_vol: str | None = None
+    if "state_volume" in spec:
+        state_vol = spec["state_volume"]
+        if not isinstance(state_vol, str) or state_vol not in SERVICE_STATE_VOLUMES:
+            raise ManifestValidationError(
+                f"service_spec.state_volume must be one of {', '.join(sorted(SERVICE_STATE_VOLUMES))}"
+            )
+        if cache is not None and (
+            cache == state_vol or cache.startswith(state_vol + "/") or state_vol.startswith(cache + "/")
+        ):
+            raise ManifestValidationError("service_spec.state_volume must not overlap service_spec.cache_volume")
+    if "secret_file_allowlist" in spec:
+        secret_files = _string_list(spec["secret_file_allowlist"], "service_spec.secret_file_allowlist")
+        if not secret_files or len(secret_files) > SERVICE_SECRET_FILE_ALLOWLIST_MAX:
+            raise ManifestValidationError(
+                f"service_spec.secret_file_allowlist must list 1 to {SERVICE_SECRET_FILE_ALLOWLIST_MAX} paths"
+            )
+        if state_vol != "/data":
+            raise ManifestValidationError(
+                "service_spec.secret_file_allowlist requires service_spec.state_volume '/data'"
+            )
+        for path in secret_files:
+            if not SERVICE_SECRET_FILE_RE.match(path) or path.rsplit("/", 1)[-1] in (".", ".."):
+                raise ManifestValidationError(
+                    f"service_spec.secret_file_allowlist path {path!r} must be a file directly under /data/secrets/"
+                )
     if "read_only_rootfs" in spec and not isinstance(spec["read_only_rootfs"], bool):
         raise ManifestValidationError("service_spec.read_only_rootfs must be true or false")
     if "tmpfs" in spec:
@@ -1490,6 +1635,8 @@ def _validate_service_spec(manifest: Mapping[str, Any], kind: str, artifact: str
         for path, size in tmpfs.items():
             if not _spec_container_path(path) or not _under_roots(path, SERVICE_TMPFS_ROOTS):
                 raise ManifestValidationError(f"service_spec.tmpfs path {path!r} is not allowed")
+            if state_vol is not None and (path == state_vol or path.startswith(state_vol + "/")):
+                raise ManifestValidationError("service_spec.tmpfs must not mount over service_spec.state_volume")
             if (
                 not isinstance(size, str)
                 or not SERVICE_TMPFS_SIZE_RE.match(size)
@@ -2300,7 +2447,7 @@ def validate_plugin_manifest(
     _validate_login(data, permissions)
     endpoints = _validate_endpoints(data.get("endpoints"))
     python_tags = _validate_python_tags(data.get("python_tags"))
-    _validate_service_spec(data, kind, artifact, process)
+    _validate_service_spec(data, kind, artifact, process, permissions)
     _validate_settings_page(data)
     ui = _validate_ui(data, ignore_hashes=ignore_hashes)
 
@@ -3420,6 +3567,22 @@ def generate_plugin_json_schema() -> dict[str, Any]:
             {
                 "if": {
                     "properties": {
+                        "service_spec": {
+                            "type": "object",
+                            "properties": {"network_profile": {"const": "vpn_tunnel"}},
+                            "required": ["network_profile"],
+                        }
+                    },
+                    "required": ["service_spec"],
+                },
+                "then": {
+                    "required": ["permissions"],
+                    "properties": {"permissions": {"contains": {"const": "vpn_tunnel"}}},
+                },
+            },
+            {
+                "if": {
+                    "properties": {
                         "runtime": {
                             "type": "object",
                             "properties": {"artifact": {"const": OCI}},
@@ -3772,6 +3935,24 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "required": sorted(SERVICE_SPEC_REQUIRED_KEYS),
                 "additionalProperties": False,
+                "allOf": [
+                    {
+                        "if": {
+                            "not": {
+                                "properties": {"health_mode": {"const": "image_default"}},
+                                "required": ["health_mode"],
+                            }
+                        },
+                        "then": {"required": ["health_path"]},
+                    },
+                    {
+                        "if": {"required": ["secret_file_allowlist"]},
+                        "then": {
+                            "required": ["state_volume"],
+                            "properties": {"state_volume": {"const": "/data"}},
+                        },
+                    },
+                ],
                 "properties": {
                     **{
                         key: {"type": "integer", "minimum": low, "maximum": high}
@@ -3782,8 +3963,28 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                         "pattern": "^/",
                         "maxLength": SERVICE_HEALTH_PATH_MAX,
                     },
+                    "health_mode": {
+                        "type": "string",
+                        "enum": sorted(SERVICE_HEALTH_MODES),
+                        "default": "http_python",
+                    },
                     "gpu_profile": {"type": "string", "enum": sorted(SERVICE_GPU_PROFILES)},
+                    "network_profile": {
+                        "type": "string",
+                        "enum": sorted(SERVICE_NETWORK_PROFILES),
+                        "default": "none",
+                    },
+                    "lifecycle": {
+                        "type": "string",
+                        "enum": sorted(SERVICE_LIFECYCLES),
+                        "default": "on_demand",
+                    },
                     "route_profile": {"type": "string", "enum": sorted(SERVICE_ROUTE_PROFILES)},
+                    "egress_routing": {
+                        "type": "string",
+                        "enum": sorted(SERVICE_EGRESS_ROUTING),
+                        "default": "inherit",
+                    },
                     "env": {
                         "type": "object",
                         "maxProperties": SERVICE_ENV_MAX_ENTRIES,
@@ -3793,7 +3994,25 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                             "maxLength": SERVICE_ENV_MAX_VALUE,
                         },
                     },
+                    "runtime_env_allowlist": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": SERVICE_RUNTIME_ENV_ALLOWLIST_MAX,
+                        "uniqueItems": True,
+                        "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$"},
+                    },
+                    "secret_file_allowlist": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": SERVICE_SECRET_FILE_ALLOWLIST_MAX,
+                        "uniqueItems": True,
+                        "items": {
+                            "type": "string",
+                            "pattern": "^/data/secrets/[A-Za-z0-9._-]{1,64}$",
+                        },
+                    },
                     "cache_volume": {"type": "string", "pattern": "^/", "maxLength": 256},
+                    "state_volume": {"type": "string", "enum": sorted(SERVICE_STATE_VOLUMES)},
                     "read_only_rootfs": {"type": "boolean"},
                     "tmpfs": {
                         "type": "object",
@@ -4061,6 +4280,7 @@ __all__ = [
     "ArchiveAsset",
     "CAPABILITY_RE",
     "DependencyRequirement",
+    "EGRESS_PROXY",
     "ENDPOINT_RE",
     "ENTRY_MODULE_RE",
     "EXACT_VERSION_RE",
@@ -4077,8 +4297,11 @@ __all__ = [
     "LOCAL_COMMIT_PLACEHOLDER",
     "LOGIN_FLOWS",
     "LOGIN_KEYS",
+    "MEDIA_SOURCE",
     "ManifestValidationError",
+    "NOTIFIER",
     "OCI",
+    "OCR_ENGINE",
     "OPTION_SLOT_RE",
     "PERMISSIONS",
     "PLATFORMS",
@@ -4095,9 +4318,16 @@ __all__ = [
     "SCHEMA_VERSION_PROVIDER",
     "SEMVER_RE",
     "SERVICE",
+    "SERVICE_EGRESS_ROUTING",
+    "SERVICE_HEALTH_MODES",
+    "SERVICE_LIFECYCLES",
+    "SERVICE_NETWORK_PROFILES",
+    "SERVICE_ROUTE_PROFILES",
+    "SERVICE_STATE_VOLUMES",
     "SETTING_TYPES",
     "STDIO_WORKER",
     "SUBTITLE_PROVIDER",
+    "SYNC_ENGINE",
     "TRANSCRIBER",
     "TRANSLATOR",
     "UI_ICON_ALLOWLIST",

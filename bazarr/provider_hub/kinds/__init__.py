@@ -25,6 +25,10 @@ TRANSLATOR = "translator"
 TRANSCRIBER = "transcriber"
 SERVICE = "service"
 POST_PROCESSOR = "post_processor"
+SYNC_ENGINE = "sync_engine"
+OCR_ENGINE = "ocr_engine"
+NOTIFIER = "notifier"
+MEDIA_SOURCE = "media_source"
 WORKFLOW = "workflow"
 EXTENSION = "extension"
 
@@ -276,5 +280,9 @@ from . import subtitle_provider as _subtitle_provider  # noqa: E402,F401
 from . import service as _service  # noqa: E402,F401
 from . import transcriber as _transcriber  # noqa: E402,F401
 from . import post_processor as _post_processor  # noqa: E402,F401
+from . import sync_engine as _sync_engine  # noqa: E402,F401
+from . import ocr_engine as _ocr_engine  # noqa: E402,F401
+from . import notifier as _notifier  # noqa: E402,F401
+from . import media_source as _media_source  # noqa: E402,F401
 from . import workflow as _workflow  # noqa: E402,F401
 from . import extension as _extension  # noqa: E402,F401

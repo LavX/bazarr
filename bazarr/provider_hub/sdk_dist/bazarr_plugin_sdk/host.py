@@ -3,8 +3,9 @@
 Wraps :meth:`~bazarr_plugin_sdk.context.PluginContext.host_call` and
 :meth:`~bazarr_plugin_sdk.context.PluginContext.host_call_sync` with typed
 sub-clients for ``host.media.v1``, ``host.subtitles.v1``,
-``host.ai_transform.v1``, ``host.plugins.v1``, ``host.jobs.v1``, and
-``host.events.v1``. Standard library only and Python 3.10 compatible.
+``host.ai_transform.v1``, ``host.plugins.v1``, ``host.jobs.v1``,
+``host.events.v1``, ``host.egress.v1``, and ``host.managed_service.v1``.
+Standard library only and Python 3.10 compatible.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ HOST_AI_TRANSFORM = "host.ai_transform.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
 HOST_EVENTS = "host.events.v1"
+HOST_EGRESS = "host.egress.v1"
+HOST_MANAGED_SERVICE = "host.managed_service.v1"
 
 
 class _MediaTargetRequired(TypedDict):
@@ -296,6 +299,114 @@ class _WebhookResponseRequired(TypedDict):
 
 class WebhookResponse(_WebhookResponseRequired, total=False):
     body: Any
+
+
+class _EgressStateResultRequired(TypedDict):
+    state: str
+
+
+class EgressStateResult(_EgressStateResultRequired, total=False):
+    active_plugin_id: str | None
+    mode: str
+    kill_switch: bool
+    router_bound: bool
+    proxied_count: int
+    bypassed_count: int
+    blocked_count: int
+    bypass_rules: list[str]
+    companions: list[dict[str, Any]]
+
+
+class _EgressApplyRouteResultRequired(TypedDict):
+    applied: bool
+    state: str
+
+
+class EgressApplyRouteResult(_EgressApplyRouteResultRequired, total=False):
+    mode: str
+    kill_switch: bool
+    workers_restarted: int
+    message: str
+
+
+class _LocalTargetRequired(TypedDict):
+    kind: str
+    host: str
+
+
+class LocalTarget(_LocalTargetRequired, total=False):
+    name: str
+    port: int | None
+    scheme: str
+    bypassed: bool
+    is_private: bool
+
+
+class LocalTargetsResult(TypedDict):
+    targets: list[LocalTarget]
+
+
+class _EgressProbeResultRequired(TypedDict):
+    ok: bool
+
+
+class EgressProbeResult(_EgressProbeResultRequired, total=False):
+    status_code: int | None
+    body: str
+    json: Any
+    latency_ms: int | float | None
+    via: str
+    error: str | None
+
+
+class _ManagedServiceHostCapabilitiesRequired(TypedDict):
+    managed_containers_enabled: bool
+    docker_available: bool
+
+
+class ManagedServiceHostCapabilities(_ManagedServiceHostCapabilitiesRequired, total=False):
+    tun_device_available: bool
+    net_admin_supported: bool
+    platform: str
+    reason: str | None
+
+
+class _ManagedServiceStatusResultRequired(TypedDict):
+    service_plugin_id: str
+    state: str
+
+
+class ManagedServiceStatusResult(_ManagedServiceStatusResultRequired, total=False):
+    installed: bool
+    running: bool
+    healthy: bool
+    health: str | None
+    uptime_seconds: int | float | None
+    proxy_endpoint: str | None
+    control_endpoint: str | None
+    message: str
+
+
+class _ManagedServiceActionResultRequired(TypedDict):
+    ok: bool
+    service_plugin_id: str
+
+
+class ManagedServiceActionResult(_ManagedServiceActionResultRequired, total=False):
+    state: str
+    recreated: bool
+    proxy_endpoint: str | None
+    control_endpoint: str | None
+    message: str
+
+
+class _ManagedServiceLogsResultRequired(TypedDict):
+    service_plugin_id: str
+    lines: list[str]
+
+
+class ManagedServiceLogsResult(_ManagedServiceLogsResultRequired, total=False):
+    truncated: bool
 
 
 def _payload(op: str, **fields: Any) -> dict[str, Any]:
@@ -989,6 +1100,324 @@ class EventsClient:
         )
 
 
+class EgressClient:
+    """Sub-client for ``host.egress.v1``."""
+
+    def __init__(self, ctx: PluginContext) -> None:
+        self._ctx = ctx
+
+    async def get_state(self, *, timeout: float | None = None) -> EgressStateResult:
+        return cast(
+            EgressStateResult,
+            cast(object, await self._ctx.host_call(HOST_EGRESS, _payload("get_state"), timeout=timeout)),
+        )
+
+    def get_state_sync(self, *, timeout: float | None = None) -> EgressStateResult:
+        return cast(
+            EgressStateResult,
+            cast(object, self._ctx.host_call_sync(HOST_EGRESS, _payload("get_state"), timeout=timeout)),
+        )
+
+    async def apply_route(
+        self,
+        route: Mapping[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> EgressApplyRouteResult:
+        if not isinstance(route, Mapping):
+            raise TypeError("route must be a mapping")
+        body = _payload("apply_route", route=dict(route))
+        return cast(
+            EgressApplyRouteResult,
+            cast(object, await self._ctx.host_call(HOST_EGRESS, body, timeout=timeout)),
+        )
+
+    def apply_route_sync(
+        self,
+        route: Mapping[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> EgressApplyRouteResult:
+        if not isinstance(route, Mapping):
+            raise TypeError("route must be a mapping")
+        body = _payload("apply_route", route=dict(route))
+        return cast(
+            EgressApplyRouteResult,
+            cast(object, self._ctx.host_call_sync(HOST_EGRESS, body, timeout=timeout)),
+        )
+
+    async def list_local_targets(self, *, timeout: float | None = None) -> LocalTargetsResult:
+        return cast(
+            LocalTargetsResult,
+            cast(object, await self._ctx.host_call(HOST_EGRESS, _payload("list_local_targets"), timeout=timeout)),
+        )
+
+    def list_local_targets_sync(self, *, timeout: float | None = None) -> LocalTargetsResult:
+        return cast(
+            LocalTargetsResult,
+            cast(object, self._ctx.host_call_sync(HOST_EGRESS, _payload("list_local_targets"), timeout=timeout)),
+        )
+
+    @staticmethod
+    def _probe_params(
+        url: str,
+        *,
+        method: str = "GET",
+        timeout_seconds: int | float | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("url must be a non-empty string")
+        if not isinstance(method, str) or not method.strip():
+            raise ValueError("method must be a non-empty string")
+        if headers is not None and not isinstance(headers, Mapping):
+            raise TypeError("headers must be a mapping")
+        return _payload(
+            "probe_through_proxy",
+            url=url,
+            method=method.upper(),
+            timeout_seconds=timeout_seconds,
+            headers=dict(headers) if headers is not None else None,
+        )
+
+    async def probe_through_proxy(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        timeout_seconds: int | float | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> EgressProbeResult:
+        params = self._probe_params(url, method=method, timeout_seconds=timeout_seconds, headers=headers)
+        return cast(
+            EgressProbeResult,
+            cast(object, await self._ctx.host_call(HOST_EGRESS, params, timeout=timeout)),
+        )
+
+    def probe_through_proxy_sync(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        timeout_seconds: int | float | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> EgressProbeResult:
+        params = self._probe_params(url, method=method, timeout_seconds=timeout_seconds, headers=headers)
+        return cast(
+            EgressProbeResult,
+            cast(object, self._ctx.host_call_sync(HOST_EGRESS, params, timeout=timeout)),
+        )
+
+
+class ManagedServiceClient:
+    """Sub-client for ``host.managed_service.v1``."""
+
+    def __init__(self, ctx: PluginContext) -> None:
+        self._ctx = ctx
+
+    @staticmethod
+    def _require_service_id(service_plugin_id: str) -> str:
+        if not isinstance(service_plugin_id, str) or not service_plugin_id.strip():
+            raise ValueError("service_plugin_id must be a non-empty string")
+        return service_plugin_id
+
+    async def host_capabilities(self, *, timeout: float | None = None) -> ManagedServiceHostCapabilities:
+        return cast(
+            ManagedServiceHostCapabilities,
+            cast(
+                object,
+                await self._ctx.host_call(HOST_MANAGED_SERVICE, _payload("host_capabilities"), timeout=timeout),
+            ),
+        )
+
+    def host_capabilities_sync(self, *, timeout: float | None = None) -> ManagedServiceHostCapabilities:
+        return cast(
+            ManagedServiceHostCapabilities,
+            cast(
+                object,
+                self._ctx.host_call_sync(HOST_MANAGED_SERVICE, _payload("host_capabilities"), timeout=timeout),
+            ),
+        )
+
+    @classmethod
+    def _reconcile_params(
+        cls,
+        service_plugin_id: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        secret_files: Mapping[str, str] | None = None,
+        start: bool = True,
+        force_recreate: bool = False,
+    ) -> dict[str, Any]:
+        sid = cls._require_service_id(service_plugin_id)
+        if env is not None and not isinstance(env, Mapping):
+            raise TypeError("env must be a mapping")
+        if secret_files is not None and not isinstance(secret_files, Mapping):
+            raise TypeError("secret_files must be a mapping")
+        return _payload(
+            "reconcile",
+            service_plugin_id=sid,
+            env=dict(env) if env is not None else None,
+            secret_files=dict(secret_files) if secret_files is not None else None,
+            start=bool(start),
+            force_recreate=bool(force_recreate),
+        )
+
+    async def reconcile(
+        self,
+        service_plugin_id: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        secret_files: Mapping[str, str] | None = None,
+        start: bool = True,
+        force_recreate: bool = False,
+        timeout: float | None = None,
+    ) -> ManagedServiceActionResult:
+        body = self._reconcile_params(
+            service_plugin_id,
+            env=env,
+            secret_files=secret_files,
+            start=start,
+            force_recreate=force_recreate,
+        )
+        return cast(
+            ManagedServiceActionResult,
+            cast(object, await self._ctx.host_call(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+    def reconcile_sync(
+        self,
+        service_plugin_id: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        secret_files: Mapping[str, str] | None = None,
+        start: bool = True,
+        force_recreate: bool = False,
+        timeout: float | None = None,
+    ) -> ManagedServiceActionResult:
+        body = self._reconcile_params(
+            service_plugin_id,
+            env=env,
+            secret_files=secret_files,
+            start=start,
+            force_recreate=force_recreate,
+        )
+        return cast(
+            ManagedServiceActionResult,
+            cast(object, self._ctx.host_call_sync(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+    async def status(self, service_plugin_id: str, *, timeout: float | None = None) -> ManagedServiceStatusResult:
+        sid = self._require_service_id(service_plugin_id)
+        return cast(
+            ManagedServiceStatusResult,
+            cast(
+                object,
+                await self._ctx.host_call(
+                    HOST_MANAGED_SERVICE, _payload("status", service_plugin_id=sid), timeout=timeout
+                ),
+            ),
+        )
+
+    def status_sync(self, service_plugin_id: str, *, timeout: float | None = None) -> ManagedServiceStatusResult:
+        sid = self._require_service_id(service_plugin_id)
+        return cast(
+            ManagedServiceStatusResult,
+            cast(
+                object,
+                self._ctx.host_call_sync(
+                    HOST_MANAGED_SERVICE, _payload("status", service_plugin_id=sid), timeout=timeout
+                ),
+            ),
+        )
+
+    async def restart(self, service_plugin_id: str, *, timeout: float | None = None) -> ManagedServiceActionResult:
+        sid = self._require_service_id(service_plugin_id)
+        return cast(
+            ManagedServiceActionResult,
+            cast(
+                object,
+                await self._ctx.host_call(
+                    HOST_MANAGED_SERVICE, _payload("restart", service_plugin_id=sid), timeout=timeout
+                ),
+            ),
+        )
+
+    def restart_sync(self, service_plugin_id: str, *, timeout: float | None = None) -> ManagedServiceActionResult:
+        sid = self._require_service_id(service_plugin_id)
+        return cast(
+            ManagedServiceActionResult,
+            cast(
+                object,
+                self._ctx.host_call_sync(
+                    HOST_MANAGED_SERVICE, _payload("restart", service_plugin_id=sid), timeout=timeout
+                ),
+            ),
+        )
+
+    async def stop(
+        self,
+        service_plugin_id: str,
+        *,
+        wipe_secrets: bool = False,
+        timeout: float | None = None,
+    ) -> ManagedServiceActionResult:
+        sid = self._require_service_id(service_plugin_id)
+        body = _payload("stop", service_plugin_id=sid, wipe_secrets=bool(wipe_secrets))
+        return cast(
+            ManagedServiceActionResult,
+            cast(object, await self._ctx.host_call(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+    def stop_sync(
+        self,
+        service_plugin_id: str,
+        *,
+        wipe_secrets: bool = False,
+        timeout: float | None = None,
+    ) -> ManagedServiceActionResult:
+        sid = self._require_service_id(service_plugin_id)
+        body = _payload("stop", service_plugin_id=sid, wipe_secrets=bool(wipe_secrets))
+        return cast(
+            ManagedServiceActionResult,
+            cast(object, self._ctx.host_call_sync(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+    async def logs(
+        self,
+        service_plugin_id: str,
+        *,
+        tail: int = 200,
+        timeout: float | None = None,
+    ) -> ManagedServiceLogsResult:
+        sid = self._require_service_id(service_plugin_id)
+        if isinstance(tail, bool) or not isinstance(tail, int) or tail < 1:
+            raise ValueError("tail must be a positive integer")
+        body = _payload("logs", service_plugin_id=sid, tail=tail)
+        return cast(
+            ManagedServiceLogsResult,
+            cast(object, await self._ctx.host_call(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+    def logs_sync(
+        self,
+        service_plugin_id: str,
+        *,
+        tail: int = 200,
+        timeout: float | None = None,
+    ) -> ManagedServiceLogsResult:
+        sid = self._require_service_id(service_plugin_id)
+        if isinstance(tail, bool) or not isinstance(tail, int) or tail < 1:
+            raise ValueError("tail must be a positive integer")
+        body = _payload("logs", service_plugin_id=sid, tail=tail)
+        return cast(
+            ManagedServiceLogsResult,
+            cast(object, self._ctx.host_call_sync(HOST_MANAGED_SERVICE, body, timeout=timeout)),
+        )
+
+
 class HostClient:
     """Typed facade over ``ctx.host_call`` and ``ctx.host_call_sync`` for one request."""
 
@@ -999,23 +1428,38 @@ class HostClient:
         self.plugins = PluginsClient(ctx)
         self.jobs = JobsClient(ctx)
         self.events = EventsClient(ctx)
+        self.egress = EgressClient(ctx)
+        self.managed_service = ManagedServiceClient(ctx)
 
 
 __all__ = [
     "HOST_AI_TRANSFORM",
+    "HOST_EGRESS",
     "HOST_EVENTS",
     "HOST_JOBS",
+    "HOST_MANAGED_SERVICE",
     "HOST_MEDIA",
     "HOST_PLUGINS",
     "HOST_SUBTITLES",
     "AiTransformClient",
     "AiTransformResult",
     "Contributions",
+    "EgressApplyRouteResult",
+    "EgressClient",
+    "EgressProbeResult",
+    "EgressStateResult",
     "EmitEventResult",
     "EventsClient",
     "HostClient",
     "JobStatusResult",
     "JobsClient",
+    "LocalTarget",
+    "LocalTargetsResult",
+    "ManagedServiceActionResult",
+    "ManagedServiceClient",
+    "ManagedServiceHostCapabilities",
+    "ManagedServiceLogsResult",
+    "ManagedServiceStatusResult",
     "MediaClient",
     "MediaItem",
     "MediaItemResult",
