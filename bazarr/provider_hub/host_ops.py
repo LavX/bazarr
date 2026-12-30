@@ -247,6 +247,44 @@ def _decode_bytes(
     return raw
 
 
+def _read_regular_file_capped_with_version(
+    path: str, max_bytes: int = MAX_SUBTITLE_BYTES
+) -> tuple[bytes, str | None]:
+    """Read a regular file and capture its version from the same open descriptor."""
+    from subtitles.tools.subsync_engines import (
+        _subtitle_file_version,
+        regular_subtitle_version,
+        subtitle_write_locks,
+    )
+
+    with subtitle_write_locks(path):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
+        try:
+            st_before = os.fstat(fd)
+            if not stat.S_ISREG(st_before.st_mode):
+                raise OSError("Not a regular file")
+            if st_before.st_size > max_bytes:
+                raise ValueError(f"File exceeds {max_bytes} bytes")
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
+                data = handle.read(max_bytes + 1)
+                st_after = os.fstat(handle.fileno())
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        if len(data) > max_bytes:
+            raise ValueError(f"File exceeds {max_bytes} bytes")
+        ver_before = _subtitle_file_version(st_before)
+        ver_after = _subtitle_file_version(st_after)
+        ver_path = regular_subtitle_version(path)
+        if ver_before != ver_after or (
+            ver_path is not None and ver_path[:4] != ver_before[:4]
+        ):
+            raise _err("conflict", "Subtitle file changed while reading.")
+        return data, _serialize_version(ver_before)
+
+
 def _read_regular_file_capped(path: str, max_bytes: int = MAX_SUBTITLE_BYTES) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(path, flags)
@@ -1044,6 +1082,7 @@ def _subtitle_entries(rt: ResolvedTarget) -> list[tuple[dict[str, Any], str | No
             "forced": forced,
             "embedded": embedded,
             "format": fmt,
+            "filename": os.path.basename(mapped) if not embedded and mapped else None,
             "file_version": fver,
             "combined": (
                 not embedded and ".combined." in os.path.basename(mapped or "").lower()
@@ -1152,6 +1191,27 @@ def _find_indexed_subtitle(
     if "forced" in sub_ref:
         ref_forced = bool(sub_ref["forced"])
     wanted_ver = sub_ref.get("file_version")
+    raw_filename = sub_ref.get("filename")
+    wanted_filename: str | None = None
+    if raw_filename is not None:
+        if (
+            not isinstance(raw_filename, str)
+            or not raw_filename.strip()
+            or "/" in raw_filename
+            or "\\" in raw_filename
+            or raw_filename in (".", "..")
+            or os.path.basename(raw_filename) != raw_filename
+        ):
+            raise _err("invalid", "subtitle_ref.filename must be a plain file name.")
+        wanted_filename = raw_filename
+    raw_format = sub_ref.get("format")
+    wanted_format = (
+        str(raw_format).strip().lstrip(".").lower()
+        if isinstance(raw_format, str) and raw_format.strip()
+        else None
+    )
+
+    matches: list[tuple[dict[str, Any], str]] = []
     version_mismatch = False
     for desc, mapped in _subtitle_entries(rt):
         if desc["embedded"] or not mapped:
@@ -1161,10 +1221,24 @@ def _find_indexed_subtitle(
             and desc["hi"] == ref_hi
             and desc["forced"] == ref_forced
         ):
+            if (
+                wanted_filename is not None
+                and os.path.basename(mapped) != wanted_filename
+            ):
+                continue
+            if wanted_format is not None and desc["format"] != wanted_format:
+                continue
             if wanted_ver is not None and desc["file_version"] != wanted_ver:
                 version_mismatch = True
                 continue
-            return desc, mapped
+            matches.append((desc, mapped))
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise _err(
+            "invalid",
+            "Multiple indexed subtitles match this subtitle_ref; specify filename or format.",
+        )
     if version_mismatch:
         raise _err("conflict", "Indexed subtitle file version no longer matches.")
     raise _err("not_found", "Matching indexed external subtitle was not found.")
@@ -3261,7 +3335,6 @@ def run_queued_plugin_job(
                     "Subtitle writes are not permitted during provider search.",
                     retryable=False,
                 )
-            from subtitles.tools.subsync_engines import regular_subtitle_version
 
             try:
                 auto_io_target = resolve_media_target(req["target"])
@@ -3285,14 +3358,17 @@ def run_queued_plugin_job(
             except HostCallError as exc:
                 raise JobFailed(exc.message, retryable=False) from exc
             try:
-                raw_sub = _read_regular_file_capped(auto_io_path, MAX_SUBTITLE_BYTES)
+                raw_sub, auto_io_ver = _read_regular_file_capped_with_version(
+                    auto_io_path, MAX_SUBTITLE_BYTES
+                )
+            except HostCallError as exc:
+                raise JobFailed(exc.message, retryable=False) from exc
             except ValueError as exc:
                 raise JobFailed(str(exc), retryable=False) from exc
             except OSError as exc:
                 raise JobFailed(
                     "Subtitle file is missing or not a regular file.", retryable=False
                 ) from exc
-            auto_io_ver = _serialize_version(regular_subtitle_version(auto_io_path))
             req["content_b64"] = base64.b64encode(raw_sub).decode("ascii")
             req["format"] = auto_io_meta["format"]
             req["language"] = auto_io_meta["language"]

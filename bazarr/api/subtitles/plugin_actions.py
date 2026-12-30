@@ -211,25 +211,27 @@ class PluginActionPreview(Resource):
         )
         raw_media = data.get("media")
         media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
+        resolved_action_id = str(action.get("id") or action_id or "").strip() or None
         try:
             ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
             call_secrets = (
                 plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
             )
+            request_body: dict[str, Any] = {
+                "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+                "format": fmt,
+                "language": str(data.get("language") or "auto").strip(),
+                "media": dict(media),
+                "config": cfg,
+                "params": dict(params),
+                "dry_run": True,
+            }
+            if resolved_action_id is not None:
+                request_body["action_id"] = resolved_action_id
             result = plugin_host.call_plugin(
                 plugin_id,
                 "process",
-                {
-                    "request": {
-                        "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
-                        "format": fmt,
-                        "language": str(data.get("language") or "auto").strip(),
-                        "media": dict(media),
-                        "config": cfg,
-                        "params": dict(params),
-                        "dry_run": True,
-                    }
-                },
+                {"request": request_body},
                 secrets=call_secrets or None,
                 timeout=300.0,
                 heavy=True,

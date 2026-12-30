@@ -2395,3 +2395,46 @@ def test_waiting_for_a_busy_worker_honours_cancel_and_times_out_cleanly(env):
     hist = HistoryStore(env.session, clock=env.clock).get_by_job(str(outcome.job_id))
     assert [c["connection_id"] for c in hist["connections"]] == [first.id, second.id]
     assert hist["connections"][0]["last_error_class"] == "switched_backend"
+
+
+def test_tight_budget_allows_free_model_override_on_paid_base_connection(env):
+    """When budget is spent, a free model_override on a paid base connection still runs."""
+    instance = env.engine()
+    paid_conn = env.connection(
+        instance,
+        model="openai/gpt-4o",
+        price_input_per_million=5.0,
+        price_output_per_million=15.0,
+    )
+    env.limits = CostLimits.from_dollars(month_cap=0.0, job_cap=None)
+    env.scripts[PLUGIN] = {"*": [{"tokens": 20}]}
+
+    # A free model override on a paid base connection is allowed when pricing resolves to (0, 0).
+    def resolve_pricing(_conn, model_name):
+        if model_name == "google/gemini-free":
+            return (0.0, 0.0)
+        return (2.0, 4.0)
+
+    dispatcher = env.dispatcher()
+    dispatcher.resolve_model_pricing = resolve_pricing
+    outcome = dispatcher.run(
+        make_spec(
+            source_key="/media/film/override-free.en.srt",
+            pinned_connection_id=paid_conn.id,
+            model_override="google/gemini-free",
+        )
+    )
+    outcome.complete()
+    assert outcome.kind == "lines"
+    assert env.requests()[0]["request"]["model_override"] == "google/gemini-free"
+
+    # A paid model override on the same connection is still refused under the exhausted month cap.
+    with pytest.raises(DispatchFailed) as caught:
+        dispatcher.run(
+            make_spec(
+                source_key="/media/film/override-paid.en.srt",
+                pinned_connection_id=paid_conn.id,
+                model_override="openai/gpt-4.1",
+            )
+        )
+    assert caught.value.error_class == fail.MONTH_CAP

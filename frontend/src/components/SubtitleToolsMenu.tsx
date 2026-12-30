@@ -466,6 +466,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
                         language: s.language,
                         hi: fromPython(s.hi),
                         forced: fromPython(s.forced),
+                        ...(s.path ? { filename: basename(s.path) } : {}),
                       },
                       label: s.path ? basename(s.path) : s.language,
                       validateSource: s.validateSource

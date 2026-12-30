@@ -180,7 +180,12 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
       media_type: "movie",
       id: 42,
       arr_instance_id: 3,
-      subtitle_ref: { language: "en", hi: true, forced: false },
+      subtitle_ref: {
+        language: "en",
+        hi: true,
+        forced: false,
+        filename: "example.en.srt",
+      },
       language: "en",
       hi: true,
       forced: false,
