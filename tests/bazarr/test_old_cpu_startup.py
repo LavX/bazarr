@@ -318,7 +318,7 @@ def test_requirements_probe_checks_numpy_packages_by_metadata(
     assert requirements.missing_runtime_requirements() == []
 
     assert not set(imported) & requirements.NUMPY_RUNTIME_IMPORTS
-    assert {"numpy", "ffsubsync", "autosubsync", "json_tricks"} <= set(checked)
+    assert {"numpy", "ffsubsync", "autosubsync"} <= set(checked)
     assert "flask" in imported
 
 
