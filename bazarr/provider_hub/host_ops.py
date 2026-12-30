@@ -3678,3 +3678,332 @@ def host_events_call(
     if dropped > 0:
         result["dropped"] = dropped
     return result
+
+
+# --------------------------------------------------------------------------- host.egress.v1
+
+
+_MAX_EGRESS_PROBE_BYTES = 65536
+_EGRESS_PROBE_TIMEOUT_MIN = 1.0
+_EGRESS_PROBE_TIMEOUT_MAX = 15.0
+
+
+def _assert_egress_proxy_caller(caller_id: str) -> Mapping[str, Any] | None:
+    """Verify that ``caller_id`` is an installed ``egress_proxy`` plugin when present in state."""
+    from .kinds import EGRESS_PROXY
+
+    row = hub_caps.live_row(caller_id)
+    if row is not None and kind_of(row) != EGRESS_PROXY:
+        raise _err("denied", "Only egress_proxy plugins may call host.egress.v1.")
+    return row
+
+
+def _probe_url_through_proxy(
+    url: str,
+    proxy_url: str,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    """Perform a bounded HTTP(S) GET strictly through ``proxy_url`` with redirects blocked."""
+    import time as _time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from .egress_router import is_private_or_local_ip
+
+    raw_url = str(url or "").strip()
+    if (
+        not raw_url
+        or len(raw_url) > 2048
+        or any(ch.isspace() or ord(ch) < 32 for ch in raw_url)
+    ):
+        raise _err("invalid", "Probe URL must be a valid http:// or https:// URL.")
+    parsed = urllib.parse.urlsplit(raw_url)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise _err(
+            "invalid", "Probe URL must be a clean public http:// or https:// URL."
+        )
+    host_lower = parsed.hostname.strip().lower().rstrip(".")
+    if (
+        host_lower == "localhost"
+        or host_lower.endswith(".localhost")
+        or "." not in host_lower
+    ):
+        raise _err("denied", "Probe URL must target a public hostname.")
+    try:
+        import ipaddress
+
+        ip_obj = ipaddress.ip_address(host_lower.strip("[]"))
+        if is_private_or_local_ip(ip_obj):
+            raise _err("denied", "Probe URL must not target a private or local IP.")
+    except ValueError:
+        pass
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                f"Redirect refused (HTTP {code})",
+                headers,
+                fp,
+            )
+
+    class _StrictProxyHandler(urllib.request.ProxyHandler):
+        """Force traffic strictly through ``proxy_url`` without consulting ``NO_PROXY``."""
+
+        def proxy_open(self, req, proxy, type):
+            orig_type = req.type
+            p = urllib.parse.urlsplit(proxy)
+            proxy_type = p.scheme or orig_type
+            if p.username and p.password:
+                import base64 as _b64
+
+                creds = _b64.b64encode(
+                    f"{urllib.parse.unquote(p.username)}:{urllib.parse.unquote(p.password)}".encode(
+                        "utf-8"
+                    )
+                ).decode("ascii")
+                req.add_header("Proxy-authorization", f"Basic {creds}")
+            hostport = p.hostname or ""
+            if ":" in hostport and not hostport.startswith("["):
+                hostport = f"[{hostport}]"
+            if p.port is not None:
+                hostport = f"{hostport}:{p.port}"
+            req.set_proxy(hostport, proxy_type)
+            if orig_type == proxy_type or orig_type == "https":
+                return None
+            return self.parent.open(req, timeout=req.timeout)
+
+    clamped_timeout = max(
+        _EGRESS_PROBE_TIMEOUT_MIN,
+        min(_EGRESS_PROBE_TIMEOUT_MAX, float(timeout_seconds)),
+    )
+    opener = urllib.request.build_opener(
+        _StrictProxyHandler({"http": proxy_url, "https": proxy_url}),
+        _NoRedirect(),
+    )
+    req = urllib.request.Request(
+        raw_url,
+        headers={
+            "Accept": "application/json, text/plain;q=0.9",
+            "User-Agent": "Bazarr+",
+        },
+        method="GET",
+    )
+    t0 = _time.monotonic()
+    try:
+        with opener.open(req, timeout=clamped_timeout) as resp:
+            status_code = int(getattr(resp, "status", 200))
+            body_bytes = resp.read(_MAX_EGRESS_PROBE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        elapsed = int((_time.monotonic() - t0) * 1000)
+        code = int(getattr(exc, "code", 502))
+        exc.close()
+        return {
+            "ok": False,
+            "status_code": code,
+            "latency_ms": elapsed,
+            "error": f"Probe returned HTTP {code}.",
+        }
+    except Exception as exc:
+        elapsed = int((_time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "status_code": None,
+            "latency_ms": elapsed,
+            "error": f"Probe failed through egress proxy ({type(exc).__name__}).",
+        }
+
+    elapsed = int((_time.monotonic() - t0) * 1000)
+    truncated = body_bytes[:_MAX_EGRESS_PROBE_BYTES]
+    text = truncated.decode("utf-8", errors="replace")
+    parsed_json: dict[str, Any] | None = None
+    try:
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            parsed_json = obj
+    except ValueError:
+        parsed_json = None
+    return {
+        "ok": 200 <= status_code < 300,
+        "status_code": status_code,
+        "latency_ms": elapsed,
+        "json": parsed_json,
+        "text": text[:4096],
+    }
+
+
+def host_egress_call(
+    payload: Any,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    *,
+    allowed: Callable[[], bool] | None = None,
+    caller_id: str = "plugin",
+) -> dict[str, Any]:
+    """Handle ``host.egress.v1`` RPC calls strictly from ``egress_proxy`` plugins."""
+    _check_guard(allowed, cancelled, timeout)
+    if not isinstance(payload, Mapping):
+        raise _err("invalid", "Payload must be an object.")
+    caller_row = _assert_egress_proxy_caller(caller_id)
+
+    from .egress_router import (
+        EgressRoute,
+        MODE_DISABLED,
+        MODE_MANAGED_SERVICE,
+        VALID_MODES,
+        get_egress_router,
+        list_configured_local_targets,
+    )
+    from .kinds.egress_proxy import (
+        restart_network_workers_after_drain,
+        worker_kill_switch_enforced,
+    )
+
+    router = get_egress_router()
+    op = str(payload.get("op") or "").strip()
+
+    if op == "get_state":
+        snap = router.snapshot()
+        try:
+            from . import managed_services
+
+            list_comp = getattr(managed_services, "list_egress_companions", None)
+            if callable(list_comp):
+                comp_res = list_comp()
+                if isinstance(comp_res, (list, tuple)):
+                    snap["companions"] = list(comp_res)
+        except Exception:
+            pass
+        return snap
+
+    if op == "list_local_targets":
+        return {"targets": list_configured_local_targets()}
+
+    if op == "probe_through_proxy":
+        if not router.is_routing_active():
+            return {
+                "ok": False,
+                "status_code": None,
+                "latency_ms": 0,
+                "error": "Egress router is not actively routing.",
+            }
+        proxy_url = router.core_proxy_url()
+        if not proxy_url:
+            return {
+                "ok": False,
+                "status_code": None,
+                "latency_ms": 0,
+                "error": "Egress loopback proxy is not bound.",
+            }
+        raw_timeout = payload.get("timeout_seconds", 10.0)
+        try:
+            probe_timeout = float(raw_timeout)
+        except (TypeError, ValueError):
+            raise _err("invalid", "timeout_seconds must be a number.") from None
+        return _probe_url_through_proxy(
+            str(payload.get("url") or ""),
+            proxy_url,
+            min(probe_timeout, max(1.0, float(timeout))),
+        )
+
+    if op == "apply_route":
+        route_data = payload.get("route")
+        if not isinstance(route_data, Mapping):
+            raise _err("invalid", "route must be an object.")
+        mode = str(route_data.get("mode") or MODE_DISABLED).strip()
+        if mode not in VALID_MODES:
+            raise _err("invalid", f"Unsupported egress mode: {mode!r}.")
+
+        # Singleton ownership check: refuse hijacking or disabling another active egress_proxy plugin's route.
+        current_owner = router.route.plugin_id
+        if (
+            router.is_routing_active()
+            and current_owner
+            and current_owner != caller_id
+            and hub_caps.live_active(current_owner)
+        ):
+            raise _err(
+                "conflict",
+                f"Another egress_proxy plugin ({current_owner}) is currently active.",
+            )
+
+        upstream_url = str(route_data.get("proxy_url") or "").strip() or None
+        upstream_user = str(route_data.get("proxy_username") or "").strip() or None
+        upstream_pass = str(route_data.get("proxy_password") or "").strip() or None
+        front_net_cidrs: tuple[str, ...] = ()
+
+        if mode == MODE_MANAGED_SERVICE and not upstream_url:
+            svc_plugin_id = str(route_data.get("service_plugin_id") or "").strip()
+            if svc_plugin_id:
+                try:
+                    from . import managed_services
+
+                    endpoint_fn = getattr(
+                        managed_services, "egress_proxy_endpoint_for", None
+                    )
+                    if callable(endpoint_fn):
+                        ep = endpoint_fn(svc_plugin_id)
+                        if isinstance(ep, Mapping):
+                            upstream_url = ep.get("proxy_url") or upstream_url
+                            upstream_user = ep.get("proxy_username") or upstream_user
+                            upstream_pass = ep.get("proxy_password") or upstream_pass
+                            cidrs = ep.get("front_net_cidrs") or ()
+                            if isinstance(cidrs, (list, tuple)):
+                                front_net_cidrs = tuple(str(c) for c in cidrs if c)
+                except Exception:
+                    logger.debug(
+                        "Could not resolve managed egress service endpoint for %s",
+                        svc_plugin_id,
+                        exc_info=True,
+                    )
+
+        raw_bypass = route_data.get("bypass_rules")
+        if raw_bypass is None:
+            bypass_rules: tuple[str, ...] = ()
+        elif isinstance(raw_bypass, (list, tuple)) and all(
+            isinstance(item, str) for item in raw_bypass
+        ):
+            bypass_rules = tuple(item.strip() for item in raw_bypass if item.strip())
+        else:
+            raise _err("invalid", "bypass_rules must be a list of strings.")
+
+        raw_manifest = (
+            caller_row.get("manifest") if isinstance(caller_row, Mapping) else None
+        )
+        manifest = raw_manifest if isinstance(raw_manifest, Mapping) else {}
+        plugin_name = str(route_data.get("label") or manifest.get("name") or caller_id)
+
+        prev_ks = worker_kill_switch_enforced(router)
+        try:
+            snapshot = router.apply_route(
+                EgressRoute(
+                    plugin_id=None if mode == MODE_DISABLED else caller_id,
+                    plugin_name=None if mode == MODE_DISABLED else plugin_name,
+                    mode=mode,
+                    upstream_proxy_url=upstream_url,
+                    upstream_username=upstream_user,
+                    upstream_password=upstream_pass,
+                    kill_switch=bool(route_data.get("kill_switch", True)),
+                    bypass_rules=bypass_rules,
+                    bypass_local_targets=bool(
+                        route_data.get("bypass_local_targets", True)
+                    ),
+                    route_remote_arr=bool(route_data.get("route_remote_arr", False)),
+                    front_net_cidrs=front_net_cidrs,
+                )
+            )
+        except ValueError as exc:
+            raise _err("invalid", str(exc)) from None
+
+        if worker_kill_switch_enforced(router) != prev_ks:
+            restart_network_workers_after_drain()
+        return snapshot
+
+    raise _err("unsupported", "Unsupported host.egress.v1 operation.")

@@ -627,6 +627,8 @@ def provider_spec(
     env,
     *,
     source_media: SourceMediaFile | None = None,
+    egress_worker_id: str | None = None,
+    leased_ports: tuple[int, ...] = (),
 ):
     """The launch specification of one provider worker: the softer provider profile.
 
@@ -694,6 +696,30 @@ def provider_spec(
                 tool, backups if tool.is_relative_to(managed) else shields, secrets
             )
         )
+    from .kinds.egress_proxy import worker_egress_binding
+
+    token_id = egress_worker_id or f"provider:{layout.key}"
+    egress_proxy_url, egress_router_port, egress_kill_switch = worker_egress_binding(
+        token_id,
+        kind="subtitle_provider",
+    )
+    reserved = set(own_ports())
+    if egress_router_port is not None:
+        reserved.discard(int(egress_router_port))
+
+    if egress_proxy_url and egress_router_port is not None and egress_kill_switch:
+        # Landlock ABI >= 4 Kill-Switch: physically restrict provider worker
+        # TCP connections to the loopback EgressProxyRouter and leased fronts.
+        connect_ports: frozenset[int] | None = frozenset(
+            {int(egress_router_port), *(int(p) for p in leased_ports if p)}
+        )
+        deny_connect_ports: frozenset[int] = frozenset()
+        include_dns_tcp = False
+    else:
+        connect_ports = None
+        deny_connect_ports = frozenset(reserved)
+        include_dns_tcp = True
+
     policy = SandboxPolicy.for_interpreter(
         layout.interpreter,
         read_only=[
@@ -712,10 +738,10 @@ def provider_spec(
             *backups,
             *secrets,
         ],
-        # Bazarr+'s own API answers on these ports (the one the server bound, --port, the setting). Where
-        # the kernel has network rules (ABI 4 and above) the worker cannot connect to them; every other
-        # TCP connection stays open. MPTCP sockets, which those rules do not cover, are refused by the filter.
-        deny_connect_ports=own_ports(),
+        connect_ports=connect_ports,
+        deny_connect_ports=deny_connect_ports,
+        reserved_ports=reserved,
+        include_dns_tcp=include_dns_tcp,
     )
     if source_media is not None:
         if policy.identities.get(str(source_media.path)) != source_media.identity:
@@ -736,6 +762,7 @@ def provider_spec(
             for key, value in (env or {}).items()
             if key not in {"HOME", "PATH"}
         },
+        egress_proxy_url=egress_proxy_url,
     )
     # The host's own search path stays: the plugins find ffmpeg and ffprobe through it.
     environment["PATH"] = os.environ.get("PATH") or environment["PATH"]
@@ -749,6 +776,7 @@ def provider_spec(
         seccomp=source_media is not None,
         block_mptcp=True,
         require_capabilities=source_media is not None or capabilities.supported(),
+        allow_proxy_env=bool(egress_proxy_url),
     )
 
 
@@ -820,6 +848,7 @@ class ProviderWorkerClient:
         # without it from then on. ``_sandbox_layout`` is set while the live worker is sandboxed.
         self._sandbox_failed_open = False
         self._sandbox_layout: ProviderLayout | None = None
+        self._egress_worker_id: str | None = None
 
     def _closed_worker_error(self, message, *, bound_selector=False):
         if getattr(self, "_cancelled", False):
@@ -962,8 +991,24 @@ class ProviderWorkerClient:
                 raise WorkerError(
                     f"the sandbox could not be prepared, so the provider was not started: {error}"
                 ) from error
+        from .kinds.egress_proxy import worker_egress_binding
         from .sandbox.spawn import OWNER_VARIABLE, _start_plain, owner_marker
 
+        worker_id = f"provider:{self.provider_id or id(self)}"
+        egress_proxy_url, _, _ = worker_egress_binding(
+            worker_id, kind="subtitle_provider"
+        )
+        if egress_proxy_url:
+            self._egress_worker_id = worker_id
+            env = {
+                **env,
+                "HTTP_PROXY": egress_proxy_url,
+                "HTTPS_PROXY": egress_proxy_url,
+                "http_proxy": egress_proxy_url,
+                "https_proxy": egress_proxy_url,
+                "NO_PROXY": "127.0.0.1,localhost,::1",
+                "no_proxy": "127.0.0.1,localhost,::1",
+            }
         if marker := owner_marker():
             env = {**env, OWNER_VARIABLE: marker}
         options = dict(
@@ -1039,7 +1084,16 @@ class ProviderWorkerClient:
             )
 
         def start():
-            options = {"source_media": source_media} if source_media is not None else {}
+            options: dict[str, Any] = {}
+            from .kinds.egress_proxy import _get_egress_router
+
+            router = _get_egress_router()
+            if router is not None and router.is_routing_active():
+                worker_id = f"provider:{layout.key}:{id(self)}"
+                self._egress_worker_id = worker_id
+                options["egress_worker_id"] = worker_id
+            if source_media is not None:
+                options["source_media"] = source_media
             spec = provider_spec(layout, self.command, self.cwd, self.env, **options)
             with self._launch_lock if source_media is not None else nullcontext():
                 if source_media is not None and self._closed:
@@ -1235,6 +1289,12 @@ class ProviderWorkerClient:
                 return False
             _live_clients.discard(self)
             _unreaped_survivors.discard(self)
+        egress_wid = getattr(self, "_egress_worker_id", None)
+        if egress_wid:
+            self._egress_worker_id = None
+            from .kinds.egress_proxy import release_worker_egress_binding
+
+            release_worker_egress_binding(egress_wid)
         return True
 
     def _retain_survivor(self) -> None:

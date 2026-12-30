@@ -45,6 +45,16 @@ def start_after_migrations() -> bool:
             "Unable to activate staged Provider Hub installations on startup"
         )
     try:
+        from provider_hub.kinds.egress_proxy import boot_hold_if_configured
+
+        held_egress = boot_hold_if_configured()
+        if held_egress:
+            logger.info(
+                "Engaged boot-time fail-closed egress hold for plugin: %s", held_egress
+            )
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to check egress_proxy boot hold on startup")
+    try:
         from provider_hub.service import ensure_autotranslate_settings_migrated
 
         if ensure_autotranslate_settings_migrated():

@@ -2400,6 +2400,23 @@ class WorkerPool:
             # sees that it is stale and retires it once it is up.
         self._flush()
 
+    def restart_all_after_drain(
+        self, predicate: Callable[[str], bool] | None = None
+    ) -> int:
+        """Retire every registered worker matching ``predicate`` after in-flight calls drain."""
+        restarted = 0
+        with self._cond:
+            for key, entry in list(self._entries.items()):
+                if predicate is not None and not predicate(key):
+                    continue
+                entry.generation += 1
+                if entry.state == WorkerState.READY and entry.slot is not None:
+                    self._retire(entry, "egress policy changed")
+                    restarted += 1
+        if restarted:
+            self._flush()
+        return restarted
+
     def set_max_resident(self, count: int) -> None:
         """Change the resident cap (the user setting). Idle surplus workers stop now."""
         with self._cond:

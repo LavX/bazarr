@@ -104,6 +104,7 @@ PERMISSIONS = frozenset(
         "binaries",
         "docker",
         "interactive_login",
+        "vpn_tunnel",
     }
 )
 # The keys a login declares, and the sign-in flows it may name: a device code the user enters on

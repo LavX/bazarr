@@ -411,6 +411,7 @@ class TranslatorWorkers:
         return self._worker_spec(resolved, data, temp, ports)
 
     def _worker_spec(self, resolved, data, temp, ports):
+        from provider_hub.kinds.egress_proxy import worker_egress_binding
         from provider_hub.runtime.environment import worker_environment
         from provider_hub.sandbox.policy import RuntimeSpec, SandboxPolicy
 
@@ -418,13 +419,32 @@ class TranslatorWorkers:
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         root = Path(self._sdk_root or _sdk_root())
         config = Path(self._config_dir())
+        port_set = frozenset(int(p) for p in ports)
+        reserved = set(self._reserved_ports())
+        egress_proxy_url: str | None = None
+        include_dns_tcp = True
+        effective_ports: frozenset[int] = port_set
+        if port_set:
+            proxy_url, router_port, kill_switch = worker_egress_binding(
+                f"translator:{resolved.plugin_id}",
+                kind=KIND,
+            )
+            if proxy_url and router_port is not None:
+                egress_proxy_url = proxy_url
+                reserved.discard(int(router_port))
+                if kill_switch:
+                    effective_ports = frozenset({int(router_port)})
+                    include_dns_tcp = False
+                else:
+                    effective_ports = frozenset(port_set | {int(router_port)})
         policy = SandboxPolicy.for_interpreter(
             resolved.interpreter,
             read_only=[resolved.bundle, root],
             read_write=[data, temp],
-            connect_ports=ports,
-            reserved_ports=self._reserved_ports(),
+            connect_ports=effective_ports,
+            reserved_ports=reserved,
             protected_paths=[config / "config", config / "db"],
+            include_dns_tcp=include_dns_tcp,
         )
         env = worker_environment(
             KIND,
@@ -435,6 +455,7 @@ class TranslatorWorkers:
                 "BAZARR_PLUGIN_DATA_DIR": os.fspath(data),
                 "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
             },
+            egress_proxy_url=egress_proxy_url,
         )
         return RuntimeSpec(
             interpreter=os.fspath(resolved.interpreter),
@@ -450,6 +471,7 @@ class TranslatorWorkers:
             cwd=os.fspath(resolved.bundle),
             env=env,
             policy=policy,
+            allow_proxy_env=bool(egress_proxy_url),
         )
 
     def smoke(
@@ -642,6 +664,18 @@ def plugin_changed(plugin_id: str) -> None:
         port = _port
     if port is not None:
         port.retire(plugin_id)
+
+
+def restart_all_after_drain() -> int:
+    """Retire every active translator worker after in-flight calls drain."""
+    with _lock:
+        port = _port
+    if port is None:
+        return 0
+    pool = getattr(port, "_pool", None)
+    if pool is not None and hasattr(pool, "restart_all_after_drain"):
+        return int(pool.restart_all_after_drain())
+    return 0
 
 
 def plugin_detached(
