@@ -23,6 +23,9 @@ from .media_sources import api_ns_system_media_sources
 
 from .media_server_instances import api_ns_system_media_server_instances
 from .media_server_links import api_ns_system_media_server_links
+from .users import api_ns_system_users
+from .roles import api_ns_system_roles
+from .session import api_ns_system_session
 
 api_ns_list_system = [
     api_ns_system_media_server_instances,
@@ -47,4 +50,7 @@ api_ns_list_system = [
     api_ns_compat_admin,
     api_ns_system_arr_instances,
     api_ns_system_media_sources,
+    api_ns_system_users,
+    api_ns_system_roles,
+    api_ns_system_session,
 ]
