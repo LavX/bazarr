@@ -34,8 +34,11 @@ def test_hash_key_uses_master_key_and_is_deterministic():
 
 def test_hash_key_defaults_to_secret_store_master_key(monkeypatch):
     from app.auth import keys as keys_mod
+    from secret_store import crypto as secret_crypto
 
-    monkeypatch.setattr(keys_mod, "get_master_key", lambda: "default-master-key")
+    monkeypatch.setattr(
+        secret_crypto, "get_master_key", lambda settings_obj=None: "default-master-key"
+    )
     assert keys_mod.hash_key("abc") == keys_mod.hash_key(
         "abc", master_key="default-master-key"
     )

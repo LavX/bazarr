@@ -39,13 +39,25 @@ def ensure_package_stub(name, *rel_parts):
         sys.modules[name] = mod
 
 
+_NON_RELOADABLE_MODULES = frozenset({"subliminal_patch.extensions"})
+
+
 def _is_replaceable(module):
-    """True for a mock or one of our own modules, false for anything installed."""
+    """True for a mock or one of our own modules, false for anything installed.
+
+    ``subliminal_patch.extensions`` registers entries in third-party
+    process-global registries (``babelfish.language_converters`` and
+    ``subliminal.refiner_manager``) at import time without imports from repo
+    modules, so unloading the real module while leaving those registries
+    populated breaks subsequent re-imports.
+    """
     origin = getattr(module, "__file__", None)
-    if not origin:
+    if not origin or not isinstance(origin, (str, bytes, os.PathLike)):
         # A mock, or a namespace package we introduced. Either way it is ours.
         return True
 
+    if getattr(module, "__name__", None) in _NON_RELOADABLE_MODULES:
+        return False
     return os.path.abspath(origin).startswith(_REPO_ROOT + os.sep)
 
 
@@ -64,13 +76,15 @@ def _resync_parent_attribute(name):
     if not parent_name:
         return
     parent = sys.modules.get(parent_name)
-    if parent is None or not _is_replaceable(parent):
+    if parent is None:
         return
     module = sys.modules.get(name)
+    stale = getattr(parent, child, None)
+    if not _is_replaceable(parent) and (stale is None or not _is_replaceable(stale)):
+        return
     if module is not None:
         setattr(parent, child, module)
         return
-    stale = getattr(parent, child, None)
     if stale is not None and _is_replaceable(stale):
         try:
             delattr(parent, child)

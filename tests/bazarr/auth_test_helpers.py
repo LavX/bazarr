@@ -33,9 +33,44 @@ def _get_auth_models():
         return _CACHED_AUTH_MODELS
     if _CACHED_AUTH_MODELS is not None:
         return _CACHED_AUTH_MODELS
-    from app.database import TableRoles, TableUsers
 
-    _CACHED_AUTH_MODELS = (TableRoles, TableUsers)
+    # If the real app.database module was already loaded before a test replaced
+    # sys.modules["app.database"] with a stub, reuse it from the parent package
+    # rather than executing app/database.py a second time (which would split
+    # app.database from sys.modules["app.database"] after monkeypatch teardown).
+    app_pkg = sys.modules.get("app")
+    pkg_db = getattr(app_pkg, "database", None) if app_pkg is not None else None
+    if (
+        pkg_db is not None
+        and hasattr(pkg_db, "TableRoles")
+        and hasattr(pkg_db, "TableUsers")
+    ):
+        _CACHED_AUTH_MODELS = (pkg_db.TableRoles, pkg_db.TableUsers)
+        return _CACHED_AUTH_MODELS
+
+    # A test harness replaced sys.modules["app.database"] with a minimal stub
+    # before auth models were ever imported. Load the real module once to cache
+    # the ORM classes, then restore both sys.modules and the parent package
+    # attribute untouched.
+    _missing = object()
+    prev_attr = (
+        getattr(app_pkg, "database", _missing) if app_pkg is not None else _missing
+    )
+    stub = sys.modules.pop("app.database", None)
+    try:
+        from app.database import TableRoles, TableUsers
+
+        _CACHED_AUTH_MODELS = (TableRoles, TableUsers)
+    finally:
+        if stub is not None:
+            sys.modules["app.database"] = stub
+        app_pkg_after = sys.modules.get("app")
+        if app_pkg_after is not None:
+            if prev_attr is _missing:
+                if hasattr(app_pkg_after, "database"):
+                    delattr(app_pkg_after, "database")
+            else:
+                setattr(app_pkg_after, "database", prev_attr)
     return _CACHED_AUTH_MODELS
 
 
@@ -96,15 +131,22 @@ def seed_bootstrap_admin(
     ``resolve_api_key`` authenticates against the seeded user.
     Returns ``(user_id, api_key)``.
     """
+    import sys
     from sqlalchemy import select, update as sa_update
+
+    TableRoles, TableUsers = _get_auth_models()
+    db_mod = sys.modules.get("app.database")
+    if db_mod is not None:
+        if not hasattr(db_mod, "TableRoles"):
+            monkeypatch.setattr(db_mod, "TableRoles", TableRoles, raising=False)
+        if not hasattr(db_mod, "TableUsers"):
+            monkeypatch.setattr(db_mod, "TableUsers", TableUsers, raising=False)
 
     from app.auth import store as auth_store
     from app.auth.backfill import backfill_users
     from app.auth.keys import encrypt_key, hash_key, key_prefix, normalize_username
     from app.config import settings as app_settings
     from secret_store.crypto import get_master_key
-
-    _TableRoles, TableUsers = _get_auth_models()
 
     if session is None:
         session, _engine = _make_auth_only_session()

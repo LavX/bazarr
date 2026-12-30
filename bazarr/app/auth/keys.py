@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import secrets
 
-from secret_store.crypto import decrypt_secret, encrypt_secret, get_master_key
+from secret_store import crypto as _secret_crypto
 
 
 def normalize_username(username: str) -> str:
@@ -37,7 +37,7 @@ def hash_key(key: str, *, master_key: str | None = None) -> str:
     if not key:
         return ""
     if master_key is None:
-        master_key = get_master_key()
+        master_key = _secret_crypto.get_master_key()
     return hmac.new(
         master_key.encode("utf-8"),
         str(key).encode("utf-8", "surrogatepass"),
@@ -47,11 +47,11 @@ def hash_key(key: str, *, master_key: str | None = None) -> str:
 
 def encrypt_key(key: str, *, master_key: str | None = None) -> str:
     """Encrypt ``key`` for storage in ``users.api_key_enc``."""
-    mk = get_master_key() if master_key is None else master_key
-    return encrypt_secret(key, master_key=mk)
+    mk = _secret_crypto.get_master_key() if master_key is None else master_key
+    return _secret_crypto.encrypt_secret(key, master_key=mk)
 
 
 def decrypt_key(ciphertext: str, *, master_key: str | None = None) -> str:
     """Decrypt ``ciphertext`` from ``users.api_key_enc``."""
-    mk = get_master_key() if master_key is None else master_key
-    return decrypt_secret(ciphertext, master_key=mk)
+    mk = _secret_crypto.get_master_key() if master_key is None else master_key
+    return _secret_crypto.decrypt_secret(ciphertext, master_key=mk)

@@ -1942,10 +1942,10 @@ def plex_account_api(schema_session, monkeypatch):
     # check reads that one whatever this fixture swaps in for the handlers.
     from auth_test_helpers import seed_bootstrap_admin
 
-    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     config = plex_settings()
     monkeypatch.setattr(app_config, "settings", config)
     monkeypatch.setattr(oauth, "settings", config)
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(oauth, "write_config", lambda: None)
     # The destination layer records the row's owner through its own import of
     # write_config, and the real one cannot save this stand-in settings object.

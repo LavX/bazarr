@@ -10,7 +10,7 @@ from datetime import datetime
 from sqlalchemy import insert, select, update as sa_update
 
 from app.database import TableRoles, TableUsers
-from secret_store.crypto import get_master_key, persist_master_key
+from secret_store import crypto as _secret_crypto
 
 from .keys import (
     decrypt_key,
@@ -147,8 +147,8 @@ def backfill_users(session, settings_obj) -> None:
     """
     live = _is_live_settings(settings_obj)
     if live:
-        persist_master_key(settings_obj)
-    master_key = get_master_key(settings_obj)
+        _secret_crypto.persist_master_key(settings_obj)
+    master_key = _secret_crypto.get_master_key(settings_obj)
 
     users_empty = session.execute(select(TableUsers.id).limit(1)).first() is None
     admin_role_id = _ensure_roles(session, seed_starters=users_empty)
