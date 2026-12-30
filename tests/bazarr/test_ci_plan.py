@@ -537,7 +537,14 @@ def test_local_ci_skips_frontend_suites_when_frontend_untouched(tmp_path, monkey
     assert "Frontend tests" not in groups_need_build
     assert "Frontend coverage" not in groups_need_build
 
-    # --full-frontend forces the full frontend suite even when frontend/ is untouched.
+    # --full-frontend forces the full frontend suite even when frontend/ is untouched,
+    # without deleting live frontend/.vitest-reports during planning.
+    rmtree_calls = []
+    monkeypatch.setattr(
+        local_ci.shutil,
+        "rmtree",
+        lambda path, *a, **kw: rmtree_calls.append(path),
+    )
     args.full_frontend = True
     tasks_forced = local_ci.build_tasks(args, workflow, tmp_path)
     groups_forced = {task.group for task in tasks_forced}
@@ -545,6 +552,7 @@ def test_local_ci_skips_frontend_suites_when_frontend_untouched(tmp_path, monkey
     assert "Frontend checks" in groups_forced
     assert "Frontend tests" in groups_forced
     assert "Frontend coverage" in groups_forced
+    assert rmtree_calls == []
 
 
 # ---------------------------------------------------------------------------
