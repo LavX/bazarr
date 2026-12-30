@@ -22,7 +22,7 @@ import {
 import { useDocumentTitle } from "@mantine/hooks";
 import { faMagnifyingGlass } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemSettings } from "@/apis/hooks";
+import { useUiSettings } from "@/apis/hooks";
 import {
   summaryUnreadable,
   useDiscoverMetadata,
@@ -444,7 +444,7 @@ export default function Discover() {
   // field: a remembered or chosen language is never touched. The state marks
   // it as seeded so the field says where it came from.
   const profiles = useLanguageProfiles();
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
 
   // Whether this install has a library of its own to show at all.
   //
@@ -531,7 +531,7 @@ export default function Discover() {
   // discovered by burning a search. The rule mirrors the server's own:
   // enabled, installed from the Hub, active, not awaiting restart.
   const hub = useProviderHubProviders();
-  const enabledProviders = settings.data?.general.enabled_providers ?? [];
+  const enabledProviders = settings.data?.general?.enabled_providers ?? [];
   const hubInstall = (name: string) =>
     (hub.data ?? []).find((item) => item.provider_id === name);
   const catalogReady = enabledProviders.filter((name) => {

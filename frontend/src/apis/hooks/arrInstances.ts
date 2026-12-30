@@ -14,9 +14,11 @@ import type {
   ArrKind,
 } from "@/apis/raw/arrInstances";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
+import type { UiSettings } from "@/types/session";
 // Imported from the defining module, not the barrel: index re-exports this
 // file, so going through "." would close an import cycle.
-import { useSystemSettings } from "./system";
+import { usePermissions } from "./session";
+import { useUiSettings } from "./system";
 
 const arrKey = [QueryKeys.ArrInstances];
 const mixedBadgesKey = [QueryKeys.System, QueryKeys.Badges, true];
@@ -54,10 +56,11 @@ export function getArrInstanceDeleteConflict(
 }
 
 export function useArrInstances(enabled = true) {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: arrKey,
     queryFn: () => api.arrInstances.list(),
-    enabled,
+    enabled: enabled && can("admin"),
   });
 }
 
@@ -74,7 +77,7 @@ export function getArrInstanceAvailability(
 
 export function isArrMediaRouteEnabled(
   kind: ArrKind,
-  settings: Settings | undefined,
+  settings: Settings | UiSettings | undefined,
   instances: ArrInstance[] | undefined,
 ) {
   if (!settings?.general?.[`use_${kind}`]) return false;
@@ -85,7 +88,7 @@ export function isArrMediaRouteEnabled(
   if (kind === "sportarr") return false;
 
   // A legacy Sonarr or Radarr connection can predate instance records.
-  const legacy = settings[kind];
+  const legacy = (settings as Partial<Settings>)[kind];
   return Boolean(legacy?.ip?.trim() && legacy.apikey?.trim());
 }
 
@@ -98,7 +101,7 @@ export function isArrMediaRouteEnabled(
  */
 export function useArrKindAvailability(kind: ArrKind) {
   const query = useArrInstances();
-  const { data: settings, isLoading: settingsLoading } = useSystemSettings();
+  const { data: settings, isLoading: settingsLoading } = useUiSettings();
   const master = settings?.general?.[`use_${kind}`] ?? false;
   const instances =
     query.data?.filter(

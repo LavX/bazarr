@@ -11,7 +11,7 @@ import {
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
-import { useBatchAction, useSystemSettings } from "@/apis/hooks";
+import { useBatchAction, useUiSettings } from "@/apis/hooks";
 import { BatchItem, BatchOptions } from "@/apis/raw/subtitles";
 import { useModals, withModal } from "@/modules/modals";
 
@@ -20,17 +20,19 @@ interface MassSyncFormProps {
 }
 
 const MassSyncForm: FunctionComponent<MassSyncFormProps> = ({ items }) => {
-  const { data: settings } = useSystemSettings();
+  const { data: settings } = useUiSettings();
   const { mutateAsync, isPending } = useBatchAction();
   const modals = useModals();
 
   const form = useForm<BatchOptions>({
     initialValues: {
-      maxOffsetSeconds: settings?.subsync.max_offset_seconds ?? 60,
-      noFixFramerate: settings?.subsync.no_fix_framerate ?? true,
-      gss: settings?.subsync.gss ?? true,
+      maxOffsetSeconds: settings?.subsync?.max_offset_seconds ?? 60,
+      noFixFramerate: settings?.subsync?.no_fix_framerate ?? true,
+      gss: settings?.subsync?.gss ?? true,
       forceResync: false,
-      outputMode: settings?.subsync.output_mode ?? "overwrite",
+      outputMode:
+        (settings?.subsync?.output_mode as BatchOptions["outputMode"]) ??
+        "overwrite",
     },
   });
 

@@ -24,7 +24,7 @@ import {
   useMovieSubtitleModification,
   useSubtitleFileDownload,
   useSubtitleSyncStatus,
-  useSystemSettings,
+  useUiSettings,
 } from "@/apis/hooks";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
 import { useShowOnlyDesired } from "@/apis/hooks/site";
@@ -836,7 +836,7 @@ const Table: FunctionComponent<Props> = ({
   metadataPending = false,
 }) => {
   const onlyDesired = useShowOnlyDesired();
-  const { data: settings } = useSystemSettings();
+  const { data: settings } = useUiSettings();
   const localScore = settings?.general?.local_subtitle_score ?? 0;
   const [compareSelection, setCompareSelection] =
     useState<CompareSelection>(null);

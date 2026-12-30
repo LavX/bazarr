@@ -1,12 +1,17 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useArrInstances } from "@/apis/hooks/arrInstances";
+import { usePermissions } from "@/apis/hooks/session";
 import { useSystemSettings } from "@/apis/hooks/system";
 import type { ArrInstance } from "@/apis/raw/arrInstances";
 import { useOnboardingState } from "./useOnboardingState";
 
 // The hook is a pure derivation over two queries, so we mock the data hooks
 // directly and assert the boolean it computes for each fresh/configured shape.
+vi.mock("@/apis/hooks/session", () => ({
+  usePermissions: vi.fn(),
+}));
+
 vi.mock("@/apis/hooks/system", () => ({
   useSystemSettings: vi.fn(),
 }));
@@ -15,6 +20,7 @@ vi.mock("@/apis/hooks/arrInstances", () => ({
   useArrInstances: vi.fn(),
 }));
 
+const mockedPermissions = vi.mocked(usePermissions);
 const mockedSettings = vi.mocked(useSystemSettings);
 const mockedInstances = vi.mocked(useArrInstances);
 
@@ -50,6 +56,33 @@ function failedInstances() {
 describe("useOnboardingState", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedPermissions.mockReturnValue({
+      can: () => true,
+      permissions: ["admin"],
+      loaded: true,
+      session: undefined,
+      query: {} as never,
+    });
+  });
+
+  it("returns needsOnboarding=false and isLoading=false for non-admins", () => {
+    mockedPermissions.mockReturnValue({
+      can: () => false,
+      permissions: ["discover.search"],
+      loaded: true,
+      session: undefined,
+      query: {} as never,
+    });
+    mockedSettings.mockReturnValue(freshSettings());
+    mockedInstances.mockReturnValue(instances([], true));
+
+    const { result } = renderHook(() => useOnboardingState());
+
+    expect(result.current).toEqual({
+      needsOnboarding: false,
+      isLoading: false,
+    });
+    expect(mockedInstances).toHaveBeenCalledWith(false);
   });
 
   it("returns needsOnboarding=true for a fresh install", () => {

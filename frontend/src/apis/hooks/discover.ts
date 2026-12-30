@@ -12,7 +12,8 @@ import type {
   MetadataSource,
   TrendingMediaType,
 } from "@/types/discover";
-import { useSystemSettings } from "./system";
+import { usePermissions } from "./session";
+import { useUiSettings } from "./system";
 
 export function useDiscoverSearch() {
   return useMutation({
@@ -75,6 +76,7 @@ export function useDiscoverCopies(
     >;
   } | null,
 ) {
+  const { can } = usePermissions();
   const params = target
     ? {
         media_type: target.mediaType,
@@ -97,7 +99,7 @@ export function useDiscoverCopies(
   return useQuery({
     queryKey: [...COPIES_QUERY_KEY, params],
     queryFn: ({ signal }) => api.discover.copies(params, signal),
-    enabled: target !== null,
+    enabled: target !== null && can("library.read"),
     staleTime: 30_000,
     gcTime: 300_000,
     // A different target must never offer the previous target's copies.
@@ -155,8 +157,10 @@ export function summaryUnreadable(summary: {
  * zero work.
  */
 export function useDiscoverSummary() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: SUMMARY_QUERY_KEY,
+    enabled: can("library.read"),
     queryFn: async ({ signal }) => {
       const body = await api.discover.summary(signal);
       // A read that answers with something else is a failed read, not a
@@ -210,7 +214,7 @@ export function useDiscoverMetadata(
   source: MetadataSource | "all" = "tmdb",
   localQuery?: string,
 ) {
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
   const revision = settings.data?.discover?.metadata_revision;
   const scope = useQuery({
     queryKey: [
@@ -299,7 +303,7 @@ const feedRetry = (count: number, error: Error) =>
 const feedRetryDelay = (attempt: number) => (attempt === 0 ? 1000 : 12000);
 
 export function useDiscoverTrending(mediaType: TrendingMediaType) {
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
   const revision = settings.data?.discover?.metadata_revision;
   const result = useQuery({
     queryKey: [...METADATA_QUERY_KEY, revision, "trending", "week", mediaType],
@@ -325,7 +329,7 @@ export function useDiscoverTrending(mediaType: TrendingMediaType) {
 }
 
 export function useDiscoverDigitalReleases(region: string) {
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
   const revision = settings.data?.discover?.metadata_revision;
   const [today, setToday] = useState(() =>
     new Date().toISOString().slice(0, 10),
@@ -376,7 +380,7 @@ export function useDiscoverDigitalReleases(region: string) {
 }
 
 export function useDiscoverRecentEpisodes() {
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
   const revision = settings.data?.discover?.metadata_revision;
   const [today, setToday] = useState(() =>
     new Date().toISOString().slice(0, 10),
@@ -458,7 +462,7 @@ export interface SportsWantedEvent {
  * reason. Where it is off, the query never runs and the group never appears.
  */
 function useSportarrEnabled() {
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
   const general = settings.data?.general as
     | { use_sportarr?: boolean }
     | undefined;
@@ -474,7 +478,8 @@ function useSportarrEnabled() {
  * would drift from it. One row is asked for because only the total is wanted.
  */
 export function useSportsWantedCount() {
-  const sportarr = useSportarrEnabled();
+  const { can } = usePermissions();
+  const sportarr = useSportarrEnabled() && can("library.read");
   return useQuery({
     queryKey: [QueryKeys.Discover, "sports", QueryKeys.Wanted, "count"],
     queryFn: async () => {
@@ -491,8 +496,10 @@ export function useSportsWantedCount() {
 }
 
 export function useWantedPreview(limit: number) {
-  const settings = useSystemSettings();
-  const sportarr = useSportarrEnabled();
+  const { can } = usePermissions();
+  const canReadLibrary = can("library.read");
+  const settings = useUiSettings();
+  const sportarr = useSportarrEnabled() && canReadLibrary;
   const sports = useQuery({
     queryKey: [
       QueryKeys.Discover,
@@ -515,14 +522,14 @@ export function useWantedPreview(limit: number) {
   const series = useQuery({
     queryKey: [QueryKeys.Series, QueryKeys.Wanted, "preview", limit],
     queryFn: () => api.episodes.wanted({ start: 0, length: limit }, false),
-    enabled: settings.data?.general.use_sonarr ?? false,
+    enabled: canReadLibrary && (settings.data?.general?.use_sonarr ?? false),
     staleTime: 30_000,
     retry: false,
   });
   const movies = useQuery({
     queryKey: [QueryKeys.Movies, QueryKeys.Wanted, "preview", limit],
     queryFn: () => api.movies.wanted({ start: 0, length: limit }, false),
-    enabled: settings.data?.general.use_radarr ?? false,
+    enabled: canReadLibrary && (settings.data?.general?.use_radarr ?? false),
     staleTime: 30_000,
     retry: false,
   });

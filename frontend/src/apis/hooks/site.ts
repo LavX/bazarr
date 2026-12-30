@@ -1,9 +1,10 @@
 import { isArrMediaRouteEnabled, useArrInstances } from "./arrInstances";
 import { useSourceAvailability } from "./mediaSources";
-import { useSystemSettings, useSystemStatus } from "./system";
+import { usePermissions, useSession } from "./session";
+import { useSystemSettings, useSystemStatus, useUiSettings } from "./system";
 
 export function useEnabledStatus() {
-  const { data } = useSystemSettings();
+  const { data } = useUiSettings();
 
   return {
     sportarr: data?.general?.use_sportarr ?? false,
@@ -13,16 +14,30 @@ export function useEnabledStatus() {
 }
 
 export function useMediaNavigation() {
-  const { data: settings } = useSystemSettings();
-  const general = settings?.general;
+  const { can } = usePermissions();
+  const { data: uiSettings } = useUiSettings();
+  const { data: adminSettings } = useSystemSettings();
+  const general = uiSettings?.general;
+  const canReadLibrary = can("library.read");
+  const canReadInstances = can("admin");
   const { data: instances } = useArrInstances(
-    Boolean(
-      general?.use_sonarr || general?.use_radarr || general?.use_sportarr,
-    ),
+    canReadInstances &&
+      Boolean(
+        general?.use_sonarr || general?.use_radarr || general?.use_sportarr,
+      ),
   );
-  const sonarr = isArrMediaRouteEnabled("sonarr", settings, instances);
-  const radarr = isArrMediaRouteEnabled("radarr", settings, instances);
-  const sportarr = isArrMediaRouteEnabled("sportarr", settings, instances);
+  const routeSettings = canReadInstances
+    ? (adminSettings ?? uiSettings)
+    : uiSettings;
+  const sonarr = canReadInstances
+    ? isArrMediaRouteEnabled("sonarr", routeSettings, instances)
+    : Boolean(canReadLibrary && general?.use_sonarr);
+  const radarr = canReadInstances
+    ? isArrMediaRouteEnabled("radarr", routeSettings, instances)
+    : Boolean(canReadLibrary && general?.use_radarr);
+  const sportarr = canReadInstances
+    ? isArrMediaRouteEnabled("sportarr", routeSettings, instances)
+    : Boolean(canReadLibrary && general?.use_sportarr);
   const { availability } = useSourceAvailability();
   const series = sonarr || availability?.series.browsable === true;
   const movies = radarr || availability?.movie.browsable === true;
@@ -50,12 +65,12 @@ export function useMediaNavigation() {
 }
 
 export function useShowOnlyDesired() {
-  const { data } = useSystemSettings();
+  const { data } = useUiSettings();
   return data?.general?.embedded_subs_show_desired ?? false;
 }
 
 export function useInstanceName() {
-  const { data } = useSystemSettings();
+  const { data } = useUiSettings();
   return data?.general?.instance_name;
 }
 
@@ -68,8 +83,11 @@ export function useAppTitle() {
   // A config predating the empty-name coercion can still hold a blank string,
   // which "??" would let through as an empty title base.
   const name = useInstanceName()?.trim() || "Bazarr+";
+  const { data: session } = useSession();
+  const { can } = usePermissions();
   const { data: status } = useSystemStatus();
-  const version = status?.bazarr_version;
+  const version =
+    session?.version || (can("admin") ? status?.bazarr_version : undefined);
 
   if (!version || version === "unknown") {
     return name;

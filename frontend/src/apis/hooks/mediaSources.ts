@@ -24,6 +24,7 @@ import type {
 } from "@/apis/raw/mediaSources";
 import { useArrInstanceLabels } from "./arrInstances";
 import { refreshWhenJobFinishes } from "./jobWatch";
+import { usePermissions } from "./session";
 import { useSystemSettings } from "./system";
 
 export const mediaSourcesKey = [QueryKeys.System, "media-sources"] as const;
@@ -39,7 +40,11 @@ const mediaSourcesQuery = {
 };
 
 export function useMediaSources() {
-  return useQuery(mediaSourcesQuery);
+  const { can } = usePermissions();
+  return useQuery({
+    ...mediaSourcesQuery,
+    enabled: can("library.read"),
+  });
 }
 
 export function useServerSourceLibraryChoices(

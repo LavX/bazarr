@@ -38,7 +38,7 @@ import {
   Row,
   Table as TableInstance,
 } from "@tanstack/react-table";
-import { useSystemSettings } from "@/apis/hooks";
+import { useUiSettings } from "@/apis/hooks";
 import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action, GroupTable } from "@/components";
 import { AudioList, CombinedSubtitleBadge } from "@/components/bazarr";
@@ -944,7 +944,7 @@ function useSourceGroupTableState({
 }) {
   const onlyDesired = useShowOnlyDesired();
   const available = useSourceOwnerAvailable(group);
-  const { data: settings } = useSystemSettings();
+  const { data: settings } = useUiSettings();
   const localScore = settings?.general?.local_subtitle_score ?? 0;
   const itemIds = useMemo(() => items.map((item) => item.id), [items]);
 

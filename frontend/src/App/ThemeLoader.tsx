@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { MantineColorScheme, useMantineColorScheme } from "@mantine/core";
-import { useSystemSettings } from "@/apis/hooks";
+import { useUiSettings } from "@/apis/hooks";
 
 const ThemeProvider = () => {
   const [localScheme, setLocalScheme] = useState<MantineColorScheme | null>(
@@ -8,7 +8,7 @@ const ThemeProvider = () => {
   );
   const { setColorScheme } = useMantineColorScheme();
 
-  const settings = useSystemSettings();
+  const settings = useUiSettings();
 
   const settingsColorScheme = settings.data?.general
     ?.theme as MantineColorScheme;
