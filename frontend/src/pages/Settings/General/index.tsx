@@ -79,8 +79,8 @@ export const EgressProxyNotice: FunctionComponent<{
       mb="sm"
       data-testid="egress-proxy-active-notice"
     >
-      Outbound proxy routing is currently managed by {manager}. Manual proxy
-      settings below are overridden while it is active.
+      Outbound traffic routed via {manager}. Manual proxy settings below are
+      overridden while it is active.
     </Alert>
   );
 };

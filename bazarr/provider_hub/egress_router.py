@@ -31,6 +31,7 @@ import select
 import secrets
 import socket
 import socketserver
+import ssl
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Mapping
@@ -307,6 +308,73 @@ def _rule_matches(rule: _BypassRule, host: str, port: int | None) -> bool:
     return False
 
 
+def _has_ctl(text: str, *, allow_htab: bool = False) -> bool:
+    """Return True if ``text`` contains ASCII control characters (including CR/LF/DEL)."""
+    for ch in text:
+        code = ord(ch)
+        if code == 0x09 and allow_htab:
+            continue
+        if code < 0x20 or code == 0x7F:
+            return True
+    return False
+
+
+_HTTP_TOKEN_CHARS = frozenset(
+    "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+
+
+def _is_http_token(text: str) -> bool:
+    return bool(text) and all(ch in _HTTP_TOKEN_CHARS for ch in text)
+
+
+def _validate_request_and_headers(
+    method: str,
+    target: str,
+    version: str,
+    headers: list[tuple[str, str]],
+) -> bool:
+    if not _is_http_token(method):
+        return False
+    if not target or _has_ctl(target) or any(ch.isspace() for ch in target):
+        return False
+    if version not in ("HTTP/1.0", "HTTP/1.1"):
+        return False
+    for name, value in headers:
+        if not _is_http_token(name) or _has_ctl(value, allow_htab=True):
+            return False
+    return True
+
+
+def _hop_by_hop_names(headers: list[tuple[str, str]]) -> frozenset[str]:
+    """Return static + ``Connection``-nominated RFC 9110 hop-by-hop header names."""
+    names = set(_HOP_BY_HOP_HEADERS)
+    names.add("connection")
+    for name, value in headers:
+        if name.lower() == "connection":
+            for token in value.split(","):
+                tok = token.strip().lower()
+                if tok:
+                    names.add(tok)
+    return frozenset(names)
+
+
+def _connect_upstream(upstream: _UpstreamSpec, timeout: float) -> socket.socket:
+    """Open TCP (and TLS when ``upstream.scheme == 'https'``) to the upstream proxy."""
+    raw = socket.create_connection((upstream.host, upstream.port), timeout=timeout)
+    if upstream.scheme != "https":
+        return raw
+    try:
+        ctx = ssl.create_default_context()
+        return ctx.wrap_socket(raw, server_hostname=upstream.host)
+    except Exception:
+        try:
+            raw.close()
+        except OSError:
+            pass
+        raise
+
+
 def _parse_upstream(
     url: str | None,
     username: str | None = None,
@@ -314,6 +382,8 @@ def _parse_upstream(
 ) -> _UpstreamSpec | None:
     if not url or not isinstance(url, str) or not url.strip():
         return None
+    if _has_ctl(url):
+        raise ValueError("Upstream egress proxy URL contains control characters")
     parsed = urlsplit(url.strip())
     scheme = (parsed.scheme or "http").lower()
     if scheme not in ("http", "https"):
@@ -325,6 +395,8 @@ def _parse_upstream(
         raise ValueError("Upstream egress proxy port out of range")
     user = username if username is not None else parsed.username
     pwd = password if password is not None else parsed.password
+    if (user and _has_ctl(user)) or (pwd and _has_ctl(pwd)):
+        raise ValueError("Upstream egress proxy credentials contain control characters")
     auth_header: str | None = None
     if user or pwd:
         token = base64.b64encode(f"{user or ''}:{pwd or ''}".encode("utf-8")).decode(
@@ -561,11 +633,14 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
         raw_lines = head.split(b"\r\n")
         request_line = raw_lines[0].decode("latin-1", errors="replace")
         parts = request_line.split(" ")
-        if len(parts) < 3:
+        if len(parts) != 3:
             _send_simple_response(sock, 400, "Bad Request")
             return
         method, target, version = parts[0].upper(), parts[1], parts[2]
         headers = _parse_headers(raw_lines[1:])
+        if not _validate_request_and_headers(method, target, version, headers):
+            _send_simple_response(sock, 400, "Bad Request")
+            return
 
         auth_header = None
         for name, value in headers:
@@ -672,9 +747,7 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
             return
 
         try:
-            up_sock = socket.create_connection(
-                (upstream.host, upstream.port), timeout=timeout
-            )
+            up_sock = _connect_upstream(upstream, timeout)
         except OSError:
             if kill_switch:
                 router._on_upstream_failure()
@@ -876,9 +949,7 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
             return
 
         try:
-            up_sock = socket.create_connection(
-                (upstream.host, upstream.port), timeout=timeout
-            )
+            up_sock = _connect_upstream(upstream, timeout)
         except OSError:
             router._on_upstream_failure()
             if kill_switch:
@@ -908,10 +979,11 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
 
         try:
             out_lines = [f"{method} {target} {version}"]
+            hop_by_hop = _hop_by_hop_names(headers)
             has_host = False
             for name, value in headers:
                 low = name.lower()
-                if low in _HOP_BY_HOP_HEADERS or low == "connection":
+                if low in hop_by_hop:
                     continue
                 if low == "host":
                     has_host = True
@@ -973,10 +1045,11 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
             if parsed.query:
                 path = f"{path}?{parsed.query}"
             out_lines = [f"{method} {path} {version}"]
+            hop_by_hop = _hop_by_hop_names(headers)
             has_host = False
             for name, value in headers:
                 low = name.lower()
-                if low in _HOP_BY_HOP_HEADERS or low == "connection":
+                if low in hop_by_hop:
                     continue
                 if low == "host":
                     has_host = True

@@ -37,7 +37,7 @@ it("renders a generic coordination notice naming the active egress proxy plugin"
   );
   const notice = screen.getByTestId("egress-proxy-active-notice");
   expect(notice).toHaveTextContent(
-    "Outbound proxy routing is currently managed by Sample Tunnel Proxy.",
+    "Outbound traffic routed via Sample Tunnel Proxy.",
   );
   expect(notice).toHaveTextContent(
     "Manual proxy settings below are overridden while it is active.",

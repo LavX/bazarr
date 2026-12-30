@@ -679,3 +679,95 @@ def test_public_status_contains_no_tokens_or_secrets():
         assert router._core_password not in str(pub)
     finally:
         router.shutdown()
+
+
+def test_https_upstream_proxy_wraps_socket_with_tls():
+    import ssl
+    from unittest.mock import MagicMock
+
+    fake_raw = MagicMock(spec=socket.socket)
+    fake_tls = MagicMock(spec=socket.socket)
+    fake_ctx = MagicMock()
+    fake_ctx.wrap_socket.return_value = fake_tls
+
+    spec = egress_router._parse_upstream(
+        "https://proxy.example.net:8443", username="u", password="p"
+    )
+    assert spec is not None
+    assert spec.scheme == "https"
+    with (
+        patch.object(socket, "create_connection", return_value=fake_raw) as mock_conn,
+        patch.object(ssl, "create_default_context", return_value=fake_ctx),
+    ):
+        wrapped = egress_router._connect_upstream(spec, 5.0)
+        assert wrapped is fake_tls
+        mock_conn.assert_called_once_with(("proxy.example.net", 8443), timeout=5.0)
+        fake_ctx.wrap_socket.assert_called_once_with(
+            fake_raw, server_hostname="proxy.example.net"
+        )
+
+
+def test_http_ctl_rejection_and_connection_nominated_hop_by_hop_stripping():
+    seen_headers: list[dict[str, str]] = []
+
+    class _RecordingUpstream(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen_headers.append({k.lower(): v for k, v in self.headers.items()})
+            body = b"ok"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RecordingUpstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    router = EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            EgressRoute(
+                plugin_id="sample_vpn",
+                mode=MODE_EXTERNAL_PROXY,
+                upstream_proxy_url=f"http://127.0.0.1:{upstream.server_port}",
+                kill_switch=True,
+            )
+        )
+        assert router.port is not None
+        auth = base64.b64encode(f"core:{router._core_password}".encode()).decode(
+            "ascii"
+        )
+
+        # 1. Control char in header value is rejected with 400 Bad Request
+        with socket.create_connection(("127.0.0.1", router.port), timeout=5.0) as s:
+            raw_bad = (
+                f"GET http://1.1.1.1/test HTTP/1.1\r\n"
+                f"Host: 1.1.1.1\r\n"
+                f"Proxy-Authorization: Basic {auth}\r\n"
+                f"X-Evil: bad\x0bval\r\n\r\n"
+            ).encode("latin-1")
+            s.sendall(raw_bad)
+            resp_bad = s.recv(4096)
+        assert resp_bad.startswith(b"HTTP/1.1 400")
+
+        # 2. Custom hop-by-hop header nominated in Connection is stripped
+        with socket.create_connection(("127.0.0.1", router.port), timeout=5.0) as s:
+            raw_ok = (
+                f"GET http://1.1.1.1/test HTTP/1.1\r\n"
+                f"Host: 1.1.1.1\r\n"
+                f"Proxy-Authorization: Basic {auth}\r\n"
+                f"Connection: keep-alive, X-Custom-Hop\r\n"
+                f"X-Custom-Hop: secret-hop-val\r\n"
+                f"X-Forward-Me: keep-val\r\n\r\n"
+            ).encode("latin-1")
+            s.sendall(raw_ok)
+            resp_ok = s.recv(4096)
+        assert b" 200 " in resp_ok.split(b"\r\n", 1)[0]
+        assert len(seen_headers) == 1
+        assert "x-custom-hop" not in seen_headers[0]
+        assert seen_headers[0].get("x-forward-me") == "keep-val"
+    finally:
+        router.shutdown()
+        upstream.shutdown()
+        upstream.server_close()
