@@ -2603,6 +2603,16 @@ class WorkerPool:
             self._preflight_request(entry, slot)
             yield slot.session
         except BaseException as caught:
+            with self._cond:
+                reason = slot.kill_reason
+            if (
+                reason is not None
+                and isinstance(caught, Exception)
+                and not isinstance(caught, PoolError)
+            ):
+                killed = WorkerKilled(reason[1], code=reason[0])
+                error = killed
+                raise killed from caught
             error = caught
             raise
         finally:
@@ -2682,7 +2692,17 @@ class WorkerPool:
             self._sample(slot)
             problem = self._memory_problem(slot, definition.memory_limit())
             if problem is not None:
-                slot.kill_reason = problem
+                killed = False
+                reason_text = ""
+                with self._cond:
+                    if slot.kill_reason is None:
+                        slot.kill_reason = problem
+                        killed = True
+                    reason_text = slot.kill_reason[1]
+                if killed:
+                    logger.warning(
+                        "%s: stopping worker: %s", slot.definition.key, reason_text
+                    )
                 refused = WorkerKilled(problem[1], code=problem[0])
                 refused.before_send = True
                 raise refused
@@ -3076,7 +3096,16 @@ class WorkerPool:
         if entry is not None:
             self._kill_current(entry, slot, problem)
         else:
-            slot.kill_reason = problem
+            killed = False
+            with self._cond:
+                if slot.kill_reason is None:
+                    slot.kill_reason = problem
+                    killed = True
+                reason_text = slot.kill_reason[1]
+            if killed:
+                logger.warning(
+                    "%s: stopping worker: %s", slot.definition.key, reason_text
+                )
             self._terminate_now(slot)
 
     def _sweep_current(self, entry, slot, now):
@@ -3129,20 +3158,39 @@ class WorkerPool:
         self._sample_if_due(slot, now, budget)
         problem = self._memory_problem(slot, slot.definition.memory_limit())
         if problem is not None:
-            slot.kill_reason = (problem[0], "retiring worker: " + problem[1])
+            reason = (problem[0], "retiring worker: " + problem[1])
+            killed = False
+            reason_text = ""
             with self._cond:
                 if slot in entry.retiring:
+                    if slot.kill_reason is None:
+                        slot.kill_reason = reason
+                        killed = True
+                    reason_text = slot.kill_reason[1]
                     entry.retiring.remove(slot)
-                self._queue_close(slot, None, "kill")
+                    self._queue_close(slot, None, "kill")
+            if killed:
+                logger.warning(
+                    "%s: stopping worker: %s", slot.definition.key, reason_text
+                )
             return
         # A draining worker still writes: its own folders, as its own settings named them.
         problem = self._slot_budget_problem(slot, now, budget)
         if problem is not None:
-            slot.kill_reason = problem
+            killed = False
+            reason_text = ""
             with self._cond:
                 if slot in entry.retiring:
+                    if slot.kill_reason is None:
+                        slot.kill_reason = problem
+                        killed = True
+                    reason_text = slot.kill_reason[1]
                     entry.retiring.remove(slot)
                     self._queue_close(slot, None, "kill")
+            if killed:
+                logger.warning(
+                    "%s: stopping worker: %s", slot.definition.key, reason_text
+                )
             return
         with self._cond:
             if slot in entry.retiring and not slot.busy():
@@ -3155,13 +3203,18 @@ class WorkerPool:
         budget = self._new_budget()
         self._sample_if_due(slot, now, budget)
         problem = self._memory_problem(slot, slot.definition.memory_limit())
-        if problem is not None:
-            slot.kill_reason = problem
-        else:
+        if problem is None:
             problem = self._slot_budget_problem(slot, now, budget)
             if problem is None:
                 return
-            slot.kill_reason = problem
+        killed = False
+        with self._cond:
+            if slot.kill_reason is None:
+                slot.kill_reason = problem
+                killed = True
+            reason_text = slot.kill_reason[1]
+        if killed:
+            logger.warning("%s: stopping worker: %s", slot.definition.key, reason_text)
         self._terminate_now(slot)
 
     def _new_budget(self) -> SampleBudget:
@@ -3632,8 +3685,10 @@ class WorkerPool:
             if problem is not None and slot.kill_reason is None:
                 slot.kill_reason = problem
                 over = True
+                reason_text = problem[1]
             else:
                 over = False
+                reason_text = None
             session = slot.session
             if entry.slot is slot and entry.state == WorkerState.READY:
                 if over and session.alive and not slot.busy():
@@ -3652,6 +3707,7 @@ class WorkerPool:
                 entry.retiring.remove(slot)
                 self._queue_close(slot, None, "reap")
         if over:
+            logger.warning("%s: stopping worker: %s", slot.definition.key, reason_text)
             self._terminate_now(slot)
         self._flush()
 
@@ -3797,6 +3853,7 @@ class WorkerPool:
             raise refused
 
     def _kill_current(self, entry, slot, problem, requested=False):
+        killed = False
         with self._cond:
             # The decision was taken outside the lock; the worker may have been
             # retired, replaced or torn down since. Only a slot the pool still
@@ -3805,6 +3862,8 @@ class WorkerPool:
                 return
             if slot.kill_reason is None:
                 slot.kill_reason = problem
+                killed = True
+            reason_text = slot.kill_reason[1]
             slot.killed_busy = slot.busy()
             if slot in entry.retiring:
                 entry.retiring.remove(slot)
@@ -3818,6 +3877,8 @@ class WorkerPool:
                     self._begin_stop(entry, problem[1])
                     # _begin_stop queued a polite stop; a policy kill must not wait for one.
                     self._upgrade_close(slot)
+        if killed:
+            logger.warning("%s: stopping worker: %s", slot.definition.key, reason_text)
         self._terminate_now(slot)
         self._flush()
 
