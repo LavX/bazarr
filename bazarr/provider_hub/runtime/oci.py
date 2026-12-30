@@ -39,12 +39,14 @@ at boot, ``remove_plugin`` is the call an uninstall makes.
 from __future__ import annotations
 
 import errno
+import io
 import logging
 import os
 import re
 import secrets
 import socket
 import stat
+import tarfile
 import threading
 import time
 
@@ -59,16 +61,32 @@ from ..plugin_manifest import (
     PluginManifest,
 )
 from ..service_spec import (
+    DENIED_ENV_KEYS,
+    DENIED_ENV_PREFIXES,
+    EGRESS_ROUTING_INHERIT,
+    EGRESS_ROUTING_MODES,
     GPU_PROFILE_CUDA,
     GPU_PROFILE_VULKAN,
+    HEALTH_MODES,
+    HEALTH_MODE_HTTP_PYTHON,
+    HEALTH_MODE_IMAGE_DEFAULT,
+    LIFECYCLES,
+    LIFECYCLE_ON_DEMAND,
+    NETWORK_PROFILES,
+    NETWORK_PROFILE_NONE,
+    NETWORK_PROFILE_VPN_TUNNEL,
     ROUTE_PROFILE_AI_HARNESS,
     ROUTE_PROFILE_FLARESOLVERR,
+    SECRET_FILE_RE,
     ServiceSpec,
     is_allowed_cache_volume_target,
+    is_allowed_state_volume_target,
     parse_service_spec,
 )
 from .docker_api import (
     ALLOWED_GPU_DEVICES,
+    ALLOWED_TUN_DEVICE,
+    ALLOWED_VPN_CAP,
     DockerApiError,
     DockerCancelled,
     DockerClient,
@@ -79,6 +97,7 @@ from .docker_api import (
     is_allowed_gpu_device,
     is_valid_cache_volume_mount,
     is_valid_gpu_group_add,
+    is_valid_state_volume_mount,
 )
 from .errors import RequestError, SessionClosed
 from .frames import Codes
@@ -106,14 +125,17 @@ __all__ = [
     "ROLE_CACHE",
     "ROLE_DAEMON",
     "ROLE_LABEL",
+    "ROLE_STATE",
     "audit_network_members",
     "build_declarative_container_spec",
+    "build_secret_files_tar",
     "cache_volume_name",
     "check_create_warnings",
     "cleanup_orphans",
     "check_daemon_host",
     "container_config",
     "container_name",
+    "egress_network_name",
     "ensure_private_network",
     "flaresolverr_spec",
     "load_owner_id",
@@ -126,6 +148,7 @@ __all__ = [
     "remove_plugin",
     "remove_private_network",
     "remove_stale_container",
+    "state_volume_name",
     "whisper_gpu_cuda_spec",
     "whisper_gpu_vulkan_spec",
 ]
@@ -152,6 +175,7 @@ ROLE_LABEL = "bazarr-plus.role"
 CREATOR_LABEL = "bazarr-plus.creator"
 ROLE_DAEMON = "daemon"
 ROLE_CACHE = "cache"
+ROLE_STATE = "state"
 # The name a daemon answers to on its private network, besides its container name.
 DAEMON_ALIAS = "daemon"
 
@@ -302,6 +326,56 @@ def network_name(owner_id: str, plugin_id: str) -> str:
 def cache_volume_name(owner_id: str, plugin_id: str) -> str:
     """The persistent Bazarr-managed cache volume for one plugin's managed containers."""
     return f"bazarr-plus-{owner_id[:8]}-{plugin_id}-cache"
+
+
+def state_volume_name(owner_id: str, plugin_id: str) -> str:
+    """The persistent Bazarr-managed state volume mounted at ``/data``."""
+    return f"bazarr-plus-{owner_id[:8]}-{plugin_id}-state"
+
+
+def egress_network_name(owner_id: str) -> str:
+    """Shared Internal:true Docker network isolating companion containers behind the egress front."""
+    return f"bazarr-plus-{owner_id[:8]}-egress-net"
+
+
+def build_secret_files_tar(
+    secret_files: Mapping[str, bytes | str],
+    allowlist: Sequence[str],
+) -> bytes:
+    """Build an in-memory POSIX tar archive rooted at ``/data`` with 0600 files under ``secrets/``."""
+    allowed = set(allowlist)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as archive:
+        dir_info = tarfile.TarInfo(name="secrets")
+        dir_info.type = tarfile.DIRTYPE
+        dir_info.mode = 0o700
+        dir_info.uid = 0
+        dir_info.gid = 0
+        dir_info.mtime = 0
+        archive.addfile(dir_info)
+        for path, raw_content in sorted(secret_files.items()):
+            if (
+                not isinstance(path, str)
+                or path not in allowed
+                or SECRET_FILE_RE.fullmatch(path) is None
+            ):
+                raise OciError(
+                    f"secret file path {path!r} is not in service_spec.secret_file_allowlist"
+                )
+            data = (
+                raw_content.encode("utf-8")
+                if isinstance(raw_content, str)
+                else bytes(raw_content)
+            )
+            rel_name = path.removeprefix("/data/")
+            info = tarfile.TarInfo(name=rel_name)
+            info.size = len(data)
+            info.mode = 0o600
+            info.uid = 0
+            info.gid = 0
+            info.mtime = 0
+            archive.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def _resolve_gpu_devices(
@@ -467,8 +541,25 @@ class ContainerSpec:
     nvidia_gpu: bool = False
     # Optional Bazarr-managed named cache volume mount target (e.g. HuggingFace cache).
     cache_volume_target: str | None = None
+    # Optional Bazarr-managed named persistent state volume mount target (strictly '/data').
+    state_volume_target: str | None = None
     # Optional CPU cap in units of 1e-9 CPUs (Docker ``NanoCpus``). None leaves the CPU share unset.
     nano_cpus: int | None = None
+    # Closed-enum network profile ('none' or 'vpn_tunnel' granting NET_ADMIN + /dev/net/tun).
+    network_profile: str = NETWORK_PROFILE_NONE
+    # Lifecycle policy ('on_demand' or 'persistent' with no idle shutdown).
+    lifecycle: str = LIFECYCLE_ON_DEMAND
+    # Health probe mode ('http_python' or 'image_default' keeping image built-in HEALTHCHECK).
+    health_mode: str = HEALTH_MODE_HTTP_PYTHON
+    # Optional secondary control port inside the container (e.g. 8000 alongside proxy port 8888).
+    control_port: int | None = None
+    # Companion egress isolation policy ('inherit' or 'bypass').
+    egress_routing: str = EGRESS_ROUTING_INHERIT
+    # Allowlisted runtime env override keys and secret file paths under /data/secrets/.
+    runtime_env_allowlist: tuple[str, ...] = ()
+    secret_file_allowlist: tuple[str, ...] = ()
+    # In-memory secret file payloads uploaded via PUT /containers/{id}/archive before start (never in Env).
+    secret_files: Mapping[str, bytes | str] = field(default_factory=dict)
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -527,10 +618,28 @@ class ContainerSpec:
         ):
             raise ValueError("timeouts are out of range")
         for device in self.devices:
-            if not is_allowed_gpu_device(device):
-                raise ValueError(f"device {device!r} is not an allowlisted GPU device")
+            if not is_allowed_gpu_device(device) and not (
+                self.network_profile == NETWORK_PROFILE_VPN_TUNNEL
+                and device == ALLOWED_TUN_DEVICE
+            ):
+                raise ValueError(f"device {device!r} is not an allowlisted device")
         if not isinstance(self.nvidia_gpu, bool):
             raise ValueError("nvidia_gpu must be a bool")
+        if self.network_profile not in NETWORK_PROFILES:
+            raise ValueError("network_profile must be 'none' or 'vpn_tunnel'")
+        if self.lifecycle not in LIFECYCLES:
+            raise ValueError("lifecycle must be 'on_demand' or 'persistent'")
+        if self.health_mode not in HEALTH_MODES:
+            raise ValueError("health_mode must be 'http_python' or 'image_default'")
+        if self.egress_routing not in EGRESS_ROUTING_MODES:
+            raise ValueError("egress_routing must be 'inherit' or 'bypass'")
+        if self.control_port is not None and (
+            isinstance(self.control_port, bool)
+            or not isinstance(self.control_port, int)
+            or not 1 <= self.control_port <= 65535
+            or self.control_port == self.port
+        ):
+            raise ValueError("control_port must be a TCP port different from port")
         if self.cache_volume_target is not None and (
             not isinstance(self.cache_volume_target, str)
             or not is_allowed_cache_volume_target(self.cache_volume_target)
@@ -538,6 +647,25 @@ class ContainerSpec:
             raise ValueError(
                 f"cache_volume_target {self.cache_volume_target!r} is not an allowlisted cache mount target"
             )
+        if self.state_volume_target is not None and not is_allowed_state_volume_target(
+            self.state_volume_target
+        ):
+            raise ValueError(
+                f"state_volume_target {self.state_volume_target!r} is not an allowlisted state mount target"
+            )
+        if self.secret_files:
+            if self.state_volume_target != "/data":
+                raise ValueError("secret_files require state_volume_target '/data'")
+            allowed_sf = set(self.secret_file_allowlist)
+            for spath in self.secret_files:
+                if (
+                    not isinstance(spath, str)
+                    or spath not in allowed_sf
+                    or SECRET_FILE_RE.fullmatch(spath) is None
+                ):
+                    raise ValueError(
+                        f"secret file {spath!r} is not in secret_file_allowlist"
+                    )
         if self.nano_cpus is not None and (
             isinstance(self.nano_cpus, bool)
             or not isinstance(self.nano_cpus, int)
@@ -754,47 +882,87 @@ def build_declarative_container_spec(
     image: str,
     index_digest: str,
     service_spec: ServiceSpec | Mapping[str, Any],
+    *,
+    runtime_env: Mapping[str, str] | None = None,
+    secret_files: Mapping[str, bytes | str] | None = None,
 ) -> ContainerSpec:
     """The container spec for an ``(oci, daemon)`` service that declares ``service_spec`` in its manifest.
 
     Nothing here looks at the plugin id. Every value comes from the allowlisted spec, and what reaches the
     Docker host beyond plain limits is derived from closed enums only: ``gpu_profile`` ``cuda`` adds the
     NVIDIA device request, ``vulkan`` adds ``/dev/dri`` (resolved to render nodes, with their supplementary
-    groups, when the container is created), ``none`` adds neither. ``route_profile`` ``flaresolverr`` forces
-    ``LOG_LEVEL=warning`` after the manifest's env, because that route serves a browser that logs cookies at
-    info. ``route_profile`` ``ai_harness`` defaults ``HARNESS_HOST=0.0.0.0`` when not explicitly set so
-    managed containers on the private Docker bridge remain reachable through ``FrontRuntime``. The health
-    check is always the host's loopback probe.
+    groups, when the container is created), ``network_profile`` ``vpn_tunnel`` adds ``NET_ADMIN`` and
+    ``/dev/net/tun`` (``rw``) while preserving ``CapDrop: ["ALL"]``, ``no-new-privileges``, and
+    ``Privileged: False``. ``runtime_env`` overrides are checked strictly against ``runtime_env_allowlist``
+    and ``secret_files`` against ``secret_file_allowlist``.
     """
     spec = parse_service_spec(service_spec)
     env = spec.env_map
+    if runtime_env:
+        allowed_env = set(spec.runtime_env_allowlist)
+        for key, value in runtime_env.items():
+            if (
+                not isinstance(key, str)
+                or key not in allowed_env
+                or key in DENIED_ENV_KEYS
+                or key.startswith(DENIED_ENV_PREFIXES)
+            ):
+                raise ValueError(
+                    f"runtime env key {key!r} is not in service_spec.runtime_env_allowlist"
+                )
+            if (
+                not isinstance(value, str)
+                or "\x00" in value
+                or "\n" in value
+                or "\r" in value
+            ):
+                raise ValueError(f"runtime env value for {key!r} is invalid")
+            env[key] = value
     if spec.route_profile == ROUTE_PROFILE_FLARESOLVERR:
         env["LOG_LEVEL"] = "warning"
     elif spec.route_profile == ROUTE_PROFILE_AI_HARNESS:
         env.setdefault("HARNESS_HOST", "0.0.0.0")
-    devices: tuple[str, ...] = (
-        ("/dev/dri",) if spec.gpu_profile == GPU_PROFILE_VULKAN else ()
+    devices_list: list[str] = []
+    if spec.gpu_profile == GPU_PROFILE_VULKAN:
+        devices_list.append("/dev/dri")
+    if spec.network_profile == NETWORK_PROFILE_VPN_TUNNEL:
+        devices_list.append(ALLOWED_TUN_DEVICE)
+    health_spec = (
+        None
+        if spec.health_mode == HEALTH_MODE_IMAGE_DEFAULT
+        else _health_probe(
+            spec.port,
+            spec.health_path or "/health",
+            spec.health_start_period_seconds,
+        )
     )
     return ContainerSpec(
         plugin_id=plugin_id,
         image=image,
         index_digest=index_digest,
         port=spec.port,
+        control_port=spec.control_port,
         env=env,
         memory_bytes=spec.memory_mb * MIB,
         pids_limit=spec.pids_limit,
         shm_bytes=spec.shm_mb * MIB,
         read_only_rootfs=spec.read_only_rootfs,
         tmpfs=tuple((path, mib * MIB) for path, mib in spec.tmpfs),
-        health=_health_probe(
-            spec.port, spec.health_path, spec.health_start_period_seconds
-        ),
+        health=health_spec,
+        health_mode=spec.health_mode,
         start_timeout=float(spec.startup_timeout_seconds),
         pull_deadline=float(spec.pull_deadline_seconds),
         pull_idle_timeout=float(spec.pull_idle_timeout_seconds),
-        devices=devices,
+        devices=tuple(devices_list),
         nvidia_gpu=spec.gpu_profile == GPU_PROFILE_CUDA,
+        network_profile=spec.network_profile,
+        lifecycle=spec.lifecycle,
+        egress_routing=spec.egress_routing,
         cache_volume_target=spec.cache_volume,
+        state_volume_target=spec.state_volume,
+        runtime_env_allowlist=spec.runtime_env_allowlist,
+        secret_file_allowlist=spec.secret_file_allowlist,
+        secret_files=dict(secret_files or {}),
         nano_cpus=(
             int(round(spec.cpus * NANO_CPUS_PER_CPU)) if spec.cpus is not None else None
         ),
@@ -860,11 +1028,15 @@ def container_config(
     }
     host["Tmpfs"].update(dict(extra_tmpfs or {}))
     raw_devices: Any = getattr(spec, "devices", ()) or ()
-    spec_devices: tuple[str, ...] = (
-        _resolve_gpu_devices(tuple(str(dev) for dev in raw_devices))
-        if raw_devices
-        else ()
+    gpu_raw = tuple(str(dev) for dev in raw_devices if str(dev) != ALLOWED_TUN_DEVICE)
+    has_tun = ALLOWED_TUN_DEVICE in raw_devices or (
+        getattr(spec, "network_profile", NETWORK_PROFILE_NONE)
+        == NETWORK_PROFILE_VPN_TUNNEL
     )
+    spec_gpu_devices: tuple[str, ...] = _resolve_gpu_devices(gpu_raw) if gpu_raw else ()
+    spec_devices: list[str] = list(spec_gpu_devices)
+    if has_tun and ALLOWED_TUN_DEVICE not in spec_devices:
+        spec_devices.append(ALLOWED_TUN_DEVICE)
     if spec_devices:
         host["Devices"] = [
             {
@@ -874,17 +1046,24 @@ def container_config(
             }
             for dev in spec_devices
         ]
-        gids = _gpu_supplementary_gids(spec_devices)
-        if gids:
-            host["GroupAdd"] = list(gids)
+        if spec_gpu_devices:
+            gids = _gpu_supplementary_gids(spec_gpu_devices)
+            if gids:
+                host["GroupAdd"] = list(gids)
+    if (
+        getattr(spec, "network_profile", NETWORK_PROFILE_NONE)
+        == NETWORK_PROFILE_VPN_TUNNEL
+    ):
+        host["CapAdd"] = [ALLOWED_VPN_CAP]
     if bool(getattr(spec, "nvidia_gpu", False)):
         host["DeviceRequests"] = [dict(_NVIDIA_GPU_DEVICE_REQUEST)]
     nano_cpus = getattr(spec, "nano_cpus", None)
     if nano_cpus:
         host["NanoCpus"] = int(nano_cpus)
+    mounts_list: list[dict[str, Any]] = []
     cache_target = getattr(spec, "cache_volume_target", None)
     if cache_target:
-        host["Mounts"] = [
+        mounts_list.append(
             {
                 "Type": "volume",
                 "Source": cache_volume_name(owner_id, spec.plugin_id),
@@ -894,7 +1073,22 @@ def container_config(
                     "Labels": _labels(owner_id, spec.plugin_id, ROLE_CACHE, creator),
                 },
             }
-        ]
+        )
+    state_target = getattr(spec, "state_volume_target", None)
+    if state_target:
+        mounts_list.append(
+            {
+                "Type": "volume",
+                "Source": state_volume_name(owner_id, spec.plugin_id),
+                "Target": str(state_target),
+                "ReadOnly": False,
+                "VolumeOptions": {
+                    "Labels": _labels(owner_id, spec.plugin_id, ROLE_STATE, creator),
+                },
+            }
+        )
+    if mounts_list:
+        host["Mounts"] = mounts_list
     body: dict[str, Any] = {
         "Image": spec.reference,
         "Env": [f"{key}={value}" for key, value in sorted(dict(spec.env).items())],
@@ -1474,6 +1668,7 @@ class OciDaemonRuntime:
             self._remove_stale()
             self._create()
             self._audit_container()
+            self._upload_secret_files()
             self._check_cancelled()
             client.start_container(self._container_id)
             return self._wait_ready()
@@ -1563,6 +1758,16 @@ class OciDaemonRuntime:
         self._container_id = identity
         if check_create_warnings(warnings):
             self._swap_unlimited = True
+
+    def _upload_secret_files(self) -> None:
+        if not self.spec.secret_files or not self._container_id:
+            return
+        tar_bytes = build_secret_files_tar(
+            self.spec.secret_files, self.spec.secret_file_allowlist
+        )
+        self._client.put_container_archive(
+            self._container_id, path="/data", tar_bytes=tar_bytes
+        )
 
     def _audit_container(self) -> None:
         info = self._client.inspect_container(self._container_id)
@@ -1976,7 +2181,6 @@ def _audit(
         return "it is privileged"
     for key in (
         "Binds",
-        "CapAdd",
         "VolumesFrom",
         "Links",
         "ExtraHosts",
@@ -1986,10 +2190,23 @@ def _audit(
     ):
         if host.get(key):
             return "it sets " + key
+    is_vpn_tunnel = (
+        getattr(spec, "network_profile", NETWORK_PROFILE_NONE)
+        == NETWORK_PROFILE_VPN_TUNNEL
+    )
+    actual_cap_add = host.get("CapAdd") or []
+    if is_vpn_tunnel:
+        if actual_cap_add != [ALLOWED_VPN_CAP]:
+            return "its VPN tunnel capabilities differ"
+    elif actual_cap_add:
+        return "it sets CapAdd"
     if host.get("Runtime") not in (None, "", "runc"):
         return "it sets Runtime"
     raw_expected_devices: Any = getattr(spec, "devices", ()) or ()
-    expected_devices: tuple[str, ...] = tuple(str(dev) for dev in raw_expected_devices)
+    expected_devices_list = [str(dev) for dev in raw_expected_devices]
+    if is_vpn_tunnel and ALLOWED_TUN_DEVICE not in expected_devices_list:
+        expected_devices_list.append(ALLOWED_TUN_DEVICE)
+    expected_devices: tuple[str, ...] = tuple(expected_devices_list)
     actual_devices = host.get("Devices") or []
     actual_groups = host.get("GroupAdd") or []
     if not expected_devices:
@@ -1999,7 +2216,7 @@ def _audit(
             return "it sets GroupAdd"
     else:
         if not isinstance(actual_devices, list) or not actual_devices:
-            return "its GPU devices differ"
+            return "its devices differ"
         seen_devices: set[str] = set()
         for entry in actual_devices:
             if (
@@ -2019,16 +2236,15 @@ def _audit(
                 "/dev/dri" in expected_devices
                 and _RENDER_NODE_PATH_RE.fullmatch(host_path) is not None
             )
-            if (
-                host_path != container_path
-                or not is_allowed_gpu_device(host_path)
-                or not allowed_by_spec
-            ):
+            valid_dev = is_allowed_gpu_device(host_path) or (
+                is_vpn_tunnel and host_path == ALLOWED_TUN_DEVICE
+            )
+            if host_path != container_path or not valid_dev or not allowed_by_spec:
                 return "it sets unexpected Devices"
             seen_devices.add(host_path)
         if expected_devices_resolved is not None:
             if seen_devices != set(expected_devices_resolved):
-                return "its GPU devices differ"
+                return "its devices differ"
         else:
             for req_dev in expected_devices:
                 if req_dev == "/dev/dri":
@@ -2037,8 +2253,11 @@ def _audit(
                     ):
                         return "its GPU devices differ"
                 elif req_dev not in seen_devices:
-                    return "its GPU devices differ"
-        if actual_groups and not is_valid_gpu_group_add(actual_groups):
+                    return "its devices differ"
+        has_gpu_expected = any(is_allowed_gpu_device(d) for d in expected_devices)
+        if actual_groups and (
+            not has_gpu_expected or not is_valid_gpu_group_add(actual_groups)
+        ):
             return "it sets GroupAdd"
         if expected_group_add is not None and list(actual_groups) != list(
             expected_group_add
@@ -2111,10 +2330,15 @@ def _audit(
     expected_cache_vol = (
         cache_volume_name(owner_id, spec.plugin_id) if expected_cache_target else None
     )
+    expected_state_target = getattr(spec, "state_volume_target", None)
+    expected_state_vol = (
+        state_volume_name(owner_id, spec.plugin_id) if expected_state_target else None
+    )
     host_mounts = host.get("Mounts") or []
     if not isinstance(host_mounts, list):
         return "it mounts something from the host"
     cache_volume_count = 0
+    state_volume_count = 0
     for mount in host_mounts:
         if not isinstance(mount, Mapping):
             return "it mounts something from the host"
@@ -2130,9 +2354,20 @@ def _audit(
         ):
             cache_volume_count += 1
             continue
+        if (
+            mount_type == "volume"
+            and expected_state_target is not None
+            and is_valid_state_volume_mount(mount, strict_keys=False)
+            and mount.get("Source") == expected_state_vol
+            and mount.get("Target") == expected_state_target
+        ):
+            state_volume_count += 1
+            continue
         return "it mounts something from the host"
     if expected_cache_target is not None and cache_volume_count != 1:
         return "its cache volume differs"
+    if expected_state_target is not None and state_volume_count != 1:
+        return "its state volume differs"
     for mount in info.get("Mounts") or ():
         if not isinstance(mount, Mapping) or mount.get("Type") not in (
             "tmpfs",
@@ -2146,6 +2381,13 @@ def _audit(
             and mount.get("Name") != expected_cache_vol
         ):
             return "its cache volume differs"
+        if (
+            mount.get("Type") == "volume"
+            and expected_state_target is not None
+            and mount.get("Destination") == expected_state_target
+            and mount.get("Name") != expected_state_vol
+        ):
+            return "its state volume differs"
     return None
 
 
@@ -2254,32 +2496,37 @@ def _remove_managed(
                 # A network something else is still attached to stays; that is not ours to force.
                 errors.append("removing a network failed: " + error.message[:100])
         if remove_volumes and plugin_id is not None:
-            vol_name = cache_volume_name(owner_id, plugin_id)
-            vol: dict[str, Any] | None = None
-            try:
-                vol = client.inspect_volume(vol_name)
-            except DockerNotFound:
-                vol = None
-            except DockerApiError as error:
-                if error.status != 403:
-                    errors.append("checking a volume failed: " + error.message[:100])
-                else:
-                    logger.debug(
-                        "%s: skipping cache volume cleanup (daemon denied volume inspect)",
-                        plugin_id,
-                    )
-            if vol is not None:
-                vol_labels = vol.get("Labels") or {}
-                if _ours(vol_labels, owner_id, plugin_id) and not _creator_elsewhere(
-                    client, vol_labels, self_id
-                ):
-                    try:
-                        client.remove_volume(vol_name)
-                        volumes += 1
-                    except DockerApiError as error:
+            for vol_name in (
+                cache_volume_name(owner_id, plugin_id),
+                state_volume_name(owner_id, plugin_id),
+            ):
+                vol: dict[str, Any] | None = None
+                try:
+                    vol = client.inspect_volume(vol_name)
+                except DockerNotFound:
+                    vol = None
+                except DockerApiError as error:
+                    if error.status != 403:
                         errors.append(
-                            "removing a volume failed: " + error.message[:100]
+                            "checking a volume failed: " + error.message[:100]
                         )
+                    else:
+                        logger.debug(
+                            "%s: skipping volume cleanup (daemon denied volume inspect)",
+                            plugin_id,
+                        )
+                if vol is not None:
+                    vol_labels = vol.get("Labels") or {}
+                    if _ours(
+                        vol_labels, owner_id, plugin_id
+                    ) and not _creator_elsewhere(client, vol_labels, self_id):
+                        try:
+                            client.remove_volume(vol_name)
+                            volumes += 1
+                        except DockerApiError as error:
+                            errors.append(
+                                "removing a volume failed: " + error.message[:100]
+                            )
     except DockerApiError as error:
         errors.append("the Docker daemon cannot be used: " + error.message[:100])
     return CleanupReport(containers, networks, tuple(errors), volumes=volumes)

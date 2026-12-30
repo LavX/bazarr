@@ -173,6 +173,8 @@ class FrontSpec:
     start_timeout: float = 60.0
     stop_timeout: int = 5
     route_profile: str = front_server.ROUTE_PROFILE_FLARESOLVERR
+    control_port: int | None = None
+    egress_proxy_url: str | None = None
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -183,6 +185,12 @@ class FrontSpec:
             or not 1 <= self.upstream_port <= 65535
         ):
             raise ValueError("upstream_port must be a TCP port")
+        if self.control_port is not None and (
+            isinstance(self.control_port, bool)
+            or not isinstance(self.control_port, int)
+            or not 1 <= self.control_port <= 65535
+        ):
+            raise ValueError("control_port must be a TCP port")
         if not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", str(self.upstream_host)
         ):
@@ -207,6 +215,7 @@ class FrontSpec:
             front_server.ROUTE_PROFILE_FLARESOLVERR,
             front_server.ROUTE_PROFILE_AI_HARNESS,
             front_server.ROUTE_PROFILE_WHISPER_GPU,
+            front_server.ROUTE_PROFILE_EGRESS_PROXY,
         ):
             raise ValueError("route_profile is invalid")
 
@@ -726,6 +735,10 @@ class FrontRuntime:
         }
         if spec.route_profile != front_server.ROUTE_PROFILE_FLARESOLVERR:
             env[front_server.ENV_ROUTE_PROFILE] = spec.route_profile
+        if spec.control_port is not None:
+            env[front_server.ENV_CONTROL_PORT] = str(spec.control_port)
+        if spec.egress_proxy_url:
+            env[front_server.ENV_EGRESS_PROXY_URL] = spec.egress_proxy_url
         resolved = _FrontContainer(
             plugin_id=spec.plugin_id,
             reference=self._image_id or "",

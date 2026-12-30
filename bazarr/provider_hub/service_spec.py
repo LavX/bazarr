@@ -26,18 +26,36 @@ __all__ = [
     "CACHE_VOLUME_ROOTS",
     "DENIED_ENV_KEYS",
     "DENIED_ENV_PREFIXES",
+    "EGRESS_ROUTING_BYPASS",
+    "EGRESS_ROUTING_INHERIT",
+    "EGRESS_ROUTING_MODES",
     "GPU_PROFILES",
     "GPU_PROFILE_CUDA",
     "GPU_PROFILE_NONE",
     "GPU_PROFILE_VULKAN",
+    "HEALTH_MODES",
+    "HEALTH_MODE_HTTP_PYTHON",
+    "HEALTH_MODE_IMAGE_DEFAULT",
+    "LIFECYCLES",
+    "LIFECYCLE_ON_DEMAND",
+    "LIFECYCLE_PERSISTENT",
+    "NETWORK_PROFILES",
+    "NETWORK_PROFILE_NONE",
+    "NETWORK_PROFILE_VPN_TUNNEL",
     "ROUTE_PROFILES",
     "ROUTE_PROFILE_AI_HARNESS",
+    "ROUTE_PROFILE_EGRESS_PROXY",
     "ROUTE_PROFILE_FLARESOLVERR",
     "ROUTE_PROFILE_OPENAI_AUDIO",
+    "RUNTIME_ENV_ALLOWLIST_MAX",
+    "SECRET_FILE_ALLOWLIST_MAX",
+    "SECRET_FILE_RE",
     "SERVICE_SPEC_KEYS",
+    "STATE_VOLUMES",
     "ServiceSpec",
     "TMPFS_ROOTS",
     "is_allowed_cache_volume_target",
+    "is_allowed_state_volume_target",
     "parse_service_spec",
 ]
 
@@ -46,21 +64,56 @@ GPU_PROFILE_CUDA = "cuda"
 GPU_PROFILE_VULKAN = "vulkan"
 GPU_PROFILES = frozenset({GPU_PROFILE_NONE, GPU_PROFILE_CUDA, GPU_PROFILE_VULKAN})
 
+NETWORK_PROFILE_NONE = "none"
+NETWORK_PROFILE_VPN_TUNNEL = "vpn_tunnel"
+NETWORK_PROFILES = frozenset({NETWORK_PROFILE_NONE, NETWORK_PROFILE_VPN_TUNNEL})
+
+LIFECYCLE_ON_DEMAND = "on_demand"
+LIFECYCLE_PERSISTENT = "persistent"
+LIFECYCLES = frozenset({LIFECYCLE_ON_DEMAND, LIFECYCLE_PERSISTENT})
+
+HEALTH_MODE_HTTP_PYTHON = "http_python"
+HEALTH_MODE_IMAGE_DEFAULT = "image_default"
+HEALTH_MODES = frozenset({HEALTH_MODE_HTTP_PYTHON, HEALTH_MODE_IMAGE_DEFAULT})
+
+EGRESS_ROUTING_INHERIT = "inherit"
+EGRESS_ROUTING_BYPASS = "bypass"
+EGRESS_ROUTING_MODES = frozenset({EGRESS_ROUTING_INHERIT, EGRESS_ROUTING_BYPASS})
+
+STATE_VOLUMES = frozenset({"/data"})
+SECRET_FILE_RE = re.compile(r"^/data/secrets/[A-Za-z0-9._-]{1,64}\Z")
+RUNTIME_ENV_ALLOWLIST_MAX = 64
+SECRET_FILE_ALLOWLIST_MAX = 16
+
 ROUTE_PROFILE_FLARESOLVERR = "flaresolverr"
 ROUTE_PROFILE_AI_HARNESS = "ai_harness"
 ROUTE_PROFILE_OPENAI_AUDIO = "openai_audio"
+ROUTE_PROFILE_EGRESS_PROXY = "egress_proxy"
 ROUTE_PROFILES = frozenset(
-    {ROUTE_PROFILE_FLARESOLVERR, ROUTE_PROFILE_AI_HARNESS, ROUTE_PROFILE_OPENAI_AUDIO}
+    {
+        ROUTE_PROFILE_FLARESOLVERR,
+        ROUTE_PROFILE_AI_HARNESS,
+        ROUTE_PROFILE_OPENAI_AUDIO,
+        ROUTE_PROFILE_EGRESS_PROXY,
+    }
 )
 
 SERVICE_SPEC_KEYS = frozenset(
     {
         "port",
+        "control_port",
+        "health_mode",
         "health_path",
         "gpu_profile",
+        "network_profile",
+        "lifecycle",
         "route_profile",
+        "egress_routing",
         "env",
+        "runtime_env_allowlist",
+        "secret_file_allowlist",
         "cache_volume",
+        "state_volume",
         "read_only_rootfs",
         "tmpfs",
         "memory_mb",
@@ -188,6 +241,80 @@ def is_allowed_cache_volume_target(value: Any) -> bool:
     if any(_under(value, root) for root in CACHE_VOLUME_ROOTS):
         return True
     return value.startswith(_HOME_ROOT + "/") and value.count("/") >= 3
+
+
+def is_allowed_state_volume_target(value: Any) -> bool:
+    """Whether ``value`` is an allowlisted persistent state volume mount target (``/data``)."""
+    return isinstance(value, str) and value in STATE_VOLUMES
+
+
+def _state_volume(raw: Mapping[str, Any]) -> str | None:
+    value = raw.get("state_volume")
+    if value is None:
+        return None
+    if not is_allowed_state_volume_target(value):
+        raise _error(
+            "state_volume",
+            "must be one of " + ", ".join(sorted(STATE_VOLUMES)),
+        )
+    return value
+
+
+def _runtime_env_allowlist(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    if "runtime_env_allowlist" not in raw or raw["runtime_env_allowlist"] is None:
+        return ()
+    value = raw["runtime_env_allowlist"]
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(value) > RUNTIME_ENV_ALLOWLIST_MAX
+        or len(set(value)) != len(value)
+        or not all(isinstance(k, str) for k in value)
+    ):
+        raise _error(
+            "runtime_env_allowlist",
+            f"must list 1 to {RUNTIME_ENV_ALLOWLIST_MAX} unique variable names",
+        )
+    for key in value:
+        if ENV_KEY_RE.fullmatch(key) is None:
+            raise _error(
+                "runtime_env_allowlist",
+                f"name {key!r} must match {ENV_KEY_RE.pattern}",
+            )
+        if key in DENIED_ENV_KEYS or key.startswith(DENIED_ENV_PREFIXES):
+            raise _error("runtime_env_allowlist", f"name {key} is reserved by the host")
+    return tuple(sorted(value))
+
+
+def _secret_file_allowlist(
+    raw: Mapping[str, Any], state_volume: str | None
+) -> tuple[str, ...]:
+    if "secret_file_allowlist" not in raw or raw["secret_file_allowlist"] is None:
+        return ()
+    value = raw["secret_file_allowlist"]
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(value) > SECRET_FILE_ALLOWLIST_MAX
+        or len(set(value)) != len(value)
+        or not all(isinstance(p, str) for p in value)
+    ):
+        raise _error(
+            "secret_file_allowlist",
+            f"must list 1 to {SECRET_FILE_ALLOWLIST_MAX} unique paths",
+        )
+    if state_volume != "/data":
+        raise _error("secret_file_allowlist", "requires state_volume '/data'")
+    for path in value:
+        if SECRET_FILE_RE.fullmatch(path) is None or path.rsplit("/", 1)[-1] in (
+            ".",
+            "..",
+        ):
+            raise _error(
+                "secret_file_allowlist",
+                f"path {path!r} must be directly under /data/secrets/",
+            )
+    return tuple(sorted(value))
 
 
 def _error(key: str, message: str) -> ManifestValidationError:
@@ -351,7 +478,7 @@ class ServiceSpec:
     """A validated ``service_spec`` with every optional value resolved to the default the host applies."""
 
     port: int
-    health_path: str
+    health_path: str | None
     gpu_profile: str
     route_profile: str
     env: tuple[tuple[str, str], ...]
@@ -369,10 +496,22 @@ class ServiceSpec:
     health_start_period_seconds: int
     gpu_help: str | None = None
     help_url: str | None = None
+    network_profile: str = NETWORK_PROFILE_NONE
+    lifecycle: str = LIFECYCLE_ON_DEMAND
+    health_mode: str = HEALTH_MODE_HTTP_PYTHON
+    state_volume: str | None = None
+    control_port: int | None = None
+    egress_routing: str = EGRESS_ROUTING_INHERIT
+    runtime_env_allowlist: tuple[str, ...] = ()
+    secret_file_allowlist: tuple[str, ...] = ()
 
     @property
     def uses_gpu(self) -> bool:
         return self.gpu_profile != GPU_PROFILE_NONE
+
+    @property
+    def uses_vpn_tunnel(self) -> bool:
+        return self.network_profile == NETWORK_PROFILE_VPN_TUNNEL
 
     @property
     def env_map(self) -> dict[str, str]:
@@ -382,11 +521,19 @@ class ServiceSpec:
         """The resolved spec as plain JSON, for status payloads and diagnostics."""
         data: dict[str, Any] = {
             "port": self.port,
+            "control_port": self.control_port,
+            "health_mode": self.health_mode,
             "health_path": self.health_path,
             "gpu_profile": self.gpu_profile,
+            "network_profile": self.network_profile,
+            "lifecycle": self.lifecycle,
             "route_profile": self.route_profile,
+            "egress_routing": self.egress_routing,
             "env": dict(self.env),
+            "runtime_env_allowlist": list(self.runtime_env_allowlist),
+            "secret_file_allowlist": list(self.secret_file_allowlist),
             "cache_volume": self.cache_volume,
+            "state_volume": self.state_volume,
             "read_only_rootfs": self.read_only_rootfs,
             "tmpfs": {path: f"{mib}m" for path, mib in self.tmpfs},
             "memory_mb": self.memory_mb,
@@ -421,12 +568,58 @@ def parse_service_spec(value: Any) -> ServiceSpec:
         raise _error("route_profile", "is required")
 
     port = _int_in(value, "port", PORT_RANGE, 0)
+    control_port: int | None = None
+    if "control_port" in value and value["control_port"] is not None:
+        control_port = _int_in(value, "control_port", PORT_RANGE, 0)
+        if control_port == port:
+            raise _error("control_port", "must differ from port")
+
     gpu_profile = (
         _choice(value, "gpu_profile", GPU_PROFILES)
         if "gpu_profile" in value
         else GPU_PROFILE_NONE
     )
+    network_profile = (
+        _choice(value, "network_profile", NETWORK_PROFILES)
+        if "network_profile" in value
+        else NETWORK_PROFILE_NONE
+    )
+    lifecycle = (
+        _choice(value, "lifecycle", LIFECYCLES)
+        if "lifecycle" in value
+        else LIFECYCLE_ON_DEMAND
+    )
+    health_mode = (
+        _choice(value, "health_mode", HEALTH_MODES)
+        if "health_mode" in value
+        else HEALTH_MODE_HTTP_PYTHON
+    )
     route_profile = _choice(value, "route_profile", ROUTE_PROFILES)
+    default_egress_routing = (
+        EGRESS_ROUTING_BYPASS
+        if route_profile == ROUTE_PROFILE_EGRESS_PROXY
+        else EGRESS_ROUTING_INHERIT
+    )
+    egress_routing = (
+        _choice(value, "egress_routing", EGRESS_ROUTING_MODES)
+        if "egress_routing" in value
+        else default_egress_routing
+    )
+    if (
+        route_profile == ROUTE_PROFILE_EGRESS_PROXY
+        and egress_routing != EGRESS_ROUTING_BYPASS
+    ):
+        raise _error(
+            "egress_routing",
+            "must be 'bypass' when route_profile is 'egress_proxy'",
+        )
+
+    health_path: str | None
+    if health_mode == HEALTH_MODE_IMAGE_DEFAULT:
+        health_path = _health_path(value) if "health_path" in value else None
+    else:
+        health_path = _health_path(value)
+
     uses_gpu = gpu_profile != GPU_PROFILE_NONE
     memory_mb = _int_in(value, "memory_mb", MEMORY_MB_RANGE, DEFAULT_MEMORY_MB)
     shm_default = min(512 if gpu_profile == GPU_PROFILE_CUDA else 256, memory_mb)
@@ -434,17 +627,44 @@ def parse_service_spec(value: Any) -> ServiceSpec:
     if shm_mb > memory_mb:
         raise _error("shm_mb", "must not exceed memory_mb")
     cache_volume = _cache_volume(value)
+    state_volume = _state_volume(value)
+    if (
+        cache_volume is not None
+        and state_volume is not None
+        and (
+            cache_volume == state_volume
+            or _under(cache_volume, state_volume)
+            or _under(state_volume, cache_volume)
+        )
+    ):
+        raise _error("state_volume", "must not overlap cache_volume")
     tmpfs = _tmpfs(value, memory_mb)
     if cache_volume is not None and any(path == cache_volume for path, _ in tmpfs):
         raise _error("tmpfs", "must not mount over cache_volume")
+    if state_volume is not None and any(
+        path == state_volume or _under(path, state_volume) or _under(state_volume, path)
+        for path, _ in tmpfs
+    ):
+        raise _error("tmpfs", "must not overlap state_volume")
+
+    runtime_env_allowlist = _runtime_env_allowlist(value)
+    secret_file_allowlist = _secret_file_allowlist(value, state_volume)
 
     return ServiceSpec(
         port=port,
-        health_path=_health_path(value),
+        control_port=control_port,
+        health_mode=health_mode,
+        health_path=health_path,
         gpu_profile=gpu_profile,
+        network_profile=network_profile,
+        lifecycle=lifecycle,
         route_profile=route_profile,
+        egress_routing=egress_routing,
         env=_env(value),
+        runtime_env_allowlist=runtime_env_allowlist,
+        secret_file_allowlist=secret_file_allowlist,
         cache_volume=cache_volume,
+        state_volume=state_volume,
         read_only_rootfs=_read_only_rootfs(value),
         tmpfs=tmpfs,
         memory_mb=memory_mb,

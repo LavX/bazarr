@@ -1254,6 +1254,14 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     )
     login = _login(manifest, permissions)
     service_spec = _service_spec(manifest, kind, artifact, process)
+    if (
+        service_spec is not None
+        and service_spec.uses_vpn_tunnel
+        and "vpn_tunnel" not in permissions
+    ):
+        raise ManifestValidationError(
+            "service_spec.network_profile 'vpn_tunnel' requires the 'vpn_tunnel' permission"
+        )
     return PluginManifest(
         raw=dict(manifest),
         schema_version=2,

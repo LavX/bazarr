@@ -18,10 +18,13 @@ from .compatibility import host_platform, running_in_container
 from .kinds import SERVICE, kind_of
 from .plugin_manifest import ARCHIVE, OCI, PluginManifest, parse_plugin_manifest
 from .service_spec import (
+    EGRESS_ROUTING_INHERIT,
     GPU_PROFILE_CUDA,
     GPU_PROFILE_NONE,
     GPU_PROFILE_VULKAN,
+    LIFECYCLE_PERSISTENT,
     ROUTE_PROFILE_AI_HARNESS,
+    ROUTE_PROFILE_EGRESS_PROXY,
     ROUTE_PROFILE_FLARESOLVERR,
     ROUTE_PROFILE_OPENAI_AUDIO,
 )
@@ -97,6 +100,11 @@ _FRONT_ROUTES: dict[str, tuple[str, int, float]] = {
         front_server.ROUTE_PROFILE_WHISPER_GPU,
         512 * 1024 * 1024,
         3600.0,
+    ),
+    ROUTE_PROFILE_EGRESS_PROXY: (
+        front_server.ROUTE_PROFILE_EGRESS_PROXY,
+        4 * 1024 * 1024,
+        60.0,
     ),
 }
 
@@ -451,7 +459,12 @@ class ManagedOciService(_ManagedFrontService):
         front_factory: Callable[[], FrontRuntime] | None = None,
         route_profile: str | None = None,
     ) -> None:
-        super().__init__(plugin_id, capabilities, pool=pool, idle_timeout=idle_timeout)
+        effective_idle = (
+            None if spec.lifecycle == LIFECYCLE_PERSISTENT else idle_timeout
+        )
+        super().__init__(
+            plugin_id, capabilities, pool=pool, idle_timeout=effective_idle
+        )
         self.spec = spec
         self.route_profile = (
             route_profile
@@ -486,6 +499,7 @@ class ManagedOciService(_ManagedFrontService):
             route_profile=route_profile,
             max_body_bytes=max_body_bytes,
             upstream_timeout=upstream_timeout,
+            control_port=self.spec.control_port,
         )
         return FrontRuntime(
             front_spec,
@@ -1577,3 +1591,345 @@ def prepare_managed_service(
         environ=environ,
         client_factory=client_factory,
     )
+
+
+# --------------------------------------------------------------------------- companion egress isolation & host.managed_service.v1
+
+
+_EGRESS_ENDPOINTS: dict[str, dict[str, Any]] = {}
+_EGRESS_LEASES: dict[str, Any] = {}
+
+
+def companion_egress_env_for(
+    route_profile: str,
+    egress_routing: str,
+    egress_proxy_url: str | None,
+) -> dict[str, str]:
+    """Build proxy environment variables for a companion container isolated on ``egress-net``.
+
+    ``egress_routing == "inherit"`` companions receive standard HTTP/HTTPS proxy vars,
+    and ``flaresolverr`` companions additionally receive ``PROXY_URL`` so headless Chromium
+    defaults to the isolated egress proxy.
+    """
+    if not egress_proxy_url or egress_routing != EGRESS_ROUTING_INHERIT:
+        return {}
+    no_proxy = "127.0.0.1,localhost,::1"
+    env = {
+        "HTTP_PROXY": egress_proxy_url,
+        "HTTPS_PROXY": egress_proxy_url,
+        "http_proxy": egress_proxy_url,
+        "https_proxy": egress_proxy_url,
+        "NO_PROXY": no_proxy,
+        "no_proxy": no_proxy,
+    }
+    if route_profile == ROUTE_PROFILE_FLARESOLVERR:
+        env["PROXY_URL"] = egress_proxy_url
+    return env
+
+
+def list_egress_companions() -> list[dict[str, Any]]:
+    """Return a safe list of managed services and whether each inherits egress isolation."""
+    out: list[dict[str, Any]] = []
+    with _LOCK:
+        items = list(_SERVICES.items())
+    for plugin_id, svc in items:
+        spec = getattr(svc, "spec", None)
+        routing = getattr(spec, "egress_routing", EGRESS_ROUTING_INHERIT)
+        out.append(
+            {
+                "plugin_id": plugin_id,
+                "egress_routing": routing,
+                "egress_isolated": routing == EGRESS_ROUTING_INHERIT
+                and bool(_EGRESS_ENDPOINTS),
+                "ready": bool(svc.ready()) if hasattr(svc, "ready") else False,
+            }
+        )
+    return out
+
+
+def egress_proxy_endpoint_for(service_plugin_id: str) -> dict[str, Any] | None:
+    """Return the active loopback/front proxy endpoint metadata for ``service_plugin_id``."""
+    with _LOCK:
+        ep = _EGRESS_ENDPOINTS.get(service_plugin_id)
+        return dict(ep) if ep is not None else None
+
+
+def managed_service_host_capabilities(
+    *,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[], DockerClient] | None = None,
+    tun_path: str = "/dev/net/tun",
+) -> dict[str, Any]:
+    """Probe host managed-container and ``/dev/net/tun`` readiness for ``host.managed_service.v1``."""
+    env = os.environ if environ is None else environ
+    enabled = oci.managed_containers_enabled(env)
+    docker_ok, reason = _host_offer(env, client_factory)
+    tun_available = False
+    try:
+        import stat as _stat
+
+        st = os.stat(tun_path)
+        tun_available = _stat.S_ISCHR(st.st_mode)
+    except OSError:
+        tun_available = False
+    return {
+        "managed_containers_enabled": bool(enabled),
+        "docker_available": bool(docker_ok),
+        "tun_device_available": bool(tun_available),
+        "net_admin_supported": bool(docker_ok and tun_available),
+        "reason": "" if docker_ok else reason,
+    }
+
+
+def reconcile_managed_service(
+    plugin_id: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    secret_files: Mapping[str, str] | None = None,
+    start: bool = True,
+    force_recreate: bool = False,
+    installations: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[], DockerClient] | None = None,
+) -> dict[str, Any]:
+    """Validate allowlists and reconcile an installed OCI service plugin."""
+    sid = str(plugin_id or "").strip()
+    rows = _installations(installations)
+    row = rows.get(sid)
+    plugin = _row_plugin(row) if _installed(row) else None
+    if plugin is None or plugin.artifact != OCI or plugin.service_spec is None:
+        raise ManagedServiceError(
+            f"Managed OCI service '{sid}' is not installed.",
+            code="not_found",
+            status_code=404,
+        )
+    if not _live(row) or not _enabled(row):
+        raise ManagedServiceError(
+            f"Managed OCI service '{sid}' is not active.",
+            code="unavailable",
+            status_code=503,
+        )
+
+    # Strictly validate env overrides and secret files against the manifest allowlists.
+    try:
+        spec = oci.build_declarative_container_spec(
+            plugin.plugin_id,
+            plugin.oci_image or "",
+            plugin.oci_index_digest or "",
+            plugin.service_spec,
+            runtime_env=env or {},
+            secret_files=secret_files or {},
+        )
+    except ValueError as exc:
+        raise ManagedServiceError(
+            str(exc), code="invalid_config", status_code=400
+        ) from None
+
+    if not start:
+        return {
+            "ok": True,
+            "plugin_id": sid,
+            "state": "configured",
+            "running": False,
+        }
+
+    available, reason = _host_offer(environ, client_factory)
+    if not available:
+        raise ManagedServiceError(
+            reason or "Managed containers are not available on this host.",
+            code="unavailable",
+            status_code=503,
+        )
+
+    owner_id = oci.load_owner_id(_owner_id_path())
+    factory = client_factory or _docker_client_factory(environ)
+    pool = _ensure_pool()
+
+    with _LOCK:
+        existing = _SERVICES.pop(sid, None)
+        prior_lease = _EGRESS_LEASES.pop(sid, None)
+    if prior_lease is not None:
+        try:
+            prior_lease.close()
+        except Exception:
+            pass
+    if existing is not None and force_recreate:
+        threads = leases.detach_service(sid)
+        for thread in threads:
+            thread.join(timeout=15.0)
+        existing.stop()
+        try:
+            pool.unregister(f"service:{sid}")
+        except (UnknownWorker, PoolClosed):
+            pass
+        existing = None
+
+    if existing is None or getattr(existing, "spec", None) != spec:
+        if existing is not None:
+            threads = leases.detach_service(sid)
+            for thread in threads:
+                thread.join(timeout=15.0)
+            existing.stop()
+            try:
+                pool.unregister(f"service:{sid}")
+            except (UnknownWorker, PoolClosed):
+                pass
+        svc = ManagedOciService(
+            sid,
+            frozenset(plugin.provides),
+            spec,
+            owner_id=owner_id,
+            client_factory=factory,
+            pool=pool,
+            route_profile=plugin.service_spec.route_profile,
+        )
+        with _LOCK:
+            _SERVICES[sid] = svc
+    else:
+        svc = existing
+        with _LOCK:
+            _SERVICES[sid] = svc
+
+    front = svc._ensure_started()
+    host_ip, front_port = front.address()
+    lease = svc.open_lease()
+    proxy_url = f"http://{host_ip}:{front_port}"
+    control_endpoint = (
+        f"http://{host_ip}:{front_port}/l/{lease.token}"
+        if spec.control_port is not None
+        else None
+    )
+    with _LOCK:
+        _EGRESS_LEASES[sid] = lease
+        _EGRESS_ENDPOINTS[sid] = {
+            "proxy_url": proxy_url,
+            "proxy_username": "front",
+            "proxy_password": lease.token,
+            "control_endpoint": control_endpoint,
+        }
+    return {
+        "ok": True,
+        "plugin_id": sid,
+        "installed": True,
+        "running": True,
+        "state": "running",
+        "proxy_endpoint": proxy_url,
+        "control_endpoint": control_endpoint,
+    }
+
+
+def managed_service_status(
+    plugin_id: str,
+    *,
+    installations: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    sid = str(plugin_id or "").strip()
+    rows = _installations(installations)
+    row = rows.get(sid)
+    installed = _installed(row)
+    with _LOCK:
+        svc = _SERVICES.get(sid)
+        ep = _EGRESS_ENDPOINTS.get(sid)
+    running = bool(svc is not None and svc.ready())
+    return {
+        "plugin_id": sid,
+        "installed": installed,
+        "running": running,
+        "state": "running"
+        if running
+        else ("stopped" if installed else "not_installed"),
+        "control_endpoint": ep.get("control_endpoint")
+        if isinstance(ep, Mapping)
+        else None,
+        "proxy_endpoint": ep.get("proxy_url") if isinstance(ep, Mapping) else None,
+    }
+
+
+def restart_managed_service(plugin_id: str) -> dict[str, Any]:
+    sid = str(plugin_id or "").strip()
+    with _LOCK:
+        svc = _SERVICES.get(sid)
+    if svc is None:
+        return {"ok": False, "plugin_id": sid, "state": "stopped"}
+    try:
+        pool = getattr(svc, "_pool", None)
+        if pool is not None:
+            pool.stop(svc._pool_key)
+        svc._ensure_started()
+        return {"ok": True, "plugin_id": sid, "state": "running"}
+    except Exception as exc:
+        raise ManagedServiceError(
+            f"Could not restart managed service '{sid}': {type(exc).__name__}",
+            code="unavailable",
+            status_code=503,
+        ) from None
+
+
+def stop_managed_service(
+    plugin_id: str, *, wipe_secrets: bool = False
+) -> dict[str, Any]:
+    sid = str(plugin_id or "").strip()
+    with _LOCK:
+        svc = _SERVICES.pop(sid, None)
+        _EGRESS_ENDPOINTS.pop(sid, None)
+        prior_lease = _EGRESS_LEASES.pop(sid, None)
+    if prior_lease is not None:
+        try:
+            prior_lease.close()
+        except Exception:
+            pass
+    if svc is not None:
+        if wipe_secrets and isinstance(svc, ManagedOciService):
+            spec = svc.spec
+            if spec.secret_file_allowlist:
+                # Overwrite allowlisted secret files with empty payloads if container exists.
+                try:
+                    client = svc._client_factory()
+                    cname = oci.container_name(svc.owner_id, sid)
+                    empty_tar = oci.build_secret_files_tar(
+                        {p: b"" for p in spec.secret_file_allowlist},
+                        spec.secret_file_allowlist,
+                    )
+                    client.put_container_archive(
+                        cname, path="/data", tar_bytes=empty_tar
+                    )
+                except Exception:
+                    pass
+        svc.stop()
+    return {
+        "ok": True,
+        "plugin_id": sid,
+        "state": "stopped",
+        "secrets_wiped": bool(wipe_secrets),
+    }
+
+
+def managed_service_logs(
+    plugin_id: str,
+    *,
+    tail: int = 120,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[], DockerClient] | None = None,
+) -> dict[str, Any]:
+    sid = str(plugin_id or "").strip()
+    clamped = max(1, min(int(tail), 500))
+    with _LOCK:
+        svc = _SERVICES.get(sid)
+    if svc is None:
+        return {"plugin_id": sid, "lines": [], "message": "Service is not running."}
+    try:
+        owner_id = getattr(svc, "owner_id", None) or oci.load_owner_id(_owner_id_path())
+        factory = (
+            client_factory
+            or getattr(svc, "_client_factory", None)
+            or _docker_client_factory(environ)
+        )
+        client = factory()
+        lines = client.container_logs(oci.container_name(owner_id, sid), tail=clamped)
+        return {"plugin_id": sid, "lines": lines}
+    except Exception as exc:
+        return {
+            "plugin_id": sid,
+            "lines": [],
+            "message": f"Could not read container logs ({type(exc).__name__}).",
+        }

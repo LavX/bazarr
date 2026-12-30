@@ -4008,3 +4008,68 @@ def host_egress_call(
         return snapshot
 
     raise _err("unsupported", "Unsupported host.egress.v1 operation.")
+
+
+# --------------------------------------------------------------------------- host.managed_service.v1
+
+
+def host_managed_service_call(
+    payload: Any,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    *,
+    allowed: Callable[[], bool] | None = None,
+    caller_id: str = "plugin",
+) -> dict[str, Any]:
+    """Handle ``host.managed_service.v1`` RPC calls strictly from ``egress_proxy`` plugins."""
+    _check_guard(allowed, cancelled, timeout)
+    if not isinstance(payload, Mapping):
+        raise _err("invalid", "Payload must be an object.")
+    _assert_egress_proxy_caller(caller_id)
+
+    from . import managed_services
+
+    op = str(payload.get("op") or "").strip()
+
+    if op == "host_capabilities":
+        return managed_services.managed_service_host_capabilities()
+
+    service_plugin_id = str(payload.get("plugin_id") or "").strip()
+    if not service_plugin_id:
+        raise _err("invalid", "plugin_id is required.")
+
+    try:
+        if op == "reconcile":
+            raw_env = payload.get("env")
+            if raw_env is not None and not isinstance(raw_env, Mapping):
+                raise _err("invalid", "env must be an object.")
+            raw_secrets = payload.get("secret_files")
+            if raw_secrets is not None and not isinstance(raw_secrets, Mapping):
+                raise _err("invalid", "secret_files must be an object.")
+            return managed_services.reconcile_managed_service(
+                service_plugin_id,
+                env={str(k): str(v) for k, v in (raw_env or {}).items()},
+                secret_files={str(k): str(v) for k, v in (raw_secrets or {}).items()},
+                start=bool(payload.get("start", True)),
+                force_recreate=bool(payload.get("force_recreate", False)),
+            )
+        if op == "status":
+            return managed_services.managed_service_status(service_plugin_id)
+        if op == "restart":
+            return managed_services.restart_managed_service(service_plugin_id)
+        if op == "stop":
+            return managed_services.stop_managed_service(
+                service_plugin_id,
+                wipe_secrets=bool(payload.get("wipe_secrets", False)),
+            )
+        if op == "logs":
+            raw_tail = payload.get("tail", 120)
+            try:
+                tail = int(raw_tail)
+            except (TypeError, ValueError):
+                raise _err("invalid", "tail must be an integer.") from None
+            return managed_services.managed_service_logs(service_plugin_id, tail=tail)
+    except managed_services.ManagedServiceError as exc:
+        raise _err(exc.code, exc.message) from None
+
+    raise _err("unsupported", "Unsupported host.managed_service.v1 operation.")

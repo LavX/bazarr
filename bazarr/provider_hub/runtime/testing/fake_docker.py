@@ -145,7 +145,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         fake._dispatch(self, self.command, raw)
 
-    do_GET = do_POST = do_DELETE = _handle
+    do_GET = do_POST = do_PUT = do_DELETE = _handle
 
 
 class FakeDocker:
@@ -355,6 +355,7 @@ class FakeDocker:
                     "version": version,
                     "query": query,
                     "body": body,
+                    "raw": raw if method == "PUT" else None,
                     "raw_path": handler.path,
                 }
             )
@@ -384,6 +385,7 @@ class FakeDocker:
                 if re.search(pattern, label):
                     del self.fail[index]
                     return self._send(handler, status, {"message": message})
+            self._last_raw = raw
             try:
                 status, payload, headers = self._route(method, path, query, body)
             except KeyError as error:
@@ -436,7 +438,9 @@ class FakeDocker:
             return 200, self._list_containers(query), {}
         if (method, path) == ("POST", "/containers/create"):
             return self._create_container(query, body)
-        found = re.match(r"^/containers/([^/]+)(?:/(json|start|stop))?$", path)
+        found = re.match(
+            r"^/containers/([^/]+)(?:/(json|start|stop|archive|logs))?$", path
+        )
         if found:
             return self._container_route(method, found.group(1), found.group(2), query)
         found = re.match(r"^/images/(.+)/json$", path)
@@ -670,6 +674,18 @@ class FakeDocker:
     def _container_route(self, method, ident, action, query):
         record = self._find_container(ident)
         state = record["State"]
+        if method == "PUT" and action == "archive":
+            archives = record.setdefault("_archives", [])
+            archives.append(
+                {
+                    "path": query.get("path", ""),
+                    "tar_bytes": bytes(getattr(self, "_last_raw", b"")),
+                }
+            )
+            return 200, b"", {}
+        if method == "GET" and action == "logs":
+            text = str(record.get("_logs") or "")
+            return 200, text.encode("utf-8"), {"Content-Type": "text/plain"}
         if method == "GET" and action == "json":
             if state["Running"] and "Health" in state:
                 record["_polls"] += 1
