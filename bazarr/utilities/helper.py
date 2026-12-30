@@ -122,30 +122,48 @@ def upgrade_password_hash(pw, expected_hash=None):
     new_hash = hash_password(pw)
     with CONFIG_LOCK:
         old_hash = settings.auth.password
-        if expected_hash is not None and old_hash != expected_hash:
-            logging.info(
-                "Password hash upgrade skipped: the password changed since it was checked"
-            )
-            return False
-        settings.auth.password = new_hash
-        try:
-            from app.config import write_config
+        if old_hash:
+            if expected_hash is not None and old_hash != expected_hash:
+                logging.info(
+                    "Password hash upgrade skipped: the password changed since it was checked"
+                )
+                return False
+            settings.auth.password = new_hash
+            try:
+                from app.config import write_config
 
-            write_config()
-            clear_verified_credentials_cache()
-            logging.info("Upgraded password hash from MD5 to PBKDF2-SHA256")
-        except Exception:
-            settings.auth.password = old_hash
-            logging.exception(
-                "Failed to persist password hash upgrade, reverted to previous hash"
-            )
-            raise
-    return True
+                write_config()
+                clear_verified_credentials_cache()
+                logging.info("Upgraded password hash from MD5 to PBKDF2-SHA256")
+            except Exception:
+                settings.auth.password = old_hash
+                logging.exception(
+                    "Failed to persist password hash upgrade, reverted to previous hash"
+                )
+                raise
+            return True
+
+    # Post-import: credentials live in the users table while settings.auth.password is blank.
+    from app.auth.store import upgrade_bootstrap_password_hash
+
+    upgraded = upgrade_bootstrap_password_hash(new_hash, expected_hash=expected_hash)
+    if upgraded:
+        clear_verified_credentials_cache()
+        logging.info("Upgraded password hash from MD5 to PBKDF2-SHA256")
+    else:
+        logging.info(
+            "Password hash upgrade skipped: the password changed since it was checked"
+        )
+    return upgraded
 
 
 def read_stored_login():
     """The stored (username, password hash) pair a sign-in is checked against."""
-    return settings.auth.username, settings.auth.password
+    if settings.auth.username or settings.auth.password:
+        return settings.auth.username, settings.auth.password
+    from app.auth.store import bootstrap_login
+
+    return bootstrap_login()
 
 
 def check_credentials(user, pw, request, log_success=True, stored=None, use_cache=True):
@@ -198,7 +216,7 @@ def check_credentials(user, pw, request, log_success=True, stored=None, use_cach
 
 
 def needs_password_upgrade():
-    password = settings.auth.password
+    _, password = read_stored_login()
     return bool(password) and _is_legacy_md5(password)
 
 

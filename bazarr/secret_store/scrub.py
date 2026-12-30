@@ -762,11 +762,23 @@ def collect_database_secret_values(session) -> set[str]:
     is in the database alone. A key that will not decrypt is skipped."""
     from sqlalchemy import select
 
-    from app.database import TableArrInstances, TableMediaServerInstances
+    from app.database import (
+        TableArrInstances,
+        TableMediaServerInstances,
+        TableUsers,
+    )
 
     values: set[str] = set()
-    for model in (TableMediaServerInstances, TableArrInstances):
-        for stored in session.execute(select(model.api_key)).scalars().all():
+    for model, column in (
+        (TableMediaServerInstances, TableMediaServerInstances.api_key),
+        (TableArrInstances, TableArrInstances.api_key),
+        (TableUsers, TableUsers.api_key_enc),
+    ):
+        try:
+            stored_values = session.execute(select(column)).scalars().all()
+        except Exception:
+            continue
+        for stored in stored_values:
             if not isinstance(stored, str) or not stored:
                 continue
             try:

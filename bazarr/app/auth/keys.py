@@ -1,0 +1,55 @@
+# coding=utf-8
+"""Per-user API key generation, keyed hashing, and at-rest encryption helpers.
+
+Both hashing and encryption are keyed by the single secrets master key managed
+by ``secret_store``, never ``flask_secret_key``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+
+from secret_store.crypto import decrypt_secret, encrypt_secret, get_master_key
+
+
+def normalize_username(username: str) -> str:
+    """Case-insensitive canonical lookup key for a username."""
+    return str(username or "").strip().casefold()
+
+
+def generate_key() -> str:
+    """Return a fresh 32-hex-char API key matching the legacy auth.apikey shape."""
+    return secrets.token_hex(16)
+
+
+def key_prefix(key: str) -> str:
+    """Return the non-secret 8-character display prefix of an API key."""
+    return str(key or "")[:8]
+
+
+def hash_key(key: str, *, master_key: str | None = None) -> str:
+    """Return the HMAC-SHA256 hex digest of ``key`` under the secrets master key.
+
+    An empty key returns an empty string so it never matches a valid key hash.
+    """
+    if not key:
+        return ""
+    if master_key is None:
+        master_key = get_master_key()
+    return hmac.new(
+        master_key.encode("utf-8"),
+        str(key).encode("utf-8", "surrogatepass"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def encrypt_key(key: str, *, master_key: str | None = None) -> str:
+    """Encrypt ``key`` for storage in ``users.api_key_enc``."""
+    return encrypt_secret(key, master_key=master_key)
+
+
+def decrypt_key(ciphertext: str, *, master_key: str | None = None) -> str:
+    """Decrypt ``ciphertext`` from ``users.api_key_enc``."""
+    return decrypt_secret(ciphertext, master_key=master_key)
