@@ -21,15 +21,34 @@ def normalize_codec(value):
     return value or None
 
 
-def embedded_entry(language, codec, title=None):
+def normalize_stream_index(value):
+    """A non-negative 0-based subtitle stream index, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+    return None
+
+
+def embedded_entry(language, codec, title=None, stream_index=None):
     """The stored entry for an in-container track.
 
-    The title is a trailing fifth field, present only when the file names the
-    track, so entries of untitled and older tracks keep their four fields.
+    Slot 4 is the track title (or None when untitled and a stream index follows).
+    Slot 5 is the 0-based subtitle stream index in the container (matching
+    ffmpeg's ``0:s:N``). When ``stream_index`` is absent, entries preserve their
+    existing four- or five-element shape.
     """
     entry = [language, None, None, normalize_codec(codec)]
     value = str(title).strip() if title else ""
-    if value:
+    index = normalize_stream_index(stream_index)
+    if index is not None:
+        entry.append(value or None)
+        entry.append(index)
+    elif value:
         entry.append(value)
     return entry
 
@@ -63,3 +82,10 @@ def entry_title(entry):
         return None
     value = entry[4]
     return str(value).strip() or None if value else None
+
+
+def entry_stream_index(entry):
+    """The embedded track's 0-based subtitle stream index, or None."""
+    if not isinstance(entry, (list, tuple)) or len(entry) < 6 or entry[1]:
+        return None
+    return normalize_stream_index(entry[5])

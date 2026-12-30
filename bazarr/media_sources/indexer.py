@@ -753,6 +753,8 @@ def _ignore_signs_only_for_item(item, connection) -> bool:
 def _embedded_listing(data, hidden=(), *, ignore_signs_only=False):
     if not settings.general.use_embedded_subs:
         return []
+    from subtitles.embedded_hidden import is_track_hidden
+
     ignored = {
         "pgs": settings.general.ignore_pgs_subs,
         "vobsub": settings.general.ignore_vobsub_subs,
@@ -760,7 +762,10 @@ def _embedded_listing(data, hidden=(), *, ignore_signs_only=False):
     }
     hidden_set = set(hidden or ())
     listing = []
-    for language, forced, hi, codec, *title in embedded_subtitles_from_metadata(data):
+    for track in embedded_subtitles_from_metadata(data):
+        language, forced, hi, codec = track[:4]
+        title = track[4] if len(track) > 4 else None
+        stream_index = getattr(track, "stream_index", None)
         code = alpha2_from_alpha3(language)
         if code and not ignored.get(normalize_codec(codec)):
             track_title = title[0] if title else None
@@ -772,9 +777,11 @@ def _embedded_listing(data, hidden=(), *, ignore_signs_only=False):
                 ]:
                     continue
             code = normalize_subtitle_language_variant(code, forced=forced, hi=hi)
-            if code in hidden_set:
+            if is_track_hidden(hidden_set, code, stream_index):
                 continue
-            listing.append(embedded_entry(code, codec, *title))
+            listing.append(
+                embedded_entry(code, codec, title, stream_index=stream_index)
+            )
     return listing
 
 
@@ -975,7 +982,9 @@ def index_item(
                 data = cached_metadata(current, stat)
             from subtitles.embedded_hidden import hidden_languages
 
-            hidden = hidden_languages(connection, "source", [item_id], None)
+            hidden = hidden_languages(
+                connection, "source", [item_id], None, include_streams=True
+            )
             ignore_signs_only = _ignore_signs_only_for_item(current, connection)
             listing = (
                 _embedded_listing(
@@ -1180,7 +1189,9 @@ def recalculate_missing_subtitles(
             if settings.general.use_embedded_subs:
                 from subtitles.embedded_hidden import hidden_languages
 
-                hidden = hidden_languages(connection, "source", [current_id], None)
+                hidden = hidden_languages(
+                    connection, "source", [current_id], None, include_streams=True
+                )
                 ignore_signs_only = _ignore_signs_only_for_item(item, connection)
                 if data:
                     embedded = _embedded_listing(
@@ -1188,9 +1199,7 @@ def recalculate_missing_subtitles(
                     )
                 else:
                     embedded = []
-                    for entry in partition_embedded_entries(item.subtitles)[0]:
-                        if entry[0] in hidden:
-                            continue
+                    for entry in partition_embedded_entries(item.subtitles, hidden)[0]:
                         if (
                             ignore_signs_only
                             and len(entry) > 4

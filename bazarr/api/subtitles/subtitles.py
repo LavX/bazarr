@@ -283,6 +283,12 @@ class Subtitles(Resource):
         help="Codec the embedded track's row shows (extract picks between same-language tracks by it)",
     )
     patch_request_parser.add_argument(
+        "stream_index",
+        type=int,
+        required=False,
+        help="0-based container subtitle stream index the embedded track's row shows",
+    )
+    patch_request_parser.add_argument(
         "plugin_id",
         type=str,
         required=False,
@@ -543,6 +549,11 @@ class Subtitles(Resource):
                 }
                 if source_codec:
                     embedded_source["codec"] = source_codec
+                from subtitles.indexer.entries import normalize_stream_index
+
+                source_stream_index = normalize_stream_index(args.get("stream_index"))
+                if source_stream_index is not None:
+                    embedded_source["stream_index"] = source_stream_index
                 if ocr_source:
                     from subtitles.tools.ocr.tesseract import UNAVAILABLE, ocr_available
 
@@ -1183,7 +1194,10 @@ def _embedded_track_action(
         return f"{action} cannot run on an embedded track.", 400
     if not language or len(language) != 2 or not alpha3_from_alpha2(language):
         return "language must be a valid alpha2 language code", 400
+    from subtitles.indexer.entries import normalize_stream_index
+
     codec = (args.get("codec") or "").strip().lower() or None
+    stream_index = normalize_stream_index(args.get("stream_index"))
     if action != "extract" and bitmap_family(codec):
         return (
             "This embedded track is image-based, and the tools need text. Extract to file copies "
@@ -1206,10 +1220,18 @@ def _embedded_track_action(
     else:
         # A row with no stored codec: the track the job will copy decides the
         # file it writes, so the answer matches what lands (a DVB track is a
-        # .mks even though its row looks like text). This reads the cached
-        # probe of the video and may run ffprobe when there is none.
+        # .mks even though its row looks like text). When stream_index is
+        # present, it identifies the exact stream (so a codec-less WebVTT track
+        # beside a DVB track reports .srt).
+        stream_kw = {"stream_index": stream_index} if stream_index is not None else {}
         family = embedded_track_family(
-            track.video_path, language, media_type, hi, forced, track.arr_instance_id
+            track.video_path,
+            language,
+            media_type,
+            hi,
+            forced,
+            track.arr_instance_id,
+            **stream_kw,
         )
         extensions = OUTPUT_EXTENSIONS.get(family) or output_extensions(None)
     if action == "sync":
@@ -1231,6 +1253,7 @@ def _embedded_track_action(
             409,
         )
     label = f"{track.title}, {track.label}" if track.title else track.label
+    stream_kw = {"stream_index": stream_index} if stream_index is not None else {}
     if action == "extract":
         job_id = extract_embedded_track(
             media_type,
@@ -1241,6 +1264,7 @@ def _embedded_track_action(
             forced,
             codec=codec,
             label=label,
+            **stream_kw,
         )
     else:
         job_id = run_tool_on_embedded_track(
@@ -1269,6 +1293,7 @@ def _embedded_track_action(
             },
             label=label,
             codec=codec,
+            **stream_kw,
         )
     return {**queued_job_response(job_id or None), "path": destinations[0]}, 202
 
@@ -1360,6 +1385,10 @@ def _embedded_ocr_action(
     # One OCR job at a time: a second one would sit in a running slot of the
     # jobs queue for the whole first run. The check and the queueing are one
     # step, so two requests cannot both find the queue empty.
+    from subtitles.indexer.entries import normalize_stream_index
+
+    stream_index = normalize_stream_index(args.get("stream_index"))
+    stream_kw = {"stream_index": stream_index} if stream_index is not None else {}
     with ocr_queue_lock():
         if ocr_job_waiting_or_running():
             return BUSY, 409
@@ -1373,6 +1402,7 @@ def _embedded_ocr_action(
             forced,
             codec=codec,
             label=label,
+            **stream_kw,
         )
     return {**queued_job_response(job_id or None), "path": destinations[0]}, 202
 

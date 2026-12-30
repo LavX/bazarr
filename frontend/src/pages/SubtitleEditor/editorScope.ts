@@ -81,10 +81,24 @@ export function readEditorSubtitlesPath(
   return searchParams.get("subtitles_path") || undefined;
 }
 
+/** The 0-based embedded subtitle stream index when the URL names one. */
+export function readEditorStreamIndex(
+  searchParams: URLSearchParams,
+): number | undefined {
+  if (readEditorSource(searchParams) === undefined) {
+    return undefined;
+  }
+  const raw = searchParams.get("stream_index");
+  if (raw === null || !/^\d+$/.test(raw)) {
+    return undefined;
+  }
+  return Number(raw);
+}
+
 /**
- * The editor's query string without `source` and `codec`: the two name the
- * track, and every navigation inside the editor (Save As, language switch,
- * the step after Save) lands on files.
+ * The editor's query string without `source`, `codec` and `stream_index`:
+ * those name the embedded track, and every navigation inside the editor
+ * (Save As, language switch, the step after Save) lands on files.
  */
 export function editorSearchWithoutSource(
   searchParams: URLSearchParams,
@@ -92,6 +106,7 @@ export function editorSearchWithoutSource(
   const next = new URLSearchParams(searchParams);
   next.delete("source");
   next.delete("codec");
+  next.delete("stream_index");
   return next.toString();
 }
 
@@ -121,6 +136,7 @@ export function subtitleEditorUrl(
     arrInstanceId?: number | null;
     source?: SubtitleSource;
     codec?: string | null;
+    streamIndex?: number | null;
     subtitlesPath?: string | null;
   } = {},
 ) {
@@ -131,9 +147,12 @@ export function subtitleEditorUrl(
   }
   if (options.source) {
     params.set("source", options.source);
-    // The row's codec only names a track, never a file.
+    // The row's codec and stream index only name a track, never a file.
     if (options.codec) {
       params.set("codec", options.codec);
+    }
+    if (options.streamIndex != null) {
+      params.set("stream_index", String(options.streamIndex));
     }
   } else if (options.subtitlesPath) {
     params.set("subtitles_path", options.subtitlesPath);

@@ -23,7 +23,12 @@ from dataclasses import dataclass
 from flask import jsonify, make_response
 
 from app.database import TableEpisodes, TableMovies, TableSportsEvents, database, select
-from subtitles.indexer.entries import entry_codec, normalize_codec
+from subtitles.indexer.entries import (
+    entry_codec,
+    entry_stream_index,
+    normalize_codec,
+    normalize_stream_index,
+)
 from subtitles.tools.embedded_extract import (
     ExtractionError,
     publication_scope,
@@ -117,13 +122,13 @@ def _embedded_entries(raw_subtitles, key):
     ]
 
 
-def _read(track, language_code, codec=None):
+def _read(track, language_code, codec=None, stream_index=None):
     """Read the row's track under ``language_code``, or an error tuple.
 
-    ``codec`` is the codec the row showed, as the embedded track actions
-    already send it: two text tracks with one language key and different
-    codecs are two rows, and each reads its own track. Without it a key with
-    any text entry reads the first one.
+    ``stream_index``, when sent, picks the exact stored track entry by its
+    0-based container subtitle stream index. ``codec`` picks between two text
+    tracks with one language key and different codecs when no stream_index is
+    present. Without either, a key with any text entry reads the first one.
     """
     table = _TABLES[track.media_type]
     raw_subtitles = database.execute(
@@ -137,6 +142,13 @@ def _read(track, language_code, codec=None):
     # From here on the key is the stored one, not the request's: the two name
     # the same track, and the cache file name is built from the stored one.
     base, hi, forced = split_embedded_language(entries[0][0])
+    requested_stream = normalize_stream_index(stream_index)
+    if requested_stream is not None:
+        by_stream = [
+            entry for entry in entries if entry_stream_index(entry) == requested_stream
+        ]
+        if by_stream:
+            entries = by_stream
     codecs = [entry_codec(entry) for entry in entries]
     if codec:
         if codec not in codecs:
@@ -152,6 +164,9 @@ def _read(track, language_code, codec=None):
         row_codec = text_codecs[0]
     if not os.path.isfile(track.video_path):
         return "Video file not found", 404
+    stream_kw = (
+        {"stream_index": requested_stream} if requested_stream is not None else {}
+    )
     extracted = extract_embedded_subtitle(
         track.video_path,
         base,
@@ -161,6 +176,7 @@ def _read(track, language_code, codec=None):
         arr_instance_id=track.arr_instance_id,
         exact=True,
         codec=row_codec,
+        **stream_kw,
     )
     if not extracted:
         return (
@@ -175,13 +191,13 @@ def _read(track, language_code, codec=None):
     )
 
 
-def _read_sports(track, language_code, codec=None):
+def _read_sports(track, language_code, codec=None, stream_index=None):
     """_read inside the manual operation every other sports file route uses."""
     from sportarr.errors import SportsNotFound
 
     try:
         with publication_scope(track) as (scoped_track, _guard, _context):
-            return _read(scoped_track, language_code, codec)
+            return _read(scoped_track, language_code, codec, stream_index=stream_index)
     except SportsNotFound:
         return "Media not found", 404
     except FileNotFoundError:
@@ -191,7 +207,12 @@ def _read_sports(track, language_code, codec=None):
 
 
 def read_embedded_track(
-    media_type, media_id, language_code, arr_instance_id=None, codec=None
+    media_type,
+    media_id,
+    language_code,
+    arr_instance_id=None,
+    codec=None,
+    stream_index=None,
 ):
     """An EmbeddedText, or a (message, status) tuple.
 
@@ -210,12 +231,17 @@ def read_embedded_track(
         return str(error), error.status
     codec = normalize_codec(codec)
     if media_type == "sports":
-        return _read_sports(track, language_code, codec)
-    return _read(track, language_code, codec)
+        return _read_sports(track, language_code, codec, stream_index=stream_index)
+    return _read(track, language_code, codec, stream_index=stream_index)
 
 
 def get_embedded_content(
-    media_type, media_id, language_code, arr_instance_id=None, codec=None
+    media_type,
+    media_id,
+    language_code,
+    arr_instance_id=None,
+    codec=None,
+    stream_index=None,
 ):
     """The content route's answer for ``?source=embedded``.
 
@@ -225,7 +251,12 @@ def get_embedded_content(
     file the next request could conditionally match.
     """
     track = read_embedded_track(
-        media_type, media_id, language_code, arr_instance_id, codec=codec
+        media_type,
+        media_id,
+        language_code,
+        arr_instance_id,
+        codec=codec,
+        stream_index=stream_index,
     )
     if not isinstance(track, EmbeddedText):
         return track

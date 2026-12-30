@@ -210,7 +210,7 @@ def ocr_codec(track, requested=None):
     raise NotExtractable(f"OCR reads PGS and VobSub tracks only, and {reason}")
 
 
-def ocr_stream(track, codec):
+def ocr_stream(track, codec, *, stream_index=None):
     """Which of the video's subtitle streams (ffmpeg's ``0:s:N``) OCR reads for ``track``.
 
     Only a track of the row's own image family with exactly its HI and forced
@@ -234,6 +234,7 @@ def ocr_stream(track, codec):
         exact=True,
         und_default_language=_und_default_language(),
         accept=lambda found: is_ocr_codec(found) and bitmap_family(found) == family,
+        stream_index=stream_index,
     )
     if index is None:
         raise NotExtractable(
@@ -433,7 +434,7 @@ def ocr_engine():
     return TesseractEngine()
 
 
-def ocr_track(track, codec, *, progress=None, engine=None):
+def ocr_track(track, codec, *, progress=None, engine=None, stream_index=None):
     """Read ``track`` with OCR and write the SRT next to its video.
 
     Returns ``(path, OcrResult)``. Raises ExtractionError, OcrError or
@@ -475,7 +476,7 @@ def ocr_track(track, codec, *, progress=None, engine=None):
         )[0]
         refuse_unwritable_folder(os.path.dirname(destination))
         with one_run_at_a_time():
-            index = ocr_stream(scoped, codec)
+            index = ocr_stream(scoped, codec, stream_index=stream_index)
             canvas = subtitle_canvas(scoped.video_path, index, bitmap_family(codec))
             result = run_ocr(
                 scoped.video_path,
@@ -522,13 +523,14 @@ def ocr_embedded(
     codec=None,
     *,
     progress=None,
+    stream_index=None,
 ):
     """ocr_track for the row a request or a mass item names."""
     track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
     # Re-read the row's listing at run time: a track hidden after the request was
     # queued disappears from it, and must not be read from the video anyway.
     codec = ocr_codec(track, codec)
-    return ocr_track(track, codec, progress=progress)
+    return ocr_track(track, codec, progress=progress, stream_index=stream_index)
 
 
 def job_progress(job_id, language):
@@ -575,6 +577,7 @@ def ocr_embedded_track(
     codec=None,
     label=None,
     job_id=None,
+    stream_index=None,
 ):
     """OCR to text, as a queued job. Returns the job id when it queues one.
 
@@ -599,6 +602,7 @@ def ocr_embedded_track(
             forced,
             codec,
             progress=job_progress(job_id, language),
+            stream_index=stream_index,
         )
     except SubtitleFileExists as error:
         raise JobFailed(

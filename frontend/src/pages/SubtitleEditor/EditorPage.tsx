@@ -80,6 +80,7 @@ import {
   editorSearchWithoutSource,
   readEditorCodec,
   readEditorSource,
+  readEditorStreamIndex,
   readEditorSubtitlesPath,
 } from "./editorScope";
 import EditorToolbar from "./EditorToolbar";
@@ -140,6 +141,7 @@ export default function EditorPage() {
   // Save, and on Save As or a language switch, it works on files.
   const source = readEditorSource(searchParams);
   const codec = readEditorCodec(searchParams);
+  const streamIndex = readEditorStreamIndex(searchParams);
   const subtitlesPath = readEditorSubtitlesPath(searchParams);
   const editorSearch = editorSearchWithoutSource(searchParams);
   const navigate = useNavigate();
@@ -176,6 +178,7 @@ export default function EditorPage() {
     source,
     codec,
     undefined,
+    streamIndex,
     subtitlesPath,
   );
 
@@ -186,6 +189,7 @@ export default function EditorPage() {
     language,
     source,
     codec,
+    streamIndex,
     subtitlesPath,
   ]);
   const fetchedData = queryResult?.data;

@@ -136,10 +136,11 @@ def _listing(stored):
     return value if isinstance(value, list) else []
 
 
-def _embedded_entries(stored, key):
-    """Every stored embedded entry with this key. One hide covers all of them:
-    an SRT and a PGS English track on one remux share the key ``en``."""
-    return [
+def _embedded_entries(stored, key, stream_index=None):
+    """Every stored embedded entry with this key (filtered to ``stream_index`` when provided)."""
+    from subtitles.indexer.entries import entry_stream_index
+
+    entries = [
         entry
         for entry in _listing(stored)
         if isinstance(entry, (list, tuple))
@@ -147,6 +148,9 @@ def _embedded_entries(stored, key):
         and entry[0] == key
         and not (len(entry) > 1 and entry[1])
     ]
+    if stream_index is not None:
+        return [entry for entry in entries if entry_stream_index(entry) == stream_index]
+    return entries
 
 
 def _variant(key):
@@ -181,9 +185,10 @@ def _table(media_type):
     return TableMovies if media_type == "movie" else TableEpisodes
 
 
-def _still_listed(media_type, media_id, key):
-    """True when the row's stored listing still carries an embedded ``key``,
-    or when the listing cannot be read: a hide must not stay behind unseen."""
+def _still_listed(media_type, media_id, key, stream_index=None):
+    """True when the row's stored listing still carries an embedded ``key``
+    (for ``stream_index`` when specified), or when the listing cannot be read:
+    a hide must not stay behind unseen."""
     table = _table(media_type)
     try:
         stored = (
@@ -196,7 +201,7 @@ def _still_listed(media_type, media_id, key):
             "BAZARR could not read back the subtitles of %s %s", media_type, media_id
         )
         return True
-    return bool(_embedded_entries(stored, key))
+    return bool(_embedded_entries(stored, key, stream_index=stream_index))
 
 
 def _outcome(media_type, media_id, key, previous_missing):
@@ -331,6 +336,12 @@ class _Body:
     parser.add_argument(
         "forced", type=str, required=False, help='Forced track, "True" or "False"'
     )
+    parser.add_argument(
+        "stream_index",
+        type=int,
+        required=False,
+        help="0-based subtitle stream index within the container",
+    )
 
     @classmethod
     def parse(cls):
@@ -348,7 +359,10 @@ class _Body:
         )
         if key is None:
             raise _Refused("language must be a language code", 400)
-        return media_type, media_id, args.get("arr_instance_id"), key
+        stream_index = args.get("stream_index")
+        if stream_index is not None and stream_index < 0:
+            raise _Refused("stream_index must be a non-negative integer", 400)
+        return media_type, media_id, args.get("arr_instance_id"), key, stream_index
 
 
 @api_ns_embedded_hidden.route("subtitles/embedded-hidden")
@@ -394,30 +408,30 @@ class EmbeddedHiddenTracks(Resource):
             applicable = applicable_owners(owners[media_id])
             seen = set()
             for row in rows:
+                row_key = (row.language, row.stream_index)
                 if (
                     row.media_id not in groups[media_id]
                     or row.arr_instance_id not in applicable
-                    or row.language in seen
+                    or row_key in seen
                 ):
                     continue
-                seen.add(row.language)
+                seen.add(row_key)
                 base, hi, forced = _variant(row.language)
-                data.append(
-                    {
-                        "media_type": media_type,
-                        "media_id": media_id,
-                        "arr_instance_id": row.arr_instance_id or None,
-                        "language": row.language,
-                        "code2": base,
-                        "name": _language_name(base),
-                        "hi": hi,
-                        "forced": forced,
-                        "codec": row.codec,
-                        "hidden_at": row.hidden_at.isoformat()
-                        if row.hidden_at
-                        else None,
-                    }
-                )
+                entry = {
+                    "media_type": media_type,
+                    "media_id": media_id,
+                    "arr_instance_id": row.arr_instance_id or None,
+                    "language": row.language,
+                    "code2": base,
+                    "name": _language_name(base),
+                    "hi": hi,
+                    "forced": forced,
+                    "codec": row.codec,
+                    "hidden_at": row.hidden_at.isoformat() if row.hidden_at else None,
+                }
+                if row.stream_index is not None and row.stream_index >= 0:
+                    entry["stream_index"] = row.stream_index
+                data.append(entry)
         return {"data": data}, 200
 
     @authenticate
@@ -433,11 +447,11 @@ class EmbeddedHiddenTracks(Resource):
     def post(self):
         """Hide an embedded track. The media file is not changed."""
         try:
-            media_type, media_id, arr_instance_id, key = _Body.parse()
+            media_type, media_id, arr_instance_id, key, stream_index = _Body.parse()
             original, mapped, owner, stored, ids = _media(
                 media_type, media_id, arr_instance_id
             )
-            entries = _embedded_entries(stored, key)
+            entries = _embedded_entries(stored, key, stream_index=stream_index)
             if not entries:
                 return "No embedded track with that language on this item.", 404
             # The re-index below is what removes the track. It cannot read a
@@ -464,8 +478,17 @@ class EmbeddedHiddenTracks(Resource):
                     if len(entry) > 3 and isinstance(entry[3], str) and entry[3]
                 }
             )
+            stream_kw = (
+                {"stream_index": stream_index} if stream_index is not None else {}
+            )
             recorded = hide_track(
-                session, media_type, media_id, owner, key, ", ".join(codecs) or None
+                session,
+                media_type,
+                media_id,
+                owner,
+                key,
+                ", ".join(codecs) or None,
+                **stream_kw,
             )
             failure = None
             try:
@@ -477,7 +500,7 @@ class EmbeddedHiddenTracks(Resource):
             # could not be read, and the sports indexer then keeps the listing
             # it had, so the listing proves nothing there.
             if isinstance(failure, _Refused) or _still_listed(
-                media_type, media_id, key
+                media_type, media_id, key, stream_index=stream_index
             ):
                 # Not applied. The sports re-read refused the file, or the stored
                 # listing still carries the track: the re-index failed before it
@@ -490,7 +513,14 @@ class EmbeddedHiddenTracks(Resource):
                 # next index.
                 if recorded:
                     try:
-                        unhide_track(session, media_type, [media_id], owner, key)
+                        unhide_track(
+                            session,
+                            media_type,
+                            [media_id],
+                            owner,
+                            key,
+                            **stream_kw,
+                        )
                     except Exception:
                         logging.exception(
                             "BAZARR could not take back a hide it could not apply"
@@ -518,7 +548,7 @@ class EmbeddedHiddenTracks(Resource):
     def delete(self):
         """Unhide an embedded track. The next index lists it again."""
         try:
-            media_type, media_id, arr_instance_id, key = _Body.parse()
+            media_type, media_id, arr_instance_id, key, stream_index = _Body.parse()
             original, mapped, owner, _stored, ids = _media(
                 media_type, media_id, arr_instance_id, require_available=False
             )
@@ -528,7 +558,17 @@ class EmbeddedHiddenTracks(Resource):
                 if media_type == "episode"
                 else {media_id}
             )
-            unhide_track(session, media_type, sorted(targets), owner, key)
+            stream_kw = (
+                {"stream_index": stream_index} if stream_index is not None else {}
+            )
+            unhide_track(
+                session,
+                media_type,
+                sorted(targets),
+                owner,
+                key,
+                **stream_kw,
+            )
             # A file that cannot be read now, or a re-index that fails, lists
             # the track at the next successful index. The record is gone
             # either way, so this is not an error for the request.

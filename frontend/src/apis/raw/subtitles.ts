@@ -165,6 +165,7 @@ export interface EmbeddedHiddenTrack {
   hi: boolean;
   forced: boolean;
   codec: string | null;
+  stream_index?: number | null;
   hidden_at: string | null;
 }
 
@@ -175,6 +176,7 @@ export interface EmbeddedTrackForm {
   language: string;
   hi: PythonBoolean;
   forced: PythonBoolean;
+  stream_index?: number | null;
 }
 
 export interface TrackLanguage {
@@ -398,16 +400,24 @@ class SubtitlesApi extends BaseApi {
     arrInstanceId?: number,
     source?: SubtitleSource,
     codec?: string,
+    streamIndex?: number,
   ) {
     // language is the viewer/editor language key ("en", "en:hi", ...).
     // mediaId is the upstream id for episodes and movies, the local event id
     // for sports. source "embedded" streams the track inside the video, and
-    // codec picks between two text tracks that share one language key.
+    // codec/streamIndex pick between tracks that share one language key.
     const base = SUBTITLE_ROUTE_BASE[mediaType];
     return client.axios.get<Blob>(
       `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/download`,
       {
-        params: { arr_instance_id: arrInstanceId, source, codec },
+        params: {
+          // eslint-disable-next-line camelcase
+          arr_instance_id: arrInstanceId,
+          source,
+          codec,
+          // eslint-disable-next-line camelcase
+          stream_index: streamIndex,
+        },
         responseType: "blob",
       },
     );
@@ -420,6 +430,7 @@ class SubtitlesApi extends BaseApi {
     arrInstanceId?: number,
     source?: SubtitleSource,
     codec?: string,
+    streamIndex?: number,
     subtitlesPath?: string,
   ) {
     const base = subtitleRouteBase(mediaType);
@@ -427,9 +438,13 @@ class SubtitlesApi extends BaseApi {
     const response = await client.axios.get<SubtitleContentResponse>(url, {
       // undefined params are dropped, so a file read is unchanged.
       params: {
+        // eslint-disable-next-line camelcase
         arr_instance_id: arrInstanceId,
         source,
         codec,
+        // eslint-disable-next-line camelcase
+        stream_index: streamIndex,
+        // eslint-disable-next-line camelcase
         subtitles_path: subtitlesPath,
       },
     });

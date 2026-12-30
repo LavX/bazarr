@@ -135,6 +135,13 @@ def _request_subtitles_path():
     return raw.strip() if isinstance(raw, str) and raw.strip() else None
 
 
+def _request_stream_index():
+    """The 0-based embedded subtitle stream index the row showed, or None."""
+    from subtitles.indexer.entries import normalize_stream_index
+
+    return normalize_stream_index(request.args.get("stream_index"))
+
+
 def _language_non_sync_modifiers(code):
     return sorted(
         modifier.lower()
@@ -1179,7 +1186,12 @@ def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=N
         from .embedded_source import get_embedded_content
 
         return get_embedded_content(
-            media_type, media_id, language_code, arr_instance_id, codec=_request_codec()
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id,
+            codec=_request_codec(),
+            stream_index=_request_stream_index(),
         )
     result = resolve_subtitle_path(
         media_type,

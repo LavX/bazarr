@@ -647,7 +647,13 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
     <SubtitleToolsMenu
       selections={selections}
       embeddedTrack={
-        isSubtitleTrack(path) ? { codec: item.codec ?? null } : undefined
+        isSubtitleTrack(path)
+          ? {
+              codec: item.codec ?? null,
+              // eslint-disable-next-line camelcase
+              stream_index: item.stream_index ?? null,
+            }
+          : undefined
       }
       trackLabel={embeddedTrackLabel(item)}
       coveredTracks={
@@ -667,7 +673,14 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
               "movie",
               radarrId,
               buildSubtitleLanguageKey(item),
-              { arrInstanceId: movie.arr_instance_id, source, codec },
+              {
+                arrInstanceId: movie.arr_instance_id,
+                source,
+                codec,
+                streamIndex: source
+                  ? (item.stream_index ?? undefined)
+                  : undefined,
+              },
             ),
           );
         } else if (action === "edit") {
@@ -677,7 +690,14 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
               "movie",
               radarrId,
               buildSubtitleLanguageKey(item),
-              { arrInstanceId: movie.arr_instance_id, source, codec },
+              {
+                arrInstanceId: movie.arr_instance_id,
+                source,
+                codec,
+                streamIndex: source
+                  ? (item.stream_index ?? undefined)
+                  : undefined,
+              },
             ),
           );
         } else if (action === "compare-sync") {
@@ -690,6 +710,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
             arrInstanceId: movie.arr_instance_id,
             source,
             codec,
+            streamIndex: source ? (item.stream_index ?? undefined) : undefined,
           });
         } else if (action === "delete" && path) {
           await remove.mutateAsync({
@@ -710,6 +731,9 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
             media_type: "movie",
             media_id: movie.id,
             arr_instance_id: movie.arr_instance_id,
+            ...(item.stream_index != null
+              ? { stream_index: item.stream_index }
+              : {}),
             /* eslint-enable camelcase */
             language: code2,
             hi: toPython(hi),

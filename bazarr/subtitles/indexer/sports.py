@@ -33,7 +33,7 @@ from sportarr.parser import positive_id
 from sportarr.settings import get_sports_settings
 from sportarr.sync.leagues import notify, require_sportarr
 from subtitles.adaptive_searching import is_search_given_up
-from subtitles.embedded_hidden import hidden_languages
+from subtitles.embedded_hidden import hidden_languages, is_track_hidden
 from subtitles.mismatch import prune_mismatches_for_media
 from subtitles.indexer.entries import embedded_entry
 from subtitles.indexer.utils import (
@@ -468,11 +468,16 @@ def store_subtitles_sports(
         if settings.general.use_embedded_subs:
             # Hidden tracks are skipped: not listed, and not counted by _missing.
             hidden = hidden_languages(
-                database, "sports", [context.event_id], context.arr_instance_id
+                database,
+                "sports",
+                [context.event_id],
+                context.arr_instance_id,
+                include_streams=True,
             )
             for track in embedded_subtitles_from_metadata(data):
                 language, forced, hi, codec = track[:4]
                 title = track[4] if len(track) > 4 else None
+                stream_index = getattr(track, "stream_index", None)
                 if codec and (
                     (settings.general.ignore_pgs_subs and codec.lower() == "pgs")
                     or (
@@ -495,10 +500,12 @@ def store_subtitles_sports(
                     code = normalize_subtitle_language_variant(
                         code, forced=forced, hi=hi
                     )
-                    if code in hidden:
+                    if is_track_hidden(hidden, code, stream_index):
                         note_uncounted_track(uncounted_codes, code, codec, hidden=True)
                         continue
-                    actual.append(embedded_entry(code, codec, title))
+                    actual.append(
+                        embedded_entry(code, codec, title, stream_index=stream_index)
+                    )
                     embedded_codes.append(code)
         actual.extend(_external(context, mappings, ownership_index, cancel))
         with sports_transaction(database) as session:

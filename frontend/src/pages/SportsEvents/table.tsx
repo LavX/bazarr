@@ -243,13 +243,14 @@ const EventSubtitleBadge: FunctionComponent<{
   // picks between two text tracks that share a language key.
   const source = isEmbedded && !missing ? ("embedded" as const) : undefined;
   const codec = source ? (subtitle.codec ?? undefined) : undefined;
+  const streamIndex = source ? (subtitle.stream_index ?? undefined) : undefined;
   const editorUrl = (action: "preview" | "edit") =>
     subtitleEditorUrl(
       action,
       "sports",
       event.id,
       buildSubtitleLanguageKey(subtitle),
-      { arrInstanceId: event.arr_instance_id, source, codec },
+      { arrInstanceId: event.arr_instance_id, source, codec, streamIndex },
     );
 
   const badgeEl = missing ? (
@@ -298,7 +299,13 @@ const EventSubtitleBadge: FunctionComponent<{
         arrInstanceId={event.arr_instance_id}
         mediaLabel={event.title}
         embeddedTrack={
-          isEmbedded ? { codec: subtitle.codec ?? null } : undefined
+          isEmbedded
+            ? {
+                codec: subtitle.codec ?? null,
+                // eslint-disable-next-line camelcase
+                stream_index: subtitle.stream_index ?? null,
+              }
+            : undefined
         }
         trackLabel={hideLabel(subtitle)}
         coveredTracks={
@@ -342,6 +349,7 @@ const EventSubtitleBadge: FunctionComponent<{
               arrInstanceId: event.arr_instance_id,
               source,
               codec,
+              streamIndex,
             });
           } else if (action === "rebuild") {
             combine.mutate({
@@ -371,6 +379,9 @@ const EventSubtitleBadge: FunctionComponent<{
               media_type: "sports",
               media_id: event.id,
               arr_instance_id: event.arr_instance_id,
+              ...(subtitle.stream_index != null
+                ? { stream_index: subtitle.stream_index }
+                : {}),
               /* eslint-enable camelcase */
               language: subtitle.code2,
               hi: toPython(subtitle.hi),

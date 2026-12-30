@@ -337,7 +337,15 @@ export function SourceSubtitleMenu({
           onOpenChange?.(open);
         },
       }}
-      embeddedTrack={isEmbedded ? { codec: subtitle.codec ?? null } : undefined}
+      embeddedTrack={
+        isEmbedded
+          ? {
+              codec: subtitle.codec ?? null,
+              // eslint-disable-next-line camelcase
+              stream_index: subtitle.stream_index ?? null,
+            }
+          : undefined
+      }
       trackLabel={embeddedTrackLabel(subtitle)}
       coveredTracks={
         isEmbedded
@@ -363,10 +371,13 @@ export function SourceSubtitleMenu({
           void rebuildFile();
         } else if (action === "hide" && isEmbedded) {
           hide.mutate({
-            // eslint-disable-next-line camelcase
+            /* eslint-disable camelcase */
             media_type: "source",
-            // eslint-disable-next-line camelcase
             media_id: item.id,
+            ...(subtitle.stream_index != null
+              ? { stream_index: subtitle.stream_index }
+              : {}),
+            /* eslint-enable camelcase */
             language: subtitle.code2,
             hi: toPython(subtitle.hi),
             forced: toPython(subtitle.forced),

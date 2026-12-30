@@ -171,14 +171,16 @@ def test_a_sports_hide_leaves_every_other_track_with_its_codec(
 
     hide_track(session, "sports", 61, 1, "de", "pgs")
     stored = module.store_subtitles_sports(61, 1)
-    assert [entry for entry in stored if not entry[1]] == [["fr", None, None, "subrip"]]
+    assert [entry[:4] for entry in stored if not entry[1]] == [
+        ["fr", None, None, "subrip"]
+    ]
     assert [entry[0] for entry in stored if entry[1]] == ["en:hi"]
     assert ast.literal_eval(row(session, 61).subtitles) == stored
     assert ast.literal_eval(row(session, 61).missing_subtitles) == ["de"]
 
     unhide_track(session, "sports", [61], 1, "de")
     stored = module.store_subtitles_sports(61, 1)
-    assert [entry for entry in stored if not entry[1]] == [
+    assert [entry[:4] for entry in stored if not entry[1]] == [
         ["fr", None, None, "subrip"],
         ["de", None, None, "pgs"],
     ]
