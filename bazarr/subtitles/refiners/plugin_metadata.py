@@ -189,20 +189,24 @@ def _invoke_plugin_refiner(
     from provider_hub import plugin_host
 
     ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
-    call_secrets = (
-        plugin_host._secrets_for(ctx, cfg, secrets)
-        if ctx is not None and getattr(ctx, "page", None) is not None
-        else secrets
-    )
+    if ctx is not None and getattr(ctx, "page", None) is not None:
+        call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
+        endpoint_hint = plugin_host._origin_hint(ctx, cfg)
+    else:
+        call_secrets = secrets
+        endpoint_hint = None
     response = plugin_host.call_plugin(
         plugin_id,
         "run",
         {
-            "op": "refine",
-            "config": cfg or {},
-            "media": media_payload,
+            "request": {
+                "op": "refine",
+                "config": cfg or {},
+                "media": media_payload,
+            }
         },
         secrets=call_secrets or None,
+        endpoint_hint=endpoint_hint,
         timeout=PLUGIN_REFINER_TIMEOUT_SECONDS,
         network=allow_network,
         allow_video_path_from_params=False,

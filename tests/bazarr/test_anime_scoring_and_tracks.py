@@ -291,3 +291,70 @@ def test_generic_metadata_refiner_plugin_hook_runs_before_anidb_and_fails_open()
     # Direct _apply_identifiers does not overwrite existing tvdb_id.
     _apply_identifiers(video, {"tvdb_id": 999999})
     assert video.series_tvdb_id == 367147
+
+
+def test_invoke_plugin_refiner_uses_request_envelope_endpoint_hint_and_sdk_dispatch():
+    from bazarr.provider_hub.sdk_dist.bazarr_plugin_sdk._worker_base import (
+        standard_worker_methods,
+    )
+    from subtitles.refiners.plugin_metadata import (
+        PLUGIN_REFINER_TIMEOUT_SECONDS,
+        _invoke_plugin_refiner,
+    )
+
+    captured: dict[str, object] = {}
+    fake_ctx = SimpleNamespace(page=SimpleNamespace(origin_field="server_url"))
+    fake_cfg = {"server_url": "http://refiner.local:8111"}
+    fake_secrets = {"api_key": "tok-123"}
+
+    def fake_call_plugin(plugin_id, op, params, **kwargs):
+        captured["plugin_id"] = plugin_id
+        captured["op"] = op
+        captured["params"] = params
+        captured["kwargs"] = kwargs
+        return {"ok": True, "matched": True, "identifiers": {"series_anidb_id": 42}}
+
+    with (
+        patch(
+            "provider_hub.plugin_host.optional_context_config",
+            return_value=(fake_ctx, fake_cfg, fake_secrets),
+        ),
+        patch(
+            "provider_hub.plugin_host._secrets_for",
+            return_value={"api_key": "tok-123"},
+        ),
+        patch(
+            "provider_hub.plugin_host._origin_hint",
+            return_value="http://refiner.local:8111",
+        ),
+        patch("provider_hub.plugin_host.call_plugin", side_effect=fake_call_plugin),
+    ):
+        res = _invoke_plugin_refiner(
+            "local_refiner",
+            {"media_type": "episode", "path": "/anime/ShowA/S01E01.mkv"},
+            allow_network=True,
+        )
+
+    assert res == {"ok": True, "matched": True, "identifiers": {"series_anidb_id": 42}}
+    assert captured["plugin_id"] == "local_refiner"
+    assert captured["op"] == "run"
+    params = captured["params"]
+    assert isinstance(params, dict) and set(params.keys()) == {"request"}
+    req_inner = params["request"]
+    assert req_inner["op"] == "refine"
+    assert req_inner["config"] == fake_cfg
+    assert req_inner["media"]["path"] == "/anime/ShowA/S01E01.mkv"
+
+    kwargs = captured["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert kwargs["secrets"] == {"api_key": "tok-123"}
+    assert kwargs["endpoint_hint"] == "http://refiner.local:8111"
+    assert kwargs["timeout"] == PLUGIN_REFINER_TIMEOUT_SECONDS
+    assert kwargs["network"] is True
+    assert kwargs["allow_video_path_from_params"] is False
+
+    # Verify compatibility with the live SDK MethodSpec for ExtensionPlugin.run.
+    spec = standard_worker_methods("run")["run"]
+    assert spec.params == ("request",)
+    assert spec.embed_secrets_in == "request"
+    assert all(p in params for p in spec.params)
