@@ -1,34 +1,24 @@
 """
-Tests for the CORS switch in create_app.
-
-`settings.get('cors', 'enabled')` reads as "the cors.enabled flag" but is
-dynaconf's get(key, default): it returns the whole `cors` section, and a
-non-empty dict is truthy. CORS was therefore enabled on every install
-regardless of the setting, so every route answered with
-Access-Control-Allow-Origin: *, the unauthenticated login endpoint included.
+Tests for the CORS allowlist policy in create_app.
 """
 
 from types import SimpleNamespace
 
-import pytest
 from flask import Flask
 from flask_cors import CORS
 
 
-def _app_with_cors_setting(enabled):
-    """Reproduce create_app's decision in isolation.
-
-    The real create_app opens a database and a Socket.IO server, neither of
-    which this question needs. What matters is the predicate and the resulting
-    header, so the test drives the same expression against a bare app.
-    """
+def _app_with_cors_setting(enabled, allowed_origins=""):
     from app import app as app_module
 
-    settings = SimpleNamespace(cors=SimpleNamespace(enabled=enabled))
+    settings = SimpleNamespace(
+        cors=SimpleNamespace(enabled=enabled, allowed_origins=allowed_origins)
+    )
     flask_app = Flask(__name__)
 
-    if app_module.cors_is_enabled(settings):
-        CORS(flask_app)
+    origins = app_module.cors_allowed_origins(settings)
+    if origins:
+        CORS(flask_app, origins=origins, supports_credentials=False)
 
     @flask_app.route("/probe")
     def probe():
@@ -37,21 +27,42 @@ def _app_with_cors_setting(enabled):
     return flask_app
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_cors_header_follows_the_setting(enabled):
-    client = _app_with_cors_setting(enabled).test_client()
+def test_cors_disabled_emits_no_allow_origin():
+    client = _app_with_cors_setting(False, "https://dash.example").test_client()
+    response = client.get("/probe", headers={"Origin": "https://dash.example"})
+    assert "Access-Control-Allow-Origin" not in response.headers
 
+
+def test_cors_enabled_without_allowlist_does_not_emit_wildcard():
+    client = _app_with_cors_setting(True, "").test_client()
     response = client.get("/probe", headers={"Origin": "https://evil.example"})
+    assert "Access-Control-Allow-Origin" not in response.headers
 
-    has_header = "Access-Control-Allow-Origin" in response.headers
-    assert has_header is enabled
+
+def test_cors_enabled_with_explicit_allowlist_permits_only_listed_origins():
+    client = _app_with_cors_setting(
+        True, "https://dash.example, http://localhost:3000"
+    ).test_client()
+
+    allowed = client.get("/probe", headers={"Origin": "https://dash.example"})
+    assert allowed.headers.get("Access-Control-Allow-Origin") == "https://dash.example"
+    assert allowed.headers.get("Access-Control-Allow-Credentials") is None
+
+    blocked = client.get("/probe", headers={"Origin": "https://evil.example"})
+    assert "Access-Control-Allow-Origin" not in blocked.headers
 
 
 def test_the_predicate_reads_the_flag_not_the_section():
     """A truthy section must not be mistaken for a truthy flag."""
-    from app.app import cors_is_enabled
+    from app.app import cors_allowed_origins, cors_is_enabled
 
     assert (
         cors_is_enabled(SimpleNamespace(cors=SimpleNamespace(enabled=False))) is False
     )
     assert cors_is_enabled(SimpleNamespace(cors=SimpleNamespace(enabled=True))) is True
+    assert (
+        cors_allowed_origins(
+            SimpleNamespace(cors=SimpleNamespace(enabled=True, allowed_origins="*"))
+        )
+        == []
+    )

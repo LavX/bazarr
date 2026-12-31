@@ -893,6 +893,12 @@ validators = [
     ),
     # cors section
     Validator("cors.enabled", must_exist=True, default=False, is_type_of=bool),
+    Validator(
+        "cors.allowed_origins",
+        must_exist=True,
+        default="",
+        is_type_of=(str, list),
+    ),
     # backup section
     Validator(
         "backup.folder",

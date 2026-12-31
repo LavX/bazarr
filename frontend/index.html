@@ -25,16 +25,6 @@
     <script id="bazarr-server-inject" type="application/json">
       {{BAZARR_SERVER_INJECT | tojson | safe}}
     </script>
-    <script>
-      try {
-        const injectEl = document.getElementById("bazarr-server-inject");
-        if (injectEl && injectEl.textContent) {
-          window.Bazarr = JSON.parse(injectEl.textContent);
-        }
-      } catch (error) {
-        // Unrendered template placeholder in local dev without Flask.
-      }
-    </script>
     <script type="module" src="./src/dom.tsx"></script>
   </body>
 </html>
