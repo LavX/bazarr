@@ -587,8 +587,8 @@ def test_content_resolve_subtitle_path_disambiguates_and_enforces_containment(
 def test_inventory_api_endpoints_and_validation(monkeypatch, tmp_path):
     from api import api_bp
     from api.subtitles import inventory as inv_api
-    from app.config import settings as app_settings
     from app.database import Base, TableSubtitleInventory
+    from auth_test_helpers import seed_bootstrap_admin
     from flask import Flask
     from subtitles import inventory, inventory_bulk
 
@@ -598,7 +598,7 @@ def test_inventory_api_endpoints_and_validation(monkeypatch, tmp_path):
     try:
         monkeypatch.setattr(inventory, "database", session)
         monkeypatch.setattr(inventory_bulk, "database", session)
-        monkeypatch.setattr(app_settings.auth, "apikey", "test-key", raising=False)
+        seed_bootstrap_admin(session, monkeypatch, api_key="test-key")
         monkeypatch.setattr(
             inv_api, "run_inventory_bulk_job", lambda **kw: "job-bulk-1"
         )
