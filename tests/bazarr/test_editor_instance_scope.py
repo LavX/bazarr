@@ -181,15 +181,13 @@ def test_editor_hls_passes_arr_instance_id(monkeypatch):
 
 @pytest.fixture(params=["movie", "episode"])
 def hls_client(request, schema_session, monkeypatch, tmp_path):
-    from api import utils
     from api.editor import editor, stream_token
     from app.database import TableEpisodes, TableMovies, TableShows
+    from auth_test_helpers import seed_bootstrap_admin
 
     media_type = request.param
     api_key = "editor +/&=?%#"
-    monkeypatch.setattr(
-        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
-    )
+    seed_bootstrap_admin(schema_session, monkeypatch, api_key=api_key)
     monkeypatch.setattr(
         stream_token, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
     )
@@ -676,14 +674,12 @@ def test_editor_sync_passes_arr_instance_id(monkeypatch):
 
 @pytest.fixture
 def editor_client(schema_session, monkeypatch, tmp_path):
-    from api import utils
     from api.editor import editor
     from app.database import TableMovies
+    from auth_test_helpers import seed_bootstrap_admin
 
     api_key = "editor +/&=?%#"
-    monkeypatch.setattr(
-        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
-    )
+    seed_bootstrap_admin(schema_session, monkeypatch, api_key=api_key)
     monkeypatch.setattr(editor, "database", schema_session)
     monkeypatch.setattr(editor.path_mappings, "path_replace_movie", lambda path: path)
     monkeypatch.setattr(
@@ -826,11 +822,10 @@ def test_query_key_outside_the_editor_still_accepted_with_a_warning(
     # Only the editor routes are header only; the rest of the API keeps the
     # legacy fallback for third-party clients.
     from api import utils
+    from auth_test_helpers import seed_bootstrap_admin
 
     caplog.set_level(logging.WARNING)
-    monkeypatch.setattr(
-        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey="other-key"))
-    )
+    seed_bootstrap_admin(None, monkeypatch, api_key="other-key")
     app = Flask(__name__)
 
     @app.route("/api/system/badges")

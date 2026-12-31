@@ -243,15 +243,16 @@ def test_search_mixed_results_keep_local_ids_and_owners(schema_session, monkeypa
 
 
 def test_system_searches_route_requires_api_key(schema_session, monkeypatch):
-    from api import utils
     from api.system import searches
     from api.system.searches import api_ns_system_searches
+
+    from auth_test_helpers import seed_bootstrap_admin
 
     settings = _search_settings(use_radarr=True, apikey="secret")
     monkeypatch.setattr(searches, "database", schema_session)
     monkeypatch.setattr(searches, "base_url", "")
     monkeypatch.setattr(searches, "settings", settings)
-    monkeypatch.setattr(utils, "settings", settings)
+    seed_bootstrap_admin(schema_session, monkeypatch, api_key="secret")
 
     app = Flask(__name__)
     api = Api(app)
@@ -263,16 +264,17 @@ def test_system_searches_route_requires_api_key(schema_session, monkeypatch):
 
 
 def test_system_searches_route_returns_json_with_api_key(schema_session, monkeypatch):
-    from api import utils
     from api.system import searches
     from api.system.searches import api_ns_system_searches
     from app.database import TableMovies
+
+    from auth_test_helpers import seed_bootstrap_admin
 
     settings = _search_settings(use_radarr=True, apikey="secret")
     monkeypatch.setattr(searches, "database", schema_session)
     monkeypatch.setattr(searches, "base_url", "")
     monkeypatch.setattr(searches, "settings", settings)
-    monkeypatch.setattr(utils, "settings", settings)
+    seed_bootstrap_admin(schema_session, monkeypatch, api_key="secret")
 
     schema_session.add(
         TableMovies(

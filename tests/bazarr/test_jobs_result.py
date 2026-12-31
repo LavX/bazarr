@@ -97,13 +97,14 @@ def test_the_result_route_reads_a_job_and_answers_404_for_a_stranger(monkeypatch
 
     import api.system.jobs as jobs_api
     from api import api_bp
-    from app.config import settings
 
     queue = private_queue(monkeypatch)
     job_id = _running_job(queue)
     queue.publish_job_result(job_id, [{"provider": "x"}])
     monkeypatch.setattr(jobs_api, "jobs_queue", queue)
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     headers = {"X-API-KEY": "synthetic-bazarr-key"}
 
     app = Flask(__name__)

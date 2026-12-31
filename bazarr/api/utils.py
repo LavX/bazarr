@@ -161,13 +161,28 @@ def _user_request_scope():
     return activity.user_action()
 
 
+def _resolve_principal_from_key(token):
+    if not token:
+        return None
+    from app.auth.store import resolve_api_key
+
+    return resolve_api_key(token)
+
+
+def _bind_principal(principal):
+    from app.auth.store import touch_last_used
+
+    g.principal = principal
+    touch_last_used(principal.user_id)
+
+
 def authenticate(actual_method):
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
-        apikey_settings = settings.auth.apikey
         apikey_header = request.headers.get("X-API-KEY")
-
-        if _safe_apikey_compare(apikey_header, apikey_settings):
+        principal = _resolve_principal_from_key(apikey_header)
+        if principal is not None:
+            _bind_principal(principal)
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
 
@@ -185,9 +200,10 @@ def authenticate(actual_method):
             if request.mimetype == "application/x-www-form-urlencoded"
             else None
         )
-        if _safe_apikey_compare(apikey_get, apikey_settings) or _safe_apikey_compare(
-            apikey_post, apikey_settings
-        ):
+        principal = _resolve_principal_from_key(
+            apikey_get
+        ) or _resolve_principal_from_key(apikey_post)
+        if principal is not None:
             if "/webhooks/" not in request.path:
                 logging.warning(
                     "API key passed via query string or an urlencoded form body is deprecated. "
@@ -196,6 +212,7 @@ def authenticate(actual_method):
                     request.method,
                     request.path,
                 )
+            _bind_principal(principal)
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
 
@@ -309,7 +326,9 @@ def authenticate_header_only(actual_method):
             after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
-        if _safe_apikey_compare(request.headers.get("X-API-KEY"), settings.auth.apikey):
+        principal = _resolve_principal_from_key(request.headers.get("X-API-KEY"))
+        if principal is not None:
+            _bind_principal(principal)
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
         return _editor_unauthorized_response()
@@ -337,7 +356,9 @@ def authenticate_header_or_stream_token(actual_method):
         after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
-        if _safe_apikey_compare(request.headers.get("X-API-KEY"), settings.auth.apikey):
+        principal = _resolve_principal_from_key(request.headers.get("X-API-KEY"))
+        if principal is not None:
+            _bind_principal(principal)
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
         token = request.args.get("st")

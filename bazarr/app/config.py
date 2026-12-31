@@ -2086,6 +2086,24 @@ class MetadataFollowupError(SettingsFollowupError):
     """Metadata settings were persisted, but subsequent application work failed."""
 
 
+def mirror_admin_apikey(key, *, settings_obj=None, persist=True):
+    """Mirror the bootstrap admin's API key into settings.auth.apikey.
+
+    Keeps existing in-process readers and registered webhook URLs aligned with
+    the bootstrap admin's key in the users table. Writes config.yaml when
+    updating the live settings store.
+    """
+    target = settings if settings_obj is None else settings_obj
+    previous = getattr(target.auth, "apikey", "")
+    target.auth.apikey = key
+    if not persist or target is not settings:
+        return True
+    if write_config() is not True:
+        target.auth.apikey = previous
+        raise ValueError("Unable to persist mirrored bootstrap admin API key")
+    return True
+
+
 def write_config(*, strict_metadata=False):
     from discover.metadata import CONFIG_LOCK
     from secret_store.scrub import refresh_secret_values
@@ -2565,11 +2583,23 @@ def validate_log_regex():
 def validate_auth():
     """Require non-empty username and password when basic or form auth is enabled."""
     if settings.auth.type in ("basic", "form"):
-        if not str(settings.auth.username or "").strip():
+        has_username = bool(str(settings.auth.username or "").strip())
+        has_password = bool(str(settings.auth.password or ""))
+        if not has_username and not has_password:
+            # Post-import: credentials live on the bootstrap admin row in users.
+            try:
+                from app.auth.store import bootstrap_login
+
+                db_username, db_password = bootstrap_login()
+                if str(db_username or "").strip() and str(db_password or ""):
+                    return
+            except Exception:
+                pass
+        if not has_username:
             raise ValidationError(
                 "A username is required when authentication is enabled."
             )
-        if not str(settings.auth.password or ""):
+        if not has_password:
             raise ValidationError(
                 "A password is required when authentication is enabled."
             )

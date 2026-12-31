@@ -632,3 +632,10 @@ def test_a_queued_library_sync_takes_the_jobs_cancellation(monkeypatch):
     for stage in ("lock", "leagues", "events", "checked"):
         assert isinstance(seen[stage], _Signal), stage
         assert (seen[stage].owner, seen[stage].job_id) == (1, 9)
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

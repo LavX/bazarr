@@ -209,11 +209,12 @@ def test_plugin_host_error_status_code_mapping(code, expected_status):
 
 def test_api_routes_propagate_plugin_host_error_status_codes(monkeypatch):
     from api import api_bp
-    from app.config import settings
     from provider_hub import contributions, host_ops, plugin_host
     from provider_hub.runtime.errors import HostCallError
 
-    monkeypatch.setattr(settings.auth, "apikey", "err-status-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="err-status-key")
     app = Flask(__name__)
     app.config["SECRET_KEY"] = "err-status-secret"
     app.register_blueprint(api_bp)
@@ -825,7 +826,6 @@ def test_settings_endpoint_supports_panel_only_and_distinct_no_settings_code(
     from flask_restx import Api
 
     from api.plugins import plugins as plugins_api
-    from app.config import settings
     from provider_hub import plugin_host
 
     panel_row = {
@@ -855,7 +855,9 @@ def test_settings_endpoint_supports_panel_only_and_distinct_no_settings_code(
     rows = {"panel_only": panel_row, "no_ui": plain_row}
     monkeypatch.setattr(plugin_host, "load_installations", lambda: dict(rows))
     monkeypatch.setattr(plugin_host, "is_live", lambda r: r in rows.values())
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 
     app = Flask(__name__)
     api = Api(app, prefix="/api")
@@ -967,7 +969,6 @@ def test_profile_plugin_options_validation_and_generic_actions(monkeypatch, tmp_
     from flask_restx import Api
 
     from api.subtitles import plugin_actions as pa_mod
-    from app.config import settings
     from app.database import _parse_profile_plugin_options
     from provider_hub import contributions, host_ops, plugin_host
     from provider_hub.runtime import pool as rt_pool, session as rt_session
@@ -1052,7 +1053,9 @@ def test_profile_plugin_options_validation_and_generic_actions(monkeypatch, tmp_
         "feed_jobs_pending_queue",
         lambda **kw: queued.append(kw) or 99,
     )
-    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 
     app = Flask(__name__)
     api = Api(app, prefix="/api")
@@ -1263,7 +1266,6 @@ def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp
 
     from api.system import settings as settings_api
     from app import database as db_module
-    from app.config import settings
     from app.database import TableLanguagesProfiles
     from provider_hub import contributions
 
@@ -1291,7 +1293,9 @@ def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp
             "update_profile_id_list",
             SimpleNamespace(invalidate=lambda: None),
         )
-        monkeypatch.setattr(settings.auth, "apikey", "test-key")
+        from auth_test_helpers import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch, api_key="test-key")
 
         checked: list[tuple[str, str]] = []
 

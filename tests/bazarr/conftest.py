@@ -54,6 +54,37 @@ def schema_session():
         engine.dispose()
 
 
+from auth_test_helpers import (  # noqa: E402, F401
+    DEFAULT_BOOTSTRAP_API_KEY,
+    dispose_ephemeral_auth_resources,
+    rotate_bootstrap_admin_key,
+    seed_bootstrap_admin,
+)
+
+
+@pytest.fixture
+def bootstrap_admin(schema_session, monkeypatch):
+    """Seed the four starter roles and the bootstrap admin user in ``schema_session``."""
+    return seed_bootstrap_admin(schema_session, monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_store_cache():
+    """Keep app.auth.store's in-process caches isolated between tests."""
+    import sys
+
+    def _clear():
+        store = sys.modules.get("app.auth.store")
+        if store is not None:
+            store.invalidate_cache()
+            store._reset_last_used_throttle()
+
+    _clear()
+    yield
+    _clear()
+    dispose_ephemeral_auth_resources()
+
+
 @pytest.fixture
 def languages_loaded(monkeypatch):
     """Seed the module-level language table the naming lookups read.

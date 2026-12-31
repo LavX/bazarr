@@ -316,7 +316,9 @@ def status_api(schema_session, monkeypatch):
     from app.config import settings as app_settings
     from flask import Flask
 
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr("app.database.database", schema_session)
     for kind in ("emby", "silo", "jellyfin", "plex"):
         monkeypatch.setitem(app_settings.general, "use_" + kind, True)

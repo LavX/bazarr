@@ -423,7 +423,9 @@ def test_scheme_monitor_counts_mismatches_and_surfaces_in_health():
 
 def test_settings_endpoint_validates_trusted_proxy_and_resets_mismatches(monkeypatch):
     api_key = "trusted-proxy-settings-test-key"
-    monkeypatch.setitem(config.settings.auth, "apikey", api_key)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=api_key)
     monkeypatch.setitem(config.settings.auth, "type", None)
 
     saved: list[dict] = []
@@ -597,7 +599,9 @@ def test_supervisor_host_check_decision_supports_cidrs_and_lists():
 
 def test_health_endpoint_reports_scheme_mismatch_issue(monkeypatch):
     api_key = "health-scheme-mismatch-key"
-    monkeypatch.setitem(config.settings.auth, "apikey", api_key)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=api_key)
     monkeypatch.setitem(config.settings.auth, "type", None)
 
     ProxySchemeMonitorMiddleware(lambda env, sr: [b""])(

@@ -92,7 +92,9 @@ UPLOAD_ROUTES = [
 
 @pytest.fixture(autouse=True)
 def upload_api_key(monkeypatch):
-    monkeypatch.setattr("app.config.settings.auth.apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
 
 
 @pytest.fixture

@@ -88,7 +88,9 @@ INSTANCE_PATCH = "instance-patch"
 
 def _auth(monkeypatch, auth_type="form"):
     """Point the real settings object at a test account and clear the throttle."""
-    monkeypatch.setitem(settings.auth, "apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setitem(settings.auth, "type", auth_type)
     monkeypatch.setitem(settings.auth, "username", USERNAME)
     monkeypatch.setitem(settings.auth, "password", PASSWORD_HASH)
@@ -1156,6 +1158,8 @@ def real_save(monkeypatch):
 
     monkeypatch.setattr(config, "write_config", lambda: True)
     monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    from app.database import TableRoles, TableUsers
+
     monkeypatch.setitem(
         sys.modules,
         "app.database",
@@ -1163,6 +1167,8 @@ def real_save(monkeypatch):
             database=types.SimpleNamespace(execute=lambda statement: None),
             update=lambda _model: _FakeUpdate(),
             System=object,
+            TableRoles=TableRoles,
+            TableUsers=TableUsers,
         ),
     )
     try:

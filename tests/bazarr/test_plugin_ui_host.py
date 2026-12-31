@@ -217,9 +217,10 @@ _TEST_API_KEY = "plugin-ui-host-test-key"  # pragma: allowlist secret
 
 
 def _make_ui_client(monkeypatch):
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", _TEST_API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=_TEST_API_KEY)
     app = Flask(__name__)
     api = Api(app, prefix="/api")
     api.add_namespace(api_ns_plugin_ui, path="/")
@@ -816,7 +817,9 @@ def test_spa_shell_sets_frame_src_self_csp(monkeypatch):
     )
 
     monkeypatch.setattr(settings.auth, "type", "None")
-    monkeypatch.setattr(settings.auth, "apikey", _TEST_API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=_TEST_API_KEY)
     monkeypatch.setattr("app.ui.render_template", lambda *_a, **_kw: "<html></html>")
     monkeypatch.setattr("app.ui.database.scalar", lambda *_a, **_kw: "1")
     app = Flask(__name__)

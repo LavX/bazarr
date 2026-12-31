@@ -8,13 +8,14 @@ from test_media_server_http import http_fixture as http_fixture
 @pytest.fixture
 def instance_api(schema_session, monkeypatch):
     from api import api_bp
-    from app.config import settings as app_settings
     from api import system
 
     media_server_instances = getattr(system, "media_server_instances", None)
     from media_servers import dispatcher
 
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     if media_server_instances is not None:
         monkeypatch.setattr(media_server_instances, "database", schema_session)
     configuration = dispatcher.NativeConfiguration(settings())

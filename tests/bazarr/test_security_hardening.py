@@ -668,11 +668,9 @@ def test_non_ascii_apikey_returns_false_and_401_instead_of_type_error(monkeypatc
     assert api_key_matches("émoji🔑", "ascii-key") is False
     assert api_utils._safe_apikey_compare("émoji🔑", "ascii-key") is False
 
-    monkeypatch.setattr(
-        api_utils,
-        "settings",
-        SimpleNamespace(auth=SimpleNamespace(apikey="ascii-key")),
-    )
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="ascii-key")
     app = Flask(__name__)
 
     @app.route("/protected")

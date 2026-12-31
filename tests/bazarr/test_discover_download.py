@@ -833,7 +833,6 @@ def test_a_second_click_follows_the_first_job_even_when_it_ends_at_once(
 def test_a_ticket_is_bound_to_the_key_that_asked_and_expires(
     authenticated_client, choices, monkeypatch
 ):
-    from app.config import settings
     from discover import download
 
     row = post(authenticated_client, CONTEXT).json["results"][0]
@@ -855,7 +854,9 @@ def test_a_ticket_is_bound_to_the_key_that_asked_and_expires(
         ).status_code
         == 404
     )
-    monkeypatch.setattr(settings.auth, "apikey", "rotated-fixture-key")
+    from auth_test_helpers import rotate_bootstrap_admin_key
+
+    rotate_bootstrap_admin_key(monkeypatch, "rotated-fixture-key")
     assert (
         authenticated_client.get(
             "/api/discover/download", query_string=ticket, headers=HEADERS
@@ -868,7 +869,7 @@ def test_a_ticket_is_bound_to_the_key_that_asked_and_expires(
         headers={"X-API-KEY": "rotated-fixture-key"},
     )
     assert rotated.status_code == 404 and rotated.json["reason"] == "ticket_expired"
-    monkeypatch.setattr(settings.auth, "apikey", "discover-test-key")
+    rotate_bootstrap_admin_key(monkeypatch, "discover-test-key")
     assert authenticated_client.get(
         "/api/discover/download", query_string=ticket, headers=HEADERS
     ).status_code in (200, 404)

@@ -412,7 +412,6 @@ def test_sports_hide_reports_actual_indexed_coverage(
     from flask import Flask
     from api import api_bp
     from api.subtitles import embedded_hidden
-    from app.config import settings
     from sportarr import library
     from app.database import update_profile_id_list
 
@@ -420,7 +419,9 @@ def test_sports_hide_reports_actual_indexed_coverage(
     module = sports(monkeypatch, session)
     monkeypatch.setattr(embedded_hidden, "database", session)
     monkeypatch.setattr(embedded_hidden, "event_stream", lambda **kw: None)
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     alpha3 = {"fr": "fra", "en": "eng"}[language]
     monkeypatch.setattr(
         module,

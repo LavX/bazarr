@@ -31,13 +31,14 @@ ROOT = "/api/subtitles/embedded-hidden"
 def hidden_api(hidden_db, monkeypatch, tmp_path):  # noqa: F811
     from api import api_bp
     from api.subtitles import embedded_hidden as api_mod
-    from app.config import settings as app_settings
     import subtitles.indexer.movies as mv
     import subtitles.indexer.series as se
     import subtitles.indexer.sports as sp
 
     session = hidden_db
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", session)
     monkeypatch.setattr(
         api_mod, "language_from_alpha2", {"en": "English", "fr": "French"}.get

@@ -1971,3 +1971,10 @@ def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(
     assert ast.literal_eval(row(session, 61).missing_subtitles) == ["zh"]
     library.refresh_league_profiles([51], 1)
     assert ast.literal_eval(row(session, 61).missing_subtitles) == ["zh"]
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

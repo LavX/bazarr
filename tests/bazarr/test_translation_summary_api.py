@@ -48,9 +48,10 @@ def world(monkeypatch, schema_session):
     from subtitles.tools.translate import runtime
 
     import api.translation.summary as module
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setattr(runtime, "runtime_v2_enabled", lambda: True)
 
     class World:

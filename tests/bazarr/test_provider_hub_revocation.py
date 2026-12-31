@@ -693,7 +693,6 @@ def test_the_api_refuses_an_enabled_value_that_is_not_a_boolean_with_a_400(
     from flask import Flask
 
     from api import api_bp
-    from app.config import settings
 
     installed = _plugin(version="1.0.0")
     _stored_world(
@@ -703,8 +702,10 @@ def test_the_api_refuses_an_enabled_value_that_is_not_a_boolean_with_a_400(
         installations=_row(installed, enabled=False),
         revocations=_list({"id": PLUGIN, "version": "1.0.0"}),
     )
-    monkeypatch.setattr(
-        settings.auth, "apikey", "revocation-test-key"
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(
+        None, monkeypatch, api_key="revocation-test-key"
     )  # pragma: allowlist secret
     app = Flask(__name__)
     app.config["SECRET_KEY"] = "revocation-test-secret"  # pragma: allowlist secret

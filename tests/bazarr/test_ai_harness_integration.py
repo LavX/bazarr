@@ -650,7 +650,9 @@ def test_harness_api_routes_status_auth_and_clear(tmp_path, monkeypatch):
     monkeypatch.setenv("BAZARR_CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(app_args, "config_dir", str(tmp_path))
     monkeypatch.setattr(trans_runtime, "runtime_v2_enabled", lambda: True)
-    monkeypatch.setattr(settings.auth, "apikey", "harness-api-test-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="harness-api-test-key")
     for key, value in {
         "enabled": False,
         "token": "",

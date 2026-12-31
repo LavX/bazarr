@@ -20,10 +20,11 @@ ROOT = "/api/episodes/forced-search"
 def forced_api(hidden_db, monkeypatch):  # noqa: F811
     from api import api_bp
     from api.episodes import episodes as api_mod
-    from app.config import settings as app_settings
 
     session = hidden_db
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(api_mod, "database", session)
     events = []
     monkeypatch.setattr(api_mod, "event_stream", lambda **kw: events.append(kw))

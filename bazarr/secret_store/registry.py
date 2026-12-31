@@ -44,11 +44,10 @@ IMPORT_ONLY_SECTIONS = frozenset({"emby", "jellyfin", "silo"})
 
 USER_VISIBLE_SECRETS = frozenset(
     {
-        # Bazarr's own admin login (username + password) and the API key that
-        # the SPA uses on every authenticated request. Username is NOT
-        # universally treated as secret, but encrypting it alongside the
-        # password preserves account privacy in support bundles / leaked
-        # config.yaml uploads.
+        # Bazarr's auth section: auth.apikey is kept as a permanent mirror of
+        # the bootstrap admin's API key (updated on rotation); auth.username
+        # and auth.password are import-only and blanked once the bootstrap
+        # admin row is imported into the users table at boot.
         "auth.apikey",
         "auth.username",
         "auth.password",

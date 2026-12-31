@@ -302,3 +302,10 @@ def test_sports_rows_that_parse_to_nothing_are_skipped(audio_catalogue, schema_s
     codes = {item["code2"] for item in response.get_json()}
     assert "eu" not in codes
     assert "en" in codes
+
+
+@pytest.fixture(autouse=True)
+def _seed_sportarr_bootstrap_admin(monkeypatch):
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch)

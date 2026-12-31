@@ -709,7 +709,6 @@ def test_library_and_group_profile_changes_scope_the_same_refresh(
     from flask import Flask
 
     from api import api_bp
-    from app.config import settings
     from media_sources import indexer, repository
 
     old = add_profile(source_db, [("en", "False", "False")])
@@ -754,7 +753,9 @@ def test_library_and_group_profile_changes_scope_the_same_refresh(
         ]
 
     headers = {"X-API-KEY": "synthetic-media-analysis-key"}
-    monkeypatch.setitem(settings.auth, "apikey", headers["X-API-KEY"])
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=headers["X-API-KEY"])
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     client = app.test_client()

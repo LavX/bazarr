@@ -1348,10 +1348,11 @@ def arr_instance_api(schema_session, monkeypatch):
 
     from api import api_bp
     from api.system import arr_instances as resource
-    from app.config import settings as app_settings
     from arr_instances import service
 
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(resource, "database", schema_session)
     monkeypatch.setattr(service, "refresh_runtime", lambda *args, **kwargs: None)
     monkeypatch.setattr(service, "event_stream", lambda **event: None)
@@ -1710,7 +1711,9 @@ def arr_settings_api(schema_session, monkeypatch):
     from flask import Flask
 
     saved = []
-    monkeypatch.setitem(app_config.settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(app_database, "database", schema_session)
     monkeypatch.setattr(
         app_config,

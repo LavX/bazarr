@@ -178,8 +178,16 @@ def test_single_alembic_head_chains_from_previous_head():
                         parents.update(v for v in val if isinstance(v, str))
         if rev is not None:
             down_of[rev] = down
-    assert sorted(revs - parents) == [REVISION]
+    heads = sorted(revs - parents)
+    assert len(heads) == 1
     assert down_of[REVISION] == PREVIOUS_REVISION
+    # Walk from the single linear head back to confirm REVISION is on the chain.
+    cursor: str | None = heads[0]
+    seen: set[str] = set()
+    while cursor is not None and cursor not in seen:
+        seen.add(cursor)
+        cursor = down_of.get(cursor)
+    assert REVISION in seen
 
 
 def test_sqlite_source_original_titles_migration(tmp_path):

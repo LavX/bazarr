@@ -702,7 +702,9 @@ def api(monkeypatch, tmp_path):
     from api.system import logs as logs_api
     from app.config import settings
 
-    monkeypatch.setitem(settings.auth, "apikey", TEST_API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=TEST_API_KEY)
     for name, value in (
         ("include_filter", ""),
         ("exclude_filter", ""),

@@ -94,14 +94,24 @@ def login_settings(monkeypatch):
     on the one it patched, leaving the live section changed for the next test.
     """
     from app import config
+    from auth_test_helpers import seed_bootstrap_admin
     from utilities import helper
 
     monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
     saved = {name: _live_auth().get(name) for name in _AUTH_FIELDS}
+    password_hash = helper.hash_password(PASSWORD)
+    seed_bootstrap_admin(
+        None,
+        monkeypatch,
+        api_key=API_KEY,
+        username=USERNAME,
+        password_hash=password_hash,
+        mirror_settings=False,
+    )
     _set_auth(
         type="form",
         username=USERNAME,
-        password=helper.hash_password(PASSWORD),
+        password=password_hash,
         apikey=API_KEY,
         session_generation=0,
     )

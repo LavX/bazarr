@@ -1,5 +1,6 @@
 # coding=utf-8
 
+from .principal import Principal
 from .session import (
     clear_authentication,
     establish_session,
@@ -9,6 +10,7 @@ from .session import (
 )
 
 __all__ = [
+    "Principal",
     "clear_authentication",
     "establish_session",
     "is_session_authenticated",

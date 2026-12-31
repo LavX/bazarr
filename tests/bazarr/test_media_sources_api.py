@@ -14,10 +14,11 @@ ITEMS = "/api/sources/items"
 @pytest.fixture
 def api(source_db, monkeypatch, tmp_path, languages_loaded):
     from api import api_bp
-    from app.config import settings
     from media_sources import indexer, scanner, service
 
-    monkeypatch.setitem(settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setattr(indexer, "get_language_set", lambda: set())
     queued = []
     for module in (scanner, service):

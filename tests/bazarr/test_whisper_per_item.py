@@ -1082,7 +1082,9 @@ def test_whisper_api_endpoints_read_write_and_queue(
 
     _seed_media_db(schema_session, tmp_path)
     _bind_db(monkeypatch, schema_session)
-    monkeypatch.setitem(app_settings.auth, "apikey", "synthetic-bazarr-key")
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key="synthetic-bazarr-key")
     monkeypatch.setitem(app_settings.general, "use_whisper_fallback", False)
     monkeypatch.setitem(app_settings.general, "use_whisper_fallback_series", False)
 

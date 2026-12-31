@@ -374,6 +374,70 @@ class TableArrInstanceRetiredIds(Base):
     id = mapped_column(Integer, primary_key=True, autoincrement=False)
 
 
+class TableRoles(Base):
+    __tablename__ = "roles"
+    __table_args__ = (
+        Index("ux_roles_slug", "slug", unique=True),
+        CheckConstraint("builtin IN (0, 1)", name="ck_roles_builtin"),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug = mapped_column(Text, nullable=False)
+    name = mapped_column(Text, nullable=False)
+    permissions = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    builtin = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableUsers(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        Index("ux_users_username_key", "username_key", unique=True),
+        Index(
+            "ux_users_api_key_hash",
+            "api_key_hash",
+            unique=True,
+            sqlite_where=text("api_key_hash != ''"),
+            postgresql_where=text("api_key_hash != ''"),
+        ),
+        Index("ix_users_role_id", "role_id"),
+        Index(
+            "ux_users_bootstrap",
+            "is_bootstrap",
+            unique=True,
+            sqlite_where=text("is_bootstrap = 1"),
+            postgresql_where=text("is_bootstrap = 1"),
+        ),
+        CheckConstraint(
+            "username_key = lower(username_key)", name="ck_users_username_key_lower"
+        ),
+        CheckConstraint("enabled IN (0, 1)", name="ck_users_enabled"),
+        CheckConstraint("is_bootstrap IN (0, 1)", name="ck_users_is_bootstrap"),
+        CheckConstraint("auth_epoch >= 1", name="ck_users_auth_epoch"),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username = mapped_column(Text, nullable=False)
+    username_key = mapped_column(Text, nullable=False)
+    password_hash = mapped_column(Text, nullable=False, default="", server_default="")
+    api_key_hash = mapped_column(Text, nullable=False, default="", server_default="")
+    api_key_enc = mapped_column(Text, nullable=False, default="", server_default="")
+    api_key_prefix = mapped_column(Text, nullable=False, default="", server_default="")
+    role_id = mapped_column(
+        Integer,
+        ForeignKey("roles.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    enabled = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    is_bootstrap = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    auth_epoch = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    last_login_at = mapped_column(DateTime, nullable=True)
+    last_used_at = mapped_column(DateTime, nullable=True)
+
+
 class TableCompatApiKeys(Base):
     # Distribution Hub: named API keys for the OpenSubtitles-compat endpoint.
     # The full token is never stored - only its sha256 (key_hash) and an
@@ -2270,6 +2334,40 @@ def migrate_db(app):
     except Exception:
         database.rollback()
         logging.exception("Multi-instance default backfill failed; continuing startup")
+
+    # Users and roles identity foundation: seed built-in and starter roles and
+    # import the configured admin user on first boot. Fail loud if a login mode
+    # is active and the users table is still empty afterwards.
+    try:
+        from app.auth.backfill import backfill_users
+
+        backfill_users(database, settings)
+        database.commit()
+    except Exception:
+        database.rollback()
+        logging.exception("Users and roles backfill failed")
+        try:
+            has_users = (
+                database.execute(select(TableUsers.id).limit(1)).first() is not None
+            )
+        except Exception:
+            has_users = False
+        if not has_users and settings.auth.type in ("basic", "form"):
+            logging.error(
+                "Aborting startup: users table is empty while auth.type=%r is enabled",
+                settings.auth.type,
+            )
+            raise
+    else:
+        if (
+            settings.auth.type in ("basic", "form")
+            and database.execute(select(TableUsers.id).limit(1)).first() is None
+        ):
+            logging.error(
+                "Aborting startup: users table is empty while auth.type=%r is enabled",
+                settings.auth.type,
+            )
+            raise RuntimeError("Users table is empty while authentication is enabled")
 
     # The instance keys live in the database, and only the default Sonarr and
     # Radarr keys are mirrored into the settings, so the log scrubber learns the

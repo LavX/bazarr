@@ -1072,6 +1072,9 @@ class TestNeverBlocksTheCaller:
         app = Flask(__name__)
         api = Api(app)
         api.add_namespace(api_module.api_ns_providers_flaresolverr, path="/")
+        from auth_test_helpers import seed_bootstrap_admin
+
+        seed_bootstrap_admin(None, monkeypatch)
         headers = {"X-API-KEY": settings.auth.apikey}
         client = app.test_client()
 

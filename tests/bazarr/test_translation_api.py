@@ -100,9 +100,10 @@ def world(monkeypatch, schema_session):
 
     import api.translation.translation as module
     from api import api_bp
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setattr(runtime, "runtime_v2_enabled", lambda: True)
     plugins = {
         PLUGIN: InstalledPlugin(
@@ -260,9 +261,10 @@ def test_the_switch_really_off_answers_404_without_touching_the_database(
     world, monkeypatch
 ):
     monkeypatch.undo()  # the default switch: off
-    from app.config import settings
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     assert world.call("get", "state").status_code == 404
 
 
@@ -975,7 +977,9 @@ def system_status(monkeypatch, schema_session):
     from app.config import settings
     from subtitles.tools.translate import runtime
 
-    monkeypatch.setattr(settings.auth, "apikey", API_KEY)
+    from auth_test_helpers import seed_bootstrap_admin
+
+    seed_bootstrap_admin(None, monkeypatch, api_key=API_KEY)
     monkeypatch.setitem(settings.translator, "runtime_v2", True)
     monkeypatch.setitem(settings.translator, "openrouter_api_key", SECRET)
     monkeypatch.setattr(database, "engine", schema_session.bind)
