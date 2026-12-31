@@ -495,7 +495,7 @@ def _with_trusted_types_csp(csp: str | None) -> str:
     if "require-trusted-types-for" not in existing_names:
         directives.append("require-trusted-types-for 'script'")
     if "trusted-types" not in existing_names:
-        directives.append("trusted-types default")
+        directives.append("trusted-types default bazarr-sami-parser")
     return "; ".join(directives)
 
 

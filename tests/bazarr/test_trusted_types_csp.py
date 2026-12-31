@@ -6,11 +6,11 @@ def test_with_trusted_types_csp_appends_missing_directives():
 
     assert (
         _with_trusted_types_csp(None)
-        == "require-trusted-types-for 'script'; trusted-types default"
+        == "require-trusted-types-for 'script'; trusted-types default bazarr-sami-parser"
     )
     assert (
         _with_trusted_types_csp("frame-src 'self'")
-        == "frame-src 'self'; require-trusted-types-for 'script'; trusted-types default"
+        == "frame-src 'self'; require-trusted-types-for 'script'; trusted-types default bazarr-sami-parser"
     )
     assert (
         _with_trusted_types_csp(
@@ -61,7 +61,7 @@ def test_apply_trusted_types_csp_enforces_on_spa_html_only():
     csp = spa_resp.headers["Content-Security-Policy"]
     assert "frame-src 'self'" in csp
     assert "require-trusted-types-for 'script'" in csp
-    assert "trusted-types default" in csp
+    assert "trusted-types default bazarr-sami-parser" in csp
 
     plugin_resp = client.get("/plugin-frame")
     assert (

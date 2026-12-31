@@ -1,11 +1,19 @@
+import { config as faConfig } from "@fortawesome/fontawesome-svg-core";
+
 const MANTINE_DISABLE_TRANSITION_CSS =
   "*, *::before, *::after {transition: none !important;}";
+
+export const SAMI_PARSER_POLICY_NAME = "bazarr-sami-parser";
 
 const WAVESURFER_SHADOW_TEMPLATE =
   /^\s*<style(?:\s+nonce="[A-Za-z0-9+/=_-]+")?>([^<]*)<\/style>\s*<div class="scroll" part="scroll">\s*<div class="wrapper" part="wrapper">\s*<div class="canvases" part="canvases"><\/div>\s*<div class="progress" part="progress"><\/div>\s*<div class="cursor" part="cursor"><\/div>\s*<\/div>\s*<\/div>\s*$/;
 
 const DANGEROUS_CSS_PATTERN =
   /javascript:|vbscript:|expression\s*\(|@import|url\s*\(/i;
+
+interface TrustedTypePolicyLike {
+  createHTML?: (input: string) => unknown;
+}
 
 interface TrustedTypePolicyFactoryLike {
   defaultPolicy: unknown;
@@ -16,13 +24,42 @@ interface TrustedTypePolicyFactoryLike {
       createScriptURL?: (input: string) => string;
       createScript?: (input: string) => string;
     },
-  ): unknown;
+  ): TrustedTypePolicyLike;
 }
 
 declare global {
   interface Window {
     trustedTypes?: TrustedTypePolicyFactoryLike;
   }
+}
+
+let cachedSamiFactory: TrustedTypePolicyFactoryLike | null = null;
+let cachedSamiPolicy: TrustedTypePolicyLike | null = null;
+
+/**
+ * Create a TrustedHTML value exclusively for SAMI (.smi) subtitle parsing via
+ * an inert DOMParser (from which only textContent is read and never inserted
+ * into the live DOM).
+ */
+export function createSamiParserHtml(input: string): string {
+  if (typeof window === "undefined" || !window.trustedTypes) {
+    return input;
+  }
+  const factory = window.trustedTypes;
+  if (cachedSamiFactory !== factory || !cachedSamiPolicy) {
+    cachedSamiFactory = factory;
+    try {
+      cachedSamiPolicy = factory.createPolicy(SAMI_PARSER_POLICY_NAME, {
+        createHTML: (value: string) => value,
+      });
+    } catch {
+      cachedSamiPolicy = null;
+    }
+  }
+  if (cachedSamiPolicy?.createHTML) {
+    return cachedSamiPolicy.createHTML(input) as string;
+  }
+  return input;
 }
 
 export function validateTrustedHtml(value: string): string {
@@ -71,6 +108,7 @@ export function validateTrustedScriptUrl(
 }
 
 export function installTrustedTypesPolicy(): void {
+  faConfig.autoAddCss = false;
   if (typeof window === "undefined") {
     return;
   }

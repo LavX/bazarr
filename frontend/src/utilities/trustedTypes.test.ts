@@ -1,6 +1,12 @@
+import { config as faConfig } from "@fortawesome/fontawesome-svg-core";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { smiParser } from "@/pages/SubtitleEditor/parsers/smi";
 import {
+  createSamiParserHtml,
   installTrustedTypesPolicy,
+  SAMI_PARSER_POLICY_NAME,
   validateTrustedHtml,
   validateTrustedScriptUrl,
 } from "./trustedTypes";
@@ -115,19 +121,71 @@ describe("trustedTypes policy validators", () => {
     ).toThrow(TypeError);
   });
 
-  it("registers the default policy when window.trustedTypes is available", () => {
-    const createPolicy = vi.fn();
+  it("registers the default policy and disables FontAwesome autoAddCss", () => {
+    const createPolicy = vi.fn().mockReturnValue({});
     const prev = window.trustedTypes;
+    const prevAutoAddCss = faConfig.autoAddCss;
+    faConfig.autoAddCss = true;
     window.trustedTypes = {
       defaultPolicy: null,
       createPolicy,
     };
     try {
       installTrustedTypesPolicy();
+      expect(faConfig.autoAddCss).toBe(false);
       expect(createPolicy).toHaveBeenCalledTimes(1);
       expect(createPolicy.mock.calls[0][0]).toBe("default");
       const rules = createPolicy.mock.calls[0][1];
       expect(() => rules.createScript("alert(1)")).toThrow(TypeError);
+    } finally {
+      faConfig.autoAddCss = prevAutoAddCss;
+      window.trustedTypes = prev;
+    }
+
+    const domSource = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../dom.tsx"),
+      "utf-8",
+    );
+    expect(domSource).toContain("@fortawesome/fontawesome-svg-core/styles.css");
+    expect(domSource).toContain("autoAddCss = false");
+  });
+
+  it("parses SAMI subtitles through the scoped bazarr-sami-parser Trusted Types policy", () => {
+    const policyCalls: string[] = [];
+    const createPolicy = vi.fn(
+      (name: string, rules: { createHTML?: (s: string) => string }) => {
+        return {
+          createHTML: (input: string) => {
+            policyCalls.push(name);
+            return rules.createHTML ? rules.createHTML(input) : input;
+          },
+        };
+      },
+    );
+    const prev = window.trustedTypes;
+    window.trustedTypes = {
+      defaultPolicy: null,
+      createPolicy,
+    };
+    try {
+      expect(createSamiParserHtml("<p>test</p>")).toBe("<p>test</p>");
+      const result = smiParser.parse(
+        "<SAMI><HEAD><TITLE>Test &amp; Title</TITLE></HEAD><BODY>" +
+          "<SYNC Start=1000><P>Hello<br>World &amp; Friends</P>" +
+          "<SYNC Start=3000><P>&nbsp;</P>" +
+          "</BODY></SAMI>",
+      );
+      expect(createPolicy).toHaveBeenCalledWith(
+        SAMI_PARSER_POLICY_NAME,
+        expect.objectContaining({ createHTML: expect.any(Function) }),
+      );
+      expect(
+        policyCalls.every((name) => name === SAMI_PARSER_POLICY_NAME),
+      ).toBe(true);
+      expect(policyCalls.length).toBeGreaterThanOrEqual(2);
+      expect(result.metadata.title).toBe("Test & Title");
+      expect(result.cues).toHaveLength(1);
+      expect(result.cues[0].text).toBe("Hello\nWorld & Friends");
     } finally {
       window.trustedTypes = prev;
     }
