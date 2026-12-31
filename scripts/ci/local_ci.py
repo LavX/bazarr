@@ -318,7 +318,14 @@ def _uses(action: str):
     return lambda step: str(step.get("uses", "")).startswith(action + "@")
 
 
-def frontend_test_tasks(args, jobs: dict, frontend_dir: Path, work: Path) -> list:
+def frontend_test_tasks(
+    args,
+    jobs: dict,
+    frontend_dir: Path,
+    work: Path,
+    *,
+    clean_reports: bool = False,
+) -> list:
     """The Frontend tests shards and the Frontend coverage merge, as CI runs them.
 
     Every shard runs the job's vitest step with its matrix value filled in, and
@@ -336,8 +343,11 @@ def frontend_test_tasks(args, jobs: dict, frontend_dir: Path, work: Path) -> lis
             "than Frontend coverage downloads them to"
         )
     # Reports left by an earlier run must not stand in for a shard that fails
-    # to write one.
-    shutil.rmtree(reports, ignore_errors=True)
+    # to write one. Only delete them during a real local CI run so unit tests
+    # calling build_tasks() concurrently with vitest shards never wipe live
+    # blob reports in the worktree.
+    if clean_reports:
+        shutil.rmtree(reports, ignore_errors=True)
 
     shard_step = _step(tests, _runs_vitest)
     shards = [str(shard) for shard in tests["strategy"]["matrix"]["shard"]]
@@ -568,7 +578,9 @@ def frontend_plan(args, frontend_dir: Path | None = None) -> tuple[bool, bool]:
     return False, not frontend_build_current(target)
 
 
-def build_tasks(args, workflow: dict, work: Path) -> list:
+def build_tasks(
+    args, workflow: dict, work: Path, *, clean_reports: bool = False
+) -> list:
     jobs = workflow["jobs"]
     tasks = []
     ui = UI_BUILD
@@ -621,7 +633,11 @@ def build_tasks(args, workflow: dict, work: Path) -> list:
                     key=f"{group}: {name}",
                 )
             )
-        tasks.extend(frontend_test_tasks(args, jobs, frontend_dir, work))
+        tasks.extend(
+            frontend_test_tasks(
+                args, jobs, frontend_dir, work, clean_reports=clean_reports
+            )
+        )
 
     ui_deps = (ui,) if need_ui_build else ()
 
@@ -990,7 +1006,7 @@ def main() -> int:
         except (OSError, ValueError):
             history = {}
 
-    tasks = build_tasks(args, workflow, Path(args.work))
+    tasks = build_tasks(args, workflow, Path(args.work), clean_reports=True)
     if args.mode != "frontend" and args.databases < 1:
         raise SystemExit("the backend needs --databases and --pg-port")
     print(
