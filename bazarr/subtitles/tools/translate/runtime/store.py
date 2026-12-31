@@ -38,7 +38,6 @@ from app.database import (
 
 from secret_store.scrub import MASK, mask_credential_refusal
 
-from . import legacy_engines
 from .field_schema import is_finite_number, is_secret_field
 from .destinations import (
     DestinationSchema,
@@ -162,8 +161,20 @@ def collect_secret_values() -> set[str]:
     A secret that will not decrypt is skipped with a warning. A database error
     raises, so the scrubber keeps the set it already has.
     """
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.exc import UnboundExecutionError
+
     from app.database import database
     from secret_store import decrypt_secret
+
+    try:
+        bind = database.get_bind()
+    except UnboundExecutionError:
+        return set()
+    if bind is None or not sa_inspect(bind).has_table(
+        TableTranslatorSecret.__tablename__
+    ):
+        return set()
 
     values: set[str] = set()
     for encrypted in (
@@ -331,11 +342,6 @@ class TranslatorStore:
         """
         if instance is None or not instance.enabled or instance.awaiting_secrets:
             return False
-        if legacy_engines.legacy_engine_for(instance.plugin_id) is not None:
-            # Served by code in Bazarr+ itself: it needs no plugin, only its address.
-            return legacy_engines.configured(
-                instance_settings=self.settings_of(instance)
-            )
         if not self._plugin_active(instance.plugin_id):
             return False
         connections = self.list_connections(instance.id)

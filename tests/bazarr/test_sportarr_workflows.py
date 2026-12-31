@@ -1987,6 +1987,12 @@ def test_wanted_translates_only_requested_missing_targets_from_the_owned_source(
         )
         return 73
 
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "subtitles.tools.translate.availability.translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
     monkeypatch.setattr(main, "translate_subtitles_file", queue_translation)
     monkeypatch.setattr(
         automatic,
@@ -2020,6 +2026,12 @@ def test_language_specific_translation_failure_preserves_provider_fallback_and_c
             raise JobCancelled("Cancelled fixture translation")
         raise RuntimeError("Unavailable fixture translator")
 
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "subtitles.tools.translate.availability.translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
     monkeypatch.setattr(main, "translate_subtitles_file", queue_translation)
 
     if failure == "cancelled":

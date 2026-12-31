@@ -234,6 +234,11 @@ def embedded_translate(sports_event, schema_session, monkeypatch, tmp_path):
     monkeypatch.setattr(api_mod, "extract_embedded_subtitle", _extract)
     monkeypatch.setattr(
         api_mod,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
+    monkeypatch.setattr(
+        api_mod,
         "translate_subtitles_file",
         lambda **kwargs: recorded.update(translated=kwargs),
     )

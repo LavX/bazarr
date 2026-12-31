@@ -244,12 +244,6 @@ class SystemApi extends BaseApi {
     });
   }
 
-  async confirmLegacyTranslatorStopped(notice: string) {
-    await this.post<void>("/announcements/legacy-translator-stopped", {
-      notice,
-    });
-  }
-
   async tasks() {
     const response = await this.get<DataWrapper<System.Task[]>>("/tasks");
     return response.data;

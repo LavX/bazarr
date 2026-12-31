@@ -16,7 +16,7 @@ import { StatusBadge } from "@/components/hub/StatusBadge";
 import type { TranslationEngine, TranslationState } from "@/types/translation";
 import { safeHttpUrl } from "@/utilities/url";
 import ConsentModal from "./ConsentModal";
-import { LEGACY_NOTE, LegacyMark, OfficialMark } from "./EnginePanel";
+import { OfficialMark } from "./EnginePanel";
 import {
   canRun,
   engineName,
@@ -277,7 +277,6 @@ const QuickStart: FunctionComponent<QuickStartProps> = ({
         !item.awaiting_restart &&
         !item.removing &&
         !item.pluginDisabled &&
-        !item.legacy &&
         !item.legacy_install &&
         offeredIds.has(item.plugin_id)
       ),
@@ -374,14 +373,12 @@ const QuickStart: FunctionComponent<QuickStartProps> = ({
               <div>
                 <h3 className={styles.startOptionHead}>
                   {engineName(engine)}
-                  {engine.legacy && <LegacyMark />}
                   <StatusBadge tone={status.tone} label={status.label} />
                 </h3>
                 <p className={styles.startOptionText}>
                   {ready
                     ? engine.description || "Installed. It works as it is."
                     : status.next}
-                  {engine.legacy && ` ${LEGACY_NOTE}`}
                 </p>
               </div>
               {ready ? (

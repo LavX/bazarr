@@ -14,21 +14,65 @@ from app import database as database_module
 from provider_hub.seed import GOOGLE_PLUGIN_ID
 from secret_store.scrub import mask_credential_refusal
 
-from .destinations import DestinationSchema, effective_destinations, schema_for_backend
+from .destinations import (
+    DestinationError,
+    DestinationSchema,
+    effective_destinations,
+    normalize_destination,
+    schema_for_backend,
+)
 from .field_schema import connection_constraint_errors, is_secret_field, validate_draft
 from .gate import HOLDS
 from .host_fields import HOST_KEYS, host_definitions, host_of, validate_owner
-from .legacy_engines import LINGARR_PLUGIN_ID
-from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID, TranslatorStore
+from .store import CONNECTION, INSTANCE, OFFICIAL_ENGINE_PLUGIN_ID, TranslatorStore
 
 logger = logging.getLogger(__name__)
 
 _AI = OFFICIAL_ENGINE_PLUGIN_ID
+_LINGARR_PLUGIN_ID = "lingarr"
+_LINGARR_DEFAULT_URL = "http://lingarr:9876"
+_LINGARR_SAVED_FLAG = "address_saved"
+_LINGARR_SCHEMA = DestinationSchema(
+    fields=({"key": "server_url", "type": "text", "destination": True},)
+)
+RETIRED_OPENROUTER_MODELS = {
+    "google/gemini-2.5-flash-preview-05-20": "google/gemini-2.5-flash",
+    "google/gemini-2.5-flash-lite-preview-06-17": "google/gemini-2.5-flash-lite",
+    "google/gemini-2.5-flash-lite-preview-09-2025": "google/gemini-2.5-flash-lite",
+    "google/gemini-3-pro-preview": "google/gemini-3.1-pro-preview",
+}
+RETIRED_GEMINI_DEFAULT_MODEL = "gemini-2.0-flash"
+CURRENT_GEMINI_DEFAULT_MODEL = "gemini-3.6-flash"
+_LEGACY_CONFIG_KEYS_ALWAYS_RETIRE = (
+    "runtime_v2",
+    "translator_type",
+    "gemini_key",
+    "gemini_batch_size",
+    "lingarr_url",
+    "lingarr_token",
+    "openrouter_url",
+    "openrouter_encryption_key",
+)
+_LEGACY_CONFIG_KEYS_BY_BACKEND = {
+    "openrouter": (
+        "openrouter_api_key",
+        "openrouter_model",
+        "openrouter_temperature",
+        "openrouter_reasoning",
+        "openrouter_parallel_batches",
+        "openrouter_provider_routing",
+        "openrouter_provider_order",
+    ),
+    "gemini": (
+        "gemini_keys",
+        "gemini_model",
+    ),
+}
 _LEGACY_ENGINES = {
     "openrouter": _AI,
     "gemini": _AI,
     "google_translate": GOOGLE_PLUGIN_ID,
-    "lingarr": LINGARR_PLUGIN_ID,
+    "lingarr": _LINGARR_PLUGIN_ID,
 }
 _OPENROUTER_SETTINGS = {
     "temperature": ("openrouter_temperature", 0.3),
@@ -66,23 +110,31 @@ def _fingerprint(key: bytes, field: str, value) -> str:
     return hmac.digest(key, b"translator-2.7\0" + data, "sha256").hex()
 
 
-def _legacy_connections(section) -> dict[str, LegacyConnection]:
-    from app.config import (
-        CURRENT_GEMINI_DEFAULT_MODEL,
-        RETIRED_GEMINI_DEFAULT_MODEL,
-        RETIRED_OPENROUTER_MODELS,
+def _normalize_translator_type(stored_translator_type) -> str | None:
+    if stored_translator_type is None:
+        return None
+    if stored_translator_type in ("", "None"):
+        return "none"
+    return (
+        stored_translator_type
+        if isinstance(stored_translator_type, str)
+        else str(stored_translator_type)
     )
 
-    openrouter_key = getattr(section, "openrouter_api_key", "")
-    gemini_keys = getattr(section, "gemini_keys", [])
+
+def _legacy_connections(section) -> dict[str, LegacyConnection]:
+    openrouter_key = getattr(section, "openrouter_api_key", "") or ""
+    gemini_keys = getattr(section, "gemini_keys", []) or []
     keys = list(
         dict.fromkeys(key.strip() for key in gemini_keys if key and key.strip())
     )
-    openrouter_model = getattr(
-        section, "openrouter_model", "google/gemini-2.5-flash-lite"
+    openrouter_model = (
+        getattr(section, "openrouter_model", "google/gemini-2.5-flash-lite")
+        or "google/gemini-2.5-flash-lite"
     ).strip()
-    gemini_model = getattr(
-        section, "gemini_model", RETIRED_GEMINI_DEFAULT_MODEL
+    gemini_model = (
+        getattr(section, "gemini_model", RETIRED_GEMINI_DEFAULT_MODEL)
+        or RETIRED_GEMINI_DEFAULT_MODEL
     ).strip()
     return {
         "openrouter": LegacyConnection(
@@ -258,7 +310,15 @@ def _write_secret(store, row, legacy, record, key, schema):
         row.awaiting_secrets = 1
         return
     if not legacy.secret:
+        setting_name = _LEGACY_CREDENTIALS[row.backend_type][0]
         if applied is not None:
+            from app.config import settings as live_settings
+
+            # Once legacy config keys have been removed from config.yaml, an absent key
+            # must never wipe the already-bound secret in translator_secrets.
+            if not hasattr(live_settings.translator, setting_name):
+                record["retired"] = True
+                return
             store.clear_secret(owner, legacy.secret_field, destinations=origin)
             record.pop("bound", None)
             record.pop("bound_source", None)
@@ -594,6 +654,69 @@ def reconcile_cached_connections(store, instance, manifest):
     entry.receipt = json.dumps(receipt, sort_keys=True)
 
 
+def _migrate_lingarr_instance(
+    section,
+    store: TranslatorStore,
+    *,
+    active: str | None,
+    selected: int | None,
+    fallback: int | None,
+    lingarr_installed: bool = False,
+) -> None:
+    """Migrate 2.7/2.8 Lingarr config (lingarr_url, lingarr_token, address_saved) onto the Lingarr plugin."""
+    raw_url = getattr(section, "lingarr_url", "")
+    raw_token = getattr(section, "lingarr_token", "")
+    url_text = raw_url.strip() if isinstance(raw_url, str) else ""
+    token_text = raw_token.strip() if isinstance(raw_token, str) else ""
+    instances = store.list_instances(_LINGARR_PLUGIN_ID)
+
+    for inst in instances:
+        inst_settings = store.settings_of(inst)
+        has_server_url = isinstance(inst_settings.get("server_url"), str) and bool(
+            inst_settings["server_url"].strip()
+        )
+        if has_server_url and _LINGARR_SAVED_FLAG not in inst_settings:
+            continue
+        was_configured = (
+            bool(inst_settings.get(_LINGARR_SAVED_FLAG))
+            or (bool(url_text) and url_text != _LINGARR_DEFAULT_URL)
+            or bool(token_text)
+            or active == _LINGARR_PLUGIN_ID
+            or inst.id in (selected, fallback)
+        )
+        inst_id = inst.id
+        if inst_id is None:
+            continue
+        if not was_configured:
+            # Drop unused auto-created 2.8 Lingarr stub rows when the plugin is not installed.
+            if (
+                not inst_settings
+                and not lingarr_installed
+                and not store.plugin_active(_LINGARR_PLUGIN_ID)
+            ):
+                store.delete_instance(inst_id)
+            continue
+        try:
+            target_url = normalize_destination(url_text or _LINGARR_DEFAULT_URL)
+        except DestinationError:
+            target_url = _LINGARR_DEFAULT_URL
+        migrated_settings = {
+            k: v for k, v in inst_settings.items() if k != _LINGARR_SAVED_FLAG
+        }
+        migrated_settings["server_url"] = target_url
+        store.save_instance_settings(
+            inst_id,
+            migrated_settings,
+            schema=DestinationSchema(),
+            settings_version=1,
+        )
+        if token_text and not mask_credential_refusal("api_token", token_text, None):
+            origin = effective_destinations(_LINGARR_SCHEMA, {"server_url": target_url})
+            owner = (INSTANCE, inst_id)
+            if not store.secrets_for_request(owner, origin).get("api_token"):
+                store.set_secret(owner, "api_token", token_text, destinations=origin)
+
+
 def migrate_legacy_settings(
     section,
     store: TranslatorStore,
@@ -603,16 +726,17 @@ def migrate_legacy_settings(
     defer_google: bool = False,
     google_default_allowed: bool = True,
     removing_plugins: frozenset[str] = frozenset(),
+    lingarr_installed: bool = False,
 ) -> dict:
     """Write records once, then reconcile only changed fields still owned by the migration."""
     with store.transaction():
         entry = _lock_receipt(store)
-        active = getattr(section, "translator_type", None)
+        active = _normalize_translator_type(getattr(section, "translator_type", None))
         selected, fallback = store.pointers()
         if (
             entry is None
             and defer_google
-            and active == GOOGLE_PLUGIN_ID
+            and active in (None, GOOGLE_PLUGIN_ID)
             and google_default_allowed
             and (selected, fallback) == (None, None)
         ):
@@ -646,6 +770,14 @@ def migrate_legacy_settings(
                     receipt["google_default"] = True
                 elif target == _AI:
                     receipt["ai_backend"] = active
+        _migrate_lingarr_instance(
+            section,
+            store,
+            active=active,
+            selected=selected,
+            fallback=fallback,
+            lingarr_installed=lingarr_installed,
+        )
         if (
             _AI not in removing_plugins
             and "ai" not in receipt
@@ -768,15 +900,85 @@ def _clear_retired_credentials(store, section, receipt, key) -> None:
             entry.receipt = json.dumps(updated, sort_keys=True)
 
 
+def _backend_ready_for_config_cleanup(receipt: dict, backend: str) -> bool:
+    """Whether a backend's legacy config.yaml keys can be removed safely."""
+    if receipt.get("ai_retired"):
+        return False
+    record = (receipt.get("connections") or {}).get(backend)
+    if record is None:
+        return True
+    if not receipt.get("ai_created_at"):
+        return False
+    if record.get("retired"):
+        return bool(record.get("cleanup_done"))
+    return bool(record.get("bound"))
+
+
+def _cleanup_legacy_config_keys(store, section, receipt: dict) -> None:
+    """Remove migrated pre-2.9 translator keys from config.yaml without touching live keys."""
+    from app.config import remove_translator_setting_keys, write_config
+
+    if receipt.get("select"):
+        return
+    to_remove = list(_LEGACY_CONFIG_KEYS_ALWAYS_RETIRE)
+    cleaned_backends = []
+    for backend, keys in _LEGACY_CONFIG_KEYS_BY_BACKEND.items():
+        if _backend_ready_for_config_cleanup(receipt, backend):
+            to_remove.extend(keys)
+            cleaned_backends.append(backend)
+    previous = {}
+    for key in to_remove:
+        if hasattr(section, key):
+            previous[key] = getattr(section, key)
+        elif isinstance(section, dict) and key in section:
+            previous[key] = section[key]
+    if not previous:
+        return
+    if remove_translator_setting_keys(list(previous)):
+        saved = False
+        try:
+            saved = write_config() is True
+        except Exception:
+            pass
+        if not saved:
+            for key, value in previous.items():
+                try:
+                    setattr(section, key, value)
+                except Exception:
+                    if isinstance(section, dict):
+                        section[key] = value
+            logger.error(
+                "Unable to persist cleanup of retired legacy translator settings; will retry at startup"
+            )
+            return
+        if cleaned_backends:
+            with store.transaction():
+                entry = _lock_receipt(store)
+                if entry is not None:
+                    updated = json.loads(entry.receipt)
+                    changed = False
+                    for backend in cleaned_backends:
+                        record = updated.get("connections", {}).get(backend)
+                        if record and record.get("bound"):
+                            if not record.get("retired"):
+                                record["retired"] = True
+                                changed = True
+                            if not record.get("cleanup_done"):
+                                record["cleanup_done"] = True
+                                changed = True
+                            if record.get("fields"):
+                                record["fields"] = {}
+                                changed = True
+                    if changed:
+                        entry.receipt = json.dumps(updated, sort_keys=True)
+
+
 def record_legacy_connection_edit(store, row, public_fields, secret_fields) -> bool:
     """Record which values the user took over, in the same transaction as the save."""
-    from . import runtime_v2_flag
-
     if (
         not (public_fields or secret_fields)
         or row.plugin_id
         or row.backend_type not in _LEGACY_CREDENTIALS
-        or not runtime_v2_flag()
     ):
         return False
     entry = _lock_receipt(store)
@@ -810,10 +1012,11 @@ def cleanup_legacy_credentials(store) -> None:
             TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True
         )
         if entry is not None:
+            receipt = json.loads(entry.receipt)
             _clear_retired_credentials(
                 store,
                 settings.translator,
-                json.loads(entry.receipt),
+                receipt,
                 get_master_key().encode(),
             )
 
@@ -824,9 +1027,7 @@ def retire_legacy_credentials(
     """Retire the migration owner after its connection, engine or plugin is deleted."""
     from discover.metadata import CONFIG_LOCK
 
-    from . import runtime_v2_flag
-
-    if not runtime_v2_flag() or (plugin_id is not None and plugin_id != _AI):
+    if plugin_id is not None and plugin_id != _AI:
         return
     with CONFIG_LOCK:
         with store.transaction():
@@ -861,6 +1062,7 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
     """Run from application boot, before jobs can use a migrated engine."""
     from app.config import settings
     from app.database import database
+    from discover.metadata import CONFIG_LOCK
     from provider_hub.kinds import TRANSLATOR, kind_of
     from provider_hub.state import TRANSLATOR_MIGRATION_SUPPRESSED, load_state_strict
     from secret_store import get_master_key, persist_master_key
@@ -885,9 +1087,18 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
         # The receipt and any imported ciphertext must survive a restart with the same key.
         persist_master_key()
         key = get_master_key().encode()
-        google_default_allowed = getattr(
-            settings.translator, "translator_type", None
+        raw_translator_type = getattr(
+            settings.translator, "translator_type", GOOGLE_PLUGIN_ID
+        )
+        google_default_allowed = _normalize_translator_type(
+            raw_translator_type
         ) == GOOGLE_PLUGIN_ID and may_select_google_default(store)
+        lingarr_row = (state.get("installations") or {}).get(_LINGARR_PLUGIN_ID)
+        lingarr_installed = (
+            isinstance(lingarr_row, dict)
+            and lingarr_row.get("state") != "removed"
+            and kind_of(lingarr_row) == TRANSLATOR
+        )
         receipt = migrate_legacy_settings(
             settings.translator,
             store,
@@ -896,6 +1107,7 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             defer_google=defer_google,
             google_default_allowed=google_default_allowed,
             removing_plugins=removing_plugins,
+            lingarr_installed=lingarr_installed,
         )
         _clear_retired_credentials(store, settings.translator, receipt, key)
         google_default = receipt.get("google_default")
@@ -903,28 +1115,34 @@ def start_legacy_migration(*, defer_google: bool = False) -> None:
             # A pointer write from an earlier boot may still be pending. The staged release gets priority.
             return
         engine = receipt.get("engine")
-        if engine is None:
-            return
-        instance = store.get_instance(engine, fresh=True)
-        if instance is not None and instance.plugin_id in removing_plugins:
-            # A removal supersedes the migration's pending selection.
-            return
-        if _same_row(instance, engine, receipt.get("engine_created_at")) and not (
-            receipt.get("ai_retired") and engine == receipt.get("ai")
-        ):
-            if instance.plugin_id != LINGARR_PLUGIN_ID and not store.plugin_active(
-                instance.plugin_id
-            ):
-                HOLDS.hold_for_install(engine)
-            else:
-                HOLDS.release_install(engine)
+        if engine is not None:
+            instance = store.get_instance(engine, fresh=True)
+            if instance is not None and instance.plugin_id in removing_plugins:
+                # A removal supersedes the migration's pending selection.
+                return
             if (
-                receipt.get("select")
-                and (not google_default or google_default_allowed)
-                and store.pointers() == (None, None)
-                and instance.enabled
+                instance is not None
+                and _same_row(instance, engine, receipt.get("engine_created_at"))
+                and not (receipt.get("ai_retired") and engine == receipt.get("ai"))
             ):
-                store.set_pointer_pair(engine, None)
-        # Keep the intent until the pointer write succeeded. A later user clear stays cleared.
-        if receipt.get("select"):
-            settle_legacy_selection(store)
+                if instance.plugin_id != _LINGARR_PLUGIN_ID and not store.plugin_active(
+                    instance.plugin_id
+                ):
+                    HOLDS.hold_for_install(engine)
+                else:
+                    HOLDS.release_install(engine)
+                if (
+                    receipt.get("select")
+                    and (not google_default or google_default_allowed)
+                    and store.pointers() == (None, None)
+                    and instance.enabled
+                ):
+                    store.set_pointer_pair(engine, None)
+            # Keep the intent until the pointer write succeeded. A later user clear stays cleared.
+            if receipt.get("select"):
+                settle_legacy_selection(store)
+                receipt = dict(receipt)
+                receipt.pop("select", None)
+        if receipt:
+            with CONFIG_LOCK:
+                _cleanup_legacy_config_keys(store, settings.translator, receipt)

@@ -194,13 +194,11 @@ except (
     )
 
 try:
-    # The translator kind exists only while the translation runtime switch is on. Registered here, ahead of
-    # anything that stages or activates a plugin, and not when the kinds package loads, because reading the
-    # switch needs the translation modules, which cannot load that early.
-    from provider_hub.kinds.translator import register_when_enabled
+    # Register the translator kind ahead of anything that stages or activates a plugin.
+    from provider_hub.kinds.translator import register_translator_kind
 
-    register_when_enabled()
-except Exception:  # pragma: no cover - a dark feature must not prevent startup
+    register_translator_kind()
+except Exception:  # pragma: no cover - must not prevent startup
     logging.exception("Unable to register the translator plugin kind on startup")
 
 
@@ -262,26 +260,22 @@ init_db()
 try:
     # The translator secrets live in the database, which is ready only now, and the jobs queue is in memory, so a
     # translation the last run was in the middle of lost its place: the runtime registers the secrets for log
-    # scrubbing and marks those jobs to be retried, with their checkpoints kept. Nothing happens with the switch
-    # off. On the first start after an upgrade the runtime's tables are not there yet: main.py runs the same call
-    # once the migrations are done.
-    if getattr(settings.translator, "runtime_v2", False) is True:
-        from subtitles.tools.translate.runtime import run_startup_tasks
+    # scrubbing and marks those jobs to be retried, with their checkpoints kept. On the first start after an
+    # upgrade the runtime's tables are not there yet: main.py runs the same call once the migrations are done.
+    from subtitles.tools.translate.runtime import run_startup_tasks
 
-        run_startup_tasks()
+    run_startup_tasks()
 except Exception:  # pragma: no cover - must not prevent startup
     logging.exception(
         "Unable to register the translator secrets and recover interrupted translations on startup"
     )
 try:
-    # The dispatcher reaches translator plugins through the worker pool once it is bound to it. Nothing is
-    # bound, and nothing here is imported, with the switch off. The binding reads no table, so it does not wait
-    # for the migrations.
-    if getattr(settings.translator, "runtime_v2", False) is True:
-        from subtitles.tools.translate.runtime import worker_binding
+    # The dispatcher reaches translator plugins through the worker pool once it is bound to it.
+    # The binding reads no table, so it does not wait for the migrations.
+    from subtitles.tools.translate.runtime import worker_binding
 
-        worker_binding.bind_when_enabled()
-except Exception:  # pragma: no cover - a dark feature must not prevent startup
+    worker_binding.bind_when_enabled()
+except Exception:  # pragma: no cover - must not prevent startup
     logging.exception(
         "Unable to bind the translation runtime to its workers on startup"
     )

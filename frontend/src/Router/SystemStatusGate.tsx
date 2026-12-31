@@ -3,7 +3,7 @@ import { Alert, Button, Center, LoadingOverlay, Stack } from "@mantine/core";
 import { useTranslationRouteStatus } from "@/apis/hooks/translation";
 
 interface SystemStatusGateProps {
-  children: (runtime: "ready" | "legacy") => ReactNode;
+  children: (runtime: "ready") => ReactNode;
   unavailableFallback?: ReactNode;
 }
 

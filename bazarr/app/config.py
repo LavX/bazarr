@@ -89,85 +89,6 @@ def validate_tags(tags):
     return all(re.match(r"^[a-z0-9_-]+$", item) for item in tags)
 
 
-def normalize_openrouter_provider_order(value):
-    if not isinstance(value, list) or len(value) > 20:
-        raise ValidationError(
-            "OpenRouter providers must be a list of at most 20 provider slugs."
-        )
-    normalized = []
-    for provider in value:
-        if not isinstance(provider, str):
-            raise ValidationError("OpenRouter provider slugs must be text.")
-        provider = provider.strip().lower()
-        if len(provider) > 160:
-            raise ValidationError(
-                "OpenRouter provider slugs must be at most 160 characters."
-            )
-        if not re.fullmatch(
-            r"[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*", provider
-        ):
-            raise ValidationError(
-                "OpenRouter providers must contain nonempty provider or endpoint slugs, "
-                "such as deepinfra or parasail/fp8."
-            )
-        if provider not in normalized:
-            normalized.append(provider)
-    return normalized
-
-
-# What a new install gets, and what an install that predates the setting gets instead.
-# smartfast needs AI Subtitle Translator 2.0.0; throughput is served by every version, so
-# an upgrade is never moved onto a routing its translator might refuse.
-DEFAULT_PROVIDER_ROUTING = "smartfast"
-UPGRADED_PROVIDER_ROUTING = "throughput"
-# Every routing the selector can store. Shared by the validator's is_in and the boot-time
-# normalization below so the two can never drift apart (the translation service module keeps
-# its own mirror, but a value has to satisfy this set before it is ever persisted).
-PROVIDER_ROUTING_VALUES = (
-    "throughput",
-    "nitro",
-    "price",
-    "floor",
-    "latency",
-    "default",
-    "smartfast",
-    "custom",
-)
-
-
-def normalize_stored_provider_routing(stored_routing):
-    """The routing an existing config should run with, given its stored value.
-
-    A value we understand is kept verbatim. A missing value (``None``) and any value
-    outside ``PROVIDER_ROUTING_VALUES`` are configs we do not understand, and both land
-    on the plain sort every translator serves rather than on the shipped default, which
-    refuses outright ahead of AI Subtitle Translator 2.0.0. A value we failed to parse is
-    not evidence about which translator version is running, so it must not select a mode
-    that can refuse.
-    """
-    if stored_routing in PROVIDER_ROUTING_VALUES:
-        return stored_routing
-    return UPGRADED_PROVIDER_ROUTING
-
-
-def normalize_translator_type(stored_translator_type):
-    """The translator an existing config should run with, given its stored value.
-
-    "No translator" reaches storage under several spellings: the installer writes
-    the literal string ``none``, a value cast from nothing lands on ``'None'``,
-    and an emptied picker can leave an empty string. They are all one setting,
-    so they are all kept under the one spelling the rest of Bazarr reads, and
-    anything else is kept verbatim for the availability gate to answer for.
-    """
-    if stored_translator_type is None or stored_translator_type in ("", "None"):
-        return "none"
-    return (
-        stored_translator_type
-        if isinstance(stored_translator_type, str)
-        else str(stored_translator_type)
-    )
-
-
 def migrate_upgrade_subtitle_toggles(settings, existing_config) -> bool:
     """Split the combined manual/translated upgrade toggle.
 
@@ -951,64 +872,11 @@ validators = [
         gte=0,
         lte=TRANSLATED_SUBTITLE_SCORE_MAX,
     ),
-    Validator("translator.gemini_keys", must_exist=True, default=[], is_type_of=list),
-    Validator(
-        "translator.gemini_model",
-        must_exist=True,
-        default="gemini-3.6-flash",
-        is_type_of=str,
-        cast=str,
-    ),
-    Validator(
-        "translator.gemini_batch_size",
-        must_exist=True,
-        default=300,
-        is_type_of=int,
-        gte=1,
-    ),
     Validator(
         "translator.translator_info", must_exist=True, default=True, is_type_of=bool
     ),
     Validator(
         "translator.use_context_memory", must_exist=True, default=True, is_type_of=bool
-    ),
-    Validator(
-        "translator.translator_type",
-        must_exist=True,
-        default="google_translate",
-        is_type_of=str,
-        cast=normalize_translator_type,
-    ),
-    Validator(
-        "translator.lingarr_url",
-        must_exist=True,
-        default="http://lingarr:9876",
-        is_type_of=str,
-    ),
-    Validator(
-        "translator.openrouter_url",
-        must_exist=True,
-        default="http://subtitle-translator:8765",
-        is_type_of=str,
-    ),
-    Validator(
-        "translator.openrouter_api_key",
-        must_exist=True,
-        default="",
-        is_type_of=str,
-        cast=str,
-    ),
-    Validator(
-        "translator.openrouter_model",
-        must_exist=True,
-        default="google/gemini-2.5-flash-lite",
-        is_type_of=str,
-    ),
-    Validator(
-        "translator.openrouter_temperature",
-        must_exist=True,
-        default=0.3,
-        is_type_of=float,
     ),
     Validator(
         "translator.openrouter_max_concurrent",
@@ -1018,62 +886,9 @@ validators = [
         gte=1,
         lte=10,
     ),
-    Validator(
-        "translator.openrouter_reasoning",
-        must_exist=True,
-        default="disabled",
-        is_type_of=str,
-        is_in=["disabled", "low", "medium", "high"],
-    ),
-    Validator(
-        "translator.openrouter_parallel_batches",
-        must_exist=True,
-        default=4,
-        is_type_of=int,
-        gte=1,
-        lte=8,
-    ),
-    # Which OpenRouter provider serves the model: smartfast (the default, where the sidecar
-    # weighs speed against price itself, per model and per session), throughput (the sidecar's
-    # historical default, fastest and often needlessly expensive), nitro/floor (OpenRouter's
-    # slug shortcuts, which also unlock the priority/flex tiers), price, latency, OpenRouter's
-    # own load balancing, or explicit provider selection.
-    #
-    # smartfast needs AI Subtitle Translator 2.0.0. A new install pointed at an older one is
-    # told to update rather than being routed some other way behind the user's back.
-    Validator(
-        "translator.openrouter_provider_routing",
-        must_exist=True,
-        default=DEFAULT_PROVIDER_ROUTING,
-        is_type_of=str,
-        is_in=list(PROVIDER_ROUTING_VALUES),
-    ),
-    Validator(
-        "translator.openrouter_provider_order",
-        must_exist=True,
-        default=[],
-        is_type_of=list,
-        cast=normalize_openrouter_provider_order,
-    ),
-    Validator(
-        "translator.openrouter_encryption_key",
-        must_exist=True,
-        default="",
-        is_type_of=str,
-        cast=str,
-    ),
-    Validator(
-        "translator.lingarr_token",
-        must_exist=True,
-        default="",
-        is_type_of=str,
-        cast=str,
-    ),
-    # The v2 translation runtime. runtime_v2 is the one switch behind which it stays on by default and can
-    # be turned off. engine and fallback_engine hold an engine instance id, or '' for none. All three are
-    # server-owned: the settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because the
-    # pointers have rules a plain write would skip (the two never name the same instance).
-    Validator("translator.runtime_v2", must_exist=True, default=True, is_type_of=bool),
+    # The v2 translation runtime pointers. engine and fallback_engine hold an engine instance id, or '' for none.
+    # Both are server-owned: the settings API neither shows nor writes them (SERVER_OWNED_SETTING_PATHS), because
+    # the pointers have rules a plain write would skip (the two never name the same instance).
     Validator(
         "translator.engine", must_exist=True, default="", is_type_of=str, cast=str
     ),
@@ -2115,47 +1930,7 @@ settings = Dynaconf(
 
 settings.validators.register(*validators)
 
-# An install that predates the setting, or whose stored value we cannot make sense of,
-# keeps a sort every translator serves rather than being moved onto the new default.
-#
-# The validator default is written for a NEW install. Applying it to an upgrade would
-# move an install that has been translating happily onto a routing its translator may not
-# implement, and smartfast refuses rather than degrades, so the first symptom would be
-# every translation failing on a service the user never had reason to touch. The setting
-# first shipped in v2.6.2, so every config written before that lacks the key entirely and
-# would otherwise be indistinguishable from a fresh one. A stored value outside the set is
-# the same kind of config we do not understand, and the validation loop below would reset
-# it to the default (smartfast) just the same; normalizing it first prevents that, because
-# a value we failed to parse is not evidence about which translator version is running.
-#
-# A brand new install is the empty file created just above; anything with content in it
-# is an existing config, and existing configs keep the sort they can already be served.
 if os.path.getsize(config_yaml_file) > 0:
-    stored_routing = settings.get("translator.openrouter_provider_routing")
-    if stored_routing not in PROVIDER_ROUTING_VALUES:
-        settings["translator.openrouter_provider_routing"] = (
-            normalize_stored_provider_routing(stored_routing)
-        )
-        logging.info(
-            "Existing configuration has no usable OpenRouter provider routing (%r); keeping %s, "
-            "which every AI Subtitle Translator version serves.",
-            stored_routing,
-            UPGRADED_PROVIDER_ROUTING,
-        )
-    # "No translator" has reached storage under several spellings, and they have
-    # to be folded onto the one spelling here, before the validation loop below
-    # resets a stored null onto the shipped default instead of off. A value that
-    # is merely absent is a fresh install and keeps getting that default.
-    if settings.exists("translator.translator_type"):
-        stored_translator_type = settings.get("translator.translator_type")
-        normalized_translator_type = normalize_translator_type(stored_translator_type)
-        if normalized_translator_type != stored_translator_type:
-            settings["translator.translator_type"] = normalized_translator_type
-            logging.info(
-                "Existing configuration has no usable translator type (%r); keeping the "
-                "translator switched off.",
-                stored_translator_type,
-            )
     migrate_upgrade_subtitle_toggles(settings, existing_config=True)
     migrate_search_timeout_default(settings)
     # Before the validation loop below, which would reset a stored score above 100 to the default instead.
@@ -2439,45 +2214,6 @@ def _write_config(*, strict_metadata=False):
             return True
 
 
-# OpenRouter retired these ids, including Bazarr's default and documented recommendation.
-# Users who never chose a model would otherwise get a model-not-found error.
-RETIRED_OPENROUTER_MODELS = {
-    "google/gemini-2.5-flash-preview-05-20": "google/gemini-2.5-flash",
-    "google/gemini-2.5-flash-lite-preview-06-17": "google/gemini-2.5-flash-lite",
-    "google/gemini-2.5-flash-lite-preview-09-2025": "google/gemini-2.5-flash-lite",
-    "google/gemini-3-pro-preview": "google/gemini-3.1-pro-preview",
-}
-
-
-def migrate_retired_openrouter_model(settings) -> bool:
-    current_model = settings.translator.openrouter_model.strip()
-    replacement = RETIRED_OPENROUTER_MODELS.get(current_model)
-    if replacement is None:
-        return False
-    settings.translator.openrouter_model = replacement
-    logging.warning(
-        f"Replaced retired OpenRouter model {current_model} with {replacement}"  # noqa: G004
-    )
-    return True
-
-
-# Google shut down gemini-2.0-flash, which used to be the default. A saved value of exactly
-# that id means the user never picked another model, so it moves to the current default.
-RETIRED_GEMINI_DEFAULT_MODEL = "gemini-2.0-flash"
-CURRENT_GEMINI_DEFAULT_MODEL = "gemini-3.6-flash"
-
-
-def migrate_retired_gemini_model(settings) -> bool:
-    current_model = str(settings.translator.gemini_model).strip()
-    if current_model != RETIRED_GEMINI_DEFAULT_MODEL:
-        return False
-    settings.translator.gemini_model = CURRENT_GEMINI_DEFAULT_MODEL
-    logging.warning(
-        f"Replaced retired Gemini model {current_model} with {CURRENT_GEMINI_DEFAULT_MODEL}"  # noqa: G004
-    )
-    return True
-
-
 def remove_settings_section(name):
     """Drop a whole top-level section from the live settings, for good.
 
@@ -2497,6 +2233,32 @@ def remove_settings_section(name):
             defaults.pop(key, None)
 
 
+def remove_translator_setting_keys(keys) -> bool:
+    """Drop retired legacy keys from ``settings.translator`` and return True if any were removed."""
+    removed = False
+    section = getattr(settings, "translator", None)
+    if section is None:
+        return False
+    for key in keys:
+        if hasattr(section, key):
+            try:
+                delattr(section, key)
+                removed = True
+            except Exception:
+                pass
+        elif isinstance(section, dict) and key in section:
+            del section[key]
+            removed = True
+        full_key = f"translator.{key}"
+        try:
+            if settings.exists(full_key):
+                settings.unset(full_key, force=True)
+                removed = True
+        except Exception:
+            pass
+    return removed
+
+
 base_url = settings.general.base_url.rstrip("/")
 
 array_keys = [
@@ -2511,8 +2273,6 @@ array_keys = [
     "disabled_providers",
     "enabled_integrations",
     "enabled_engines",
-    "gemini_keys",
-    "openrouter_provider_order",
     "path_mappings",
     "path_mappings_movie",
     "path_mappings_sports",
@@ -2571,18 +2331,12 @@ if hasattr(settings, "series_scores"):
 if hasattr(settings, "movie_scores"):
     remove_settings_section("movie_scores")
 
-# backward compatibility: migrate gemini_key to gemini_keys
+# backward compatibility: fold ancient gemini_key into gemini_keys so legacy migration sees it
 if hasattr(settings.translator, "gemini_key"):
     legacy_key = str(settings.translator.gemini_key).strip()
-    if legacy_key and not settings.translator.gemini_keys:
+    if legacy_key and not getattr(settings.translator, "gemini_keys", []):
         settings.translator.gemini_keys = [legacy_key]
     del settings.translator.gemini_key
-
-# G1 imports the mapped model into the new connection without rewriting the
-# fallback snapshot. The legacy runtime still needs its retired-model fixes.
-if settings.translator.runtime_v2 is not True:
-    migrate_retired_openrouter_model(settings)
-    migrate_retired_gemini_model(settings)
 
 # save updated settings to file. The boot write is what carries the
 # encryption migration to disk, so while a plaintext credential remains
@@ -2861,69 +2615,6 @@ def _active_provider_hub_provider_ids():
     except Exception:
         logging.exception("Unable to inspect active Provider Hub providers")
         return set()
-
-
-def _translator_field(settings_items, name):
-    """The value a request carries for ``settings-translator-<name>``, or None.
-
-    Matched on the whole key rather than its last segment. The settings store underneath
-    is case-insensitive, so the name is compared case-insensitively, but the section is
-    not: a key naming some other section must never be read as, or written to, this one.
-    """
-    for key, value in settings_items:
-        parts = key.split("-")
-        if (
-            len(parts) == 3
-            and parts[0] == "settings"
-            and parts[1] == "translator"
-            and parts[2].lower() == name
-        ):
-            return value
-    return None
-
-
-def _is_provider_order_key(key):
-    """True for settings-translator-openrouter_provider_order in any casing of the name."""
-    parts = key.split("-")
-    return (
-        len(parts) == 3
-        and parts[0] == "settings"
-        and parts[1] == "translator"
-        and parts[2].lower() == "openrouter_provider_order"
-    )
-
-
-def _require_provider_order_for_custom_routing(settings_items):
-    """Refuse custom OpenRouter routing that names no provider.
-
-    The routing and the provider list arrive in the same request and only mean anything
-    together. Stored apart, custom with an empty list saves cleanly and then fails every
-    translation, and by that point the only signal is a failed job.
-
-    Only a request that actually carries one of the two keys is checked. Reading the pair
-    off stored settings for every save made one bad translator config reject saves on
-    every other settings page, which is a worse failure than the one being prevented and
-    lands on a page that cannot fix it.
-    """
-    submitted_routing = _translator_field(settings_items, "openrouter_provider_routing")
-    submitted_order = _translator_field(settings_items, "openrouter_provider_order")
-    if submitted_routing is None and submitted_order is None:
-        return
-    routing = submitted_routing
-    if routing is None:
-        routing = getattr(settings.translator, "openrouter_provider_routing", "")
-    if isinstance(routing, list):
-        routing = routing[0] if routing else ""
-    if str(routing).lower() != "custom":
-        return
-    order = submitted_order
-    if order is None:
-        order = getattr(settings.translator, "openrouter_provider_order", [])
-    if not order:
-        raise ValidationError(
-            "OpenRouter custom routing requires at least one provider slug. "
-            "Choose a provider, or pick another routing option."
-        )
 
 
 def _validate_auth_password(settings_items):
@@ -4530,44 +4221,50 @@ def _save_settings_under_locks(settings_items, switched):
 # bring a revoked cookie back to life.
 SESSION_GENERATION_PATH = "auth.session_generation"
 
-# Settings only the server writes. The settings API never reads them out and never writes them, so a
-# client cannot revive a revoked cookie or switch on, or repoint, the v2 translation runtime.
-SERVER_OWNED_SETTING_PATHS = frozenset(
+# Retired pre-2.9 translator keys kept off the general settings API until legacy
+# migration finishes importing and removing them from config.yaml.
+LEGACY_TRANSLATOR_SETTING_PATHS = frozenset(
     {
-        SESSION_GENERATION_PATH,
         "translator.runtime_v2",
-        "translator.engine",
-        "translator.fallback_engine",
-        "translator.month_cap_micros",
-        "translator.job_cap_micros",
-        "translator.limits_revision",
+        "translator.translator_type",
+        "translator.gemini_key",
+        "translator.gemini_keys",
+        "translator.gemini_model",
+        "translator.gemini_batch_size",
+        "translator.lingarr_url",
+        "translator.lingarr_token",
+        "translator.openrouter_url",
+        "translator.openrouter_api_key",
+        "translator.openrouter_model",
+        "translator.openrouter_temperature",
+        "translator.openrouter_reasoning",
+        "translator.openrouter_parallel_batches",
+        "translator.openrouter_provider_routing",
+        "translator.openrouter_provider_order",
+        "translator.openrouter_encryption_key",
     }
 )
 
-# Settings only the server writes while the v2 translation runtime is on. The old settings route could change
-# the Lingarr address without the consent the typed API asks for, so while the runtime owns the engine it does
-# not show or write it.
-RUNTIME_OWNED_SETTING_PATHS = frozenset(
-    {
-        "translator.lingarr_url",
-    }
+# Settings only the server writes. The settings API never reads them out and never writes them, so a
+# client cannot revive a revoked cookie, write retired legacy translator keys, or repoint the translation runtime.
+SERVER_OWNED_SETTING_PATHS = (
+    frozenset(
+        {
+            SESSION_GENERATION_PATH,
+            "translator.engine",
+            "translator.fallback_engine",
+            "translator.month_cap_micros",
+            "translator.job_cap_micros",
+            "translator.limits_revision",
+        }
+    )
+    | LEGACY_TRANSLATOR_SETTING_PATHS
 )
 
 
 def is_server_owned_setting(path):
-    """Whether the settings API must leave this setting alone: always for the server's own, and for the
-    runtime's while the runtime is on, which is when the switch is set and its tables exist (the same condition
-    the translation routes use)."""
-    if path in SERVER_OWNED_SETTING_PATHS:
-        return True
-    if (
-        path not in RUNTIME_OWNED_SETTING_PATHS
-        or getattr(settings.translator, "runtime_v2", False) is not True
-    ):
-        return False
-    from subtitles.tools.translate.runtime import runtime_v2_enabled
-
-    return runtime_v2_enabled()
+    """Whether the settings API must leave this setting alone."""
+    return path in SERVER_OWNED_SETTING_PATHS
 
 
 def _auth_identity():
@@ -4618,24 +4315,6 @@ def _save_settings(
     # Validate repeated form values before applying any changes, including the
     # single-value and empty-list representations used by the settings editor.
     #
-    # The settings store underneath is case-insensitive, so a case variant of the name
-    # would reach the same key while skipping this normalizer and leaving a second,
-    # unvalidated copy in the config file. The name is therefore compared case
-    # insensitively and rewritten to its canonical form, because every later step here
-    # compares the last segment against array_keys and str_keys exactly.
-    #
-    # The section is compared exactly. Matching the name alone let a key naming any other
-    # section be redirected into the translator's, which is a silent cross-section write.
-    settings_items = [
-        (
-            "settings-translator-openrouter_provider_order",
-            normalize_openrouter_provider_order([] if value == [""] else value),
-        )
-        if _is_provider_order_key(key)
-        else (key, value)
-        for key, value in settings_items
-    ]
-    _require_provider_order_for_custom_routing(settings_items)
     _validate_postprocessing_command(settings_items)
     _validate_auth_password(settings_items)
 
@@ -4799,7 +4478,6 @@ def _save_settings(
         if (
             not registered_credential
             and settings_keys[-1] in array_keys
-            and settings_keys[-1] != "openrouter_provider_order"
             and value
             and value[0] in empty_values
         ):

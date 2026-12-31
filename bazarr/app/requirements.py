@@ -32,7 +32,6 @@ RUNTIME_IMPORTS = (
     "cryptography",
     "dateutil",
     "deathbycaptcha",
-    "deep_translator",
     "dns",
     "dogpile",
     "dynaconf",
@@ -57,7 +56,6 @@ RUNTIME_IMPORTS = (
     "guessit",
     "itsdangerous",
     "jwt",
-    "json_tricks",
     "knowit",
     "lxml",
     "msgpack",
@@ -94,7 +92,7 @@ RUNTIME_IMPORTS = (
 # Importing these loads numpy. On a CPU numpy cannot run on, that import ends the
 # process with an illegal instruction rather than raising, so the probe must not
 # do it there. They are checked through their installed metadata instead.
-NUMPY_RUNTIME_IMPORTS = frozenset({"numpy", "ffsubsync", "autosubsync", "json_tricks"})
+NUMPY_RUNTIME_IMPORTS = frozenset({"numpy", "ffsubsync", "autosubsync"})
 
 WINDOWS_RUNTIME_IMPORTS = (
     "win32api",
@@ -118,7 +116,6 @@ RUNTIME_REQUIREMENTS = {
     "cryptography": ("cryptography", ">=50.0.2"),
     "dateutil": ("python-dateutil", "==2.9.0.post0"),
     "deathbycaptcha": ("deathbycaptcha-official", "==4.7.1"),
-    "deep_translator": ("deep-translator", "==1.11.4"),
     "dns": ("dnspython", "==2.9.2"),
     "dogpile": ("dogpile.cache", "==1.5.0"),
     "dynaconf": ("dynaconf", "==3.2.13"),
@@ -142,7 +139,6 @@ RUNTIME_REQUIREMENTS = {
     "guessit": ("guessit", "==4.4.0"),
     "itsdangerous": ("itsdangerous", "==2.2.0"),
     "jwt": ("PyJWT", ">=2.15.1"),
-    "json_tricks": ("json_tricks", "==3.17.3"),
     "knowit": ("knowit", "==0.7.0"),
     "lxml": ("lxml", ">=6.1.3"),
     "msgpack": (

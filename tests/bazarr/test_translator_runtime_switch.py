@@ -32,28 +32,15 @@ def fresh_table_check(monkeypatch):
     return runtime
 
 
-def test_the_switch_is_on_by_default_and_the_pointers_are_empty():
+def test_the_pointers_are_empty_and_legacy_switch_is_removed():
     from app.config import settings
 
-    assert settings.translator.runtime_v2 is True
+    assert not hasattr(settings.translator, "runtime_v2")
     assert settings.translator.engine == ""
     assert settings.translator.fallback_engine == ""
 
 
-def test_with_the_switch_off_nothing_looks_at_the_database(
-    monkeypatch, fresh_table_check
-):
-    runtime = fresh_table_check
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: False)
-    monkeypatch.setattr(
-        runtime,
-        "_runtime_tables_exist",
-        lambda: pytest.fail("the database was consulted"),
-    )
-    assert runtime.runtime_v2_enabled() is False
-
-
-def test_on_but_without_the_tables_the_runtime_stays_off(
+def test_without_the_tables_the_runtime_stays_unavailable(
     monkeypatch, tmp_path, fresh_table_check
 ):
     import sqlalchemy as sa
@@ -61,7 +48,6 @@ def test_on_but_without_the_tables_the_runtime_stays_off(
     from app import database
 
     runtime = fresh_table_check
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
     monkeypatch.setattr(database, "engine", engine)
     try:
@@ -112,7 +98,7 @@ def test_on_but_without_the_tables_the_runtime_stays_off(
 
 
 def test_a_boot_builds_no_translator_tables(monkeypatch, tmp_path, fresh_table_check):
-    """Only the migration creates the runtime tables, so a boot with the switch off adds none."""
+    """Only the migration creates the runtime tables."""
     import sqlalchemy as sa
     from sqlalchemy.orm import Session
 
@@ -129,8 +115,7 @@ def test_a_boot_builds_no_translator_tables(monkeypatch, tmp_path, fresh_table_c
         assert "table_shows" in names  # the rest of the schema is still built
         assert not names & database.MIGRATION_ONLY_TABLES
 
-        # With the switch on and the tables still missing, the runtime stays off.
-        monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
+        # Without the tables migrated yet, the runtime reports unavailable.
         assert runtime.runtime_v2_enabled() is False
     finally:
         session.close()
@@ -141,7 +126,6 @@ def test_a_missing_table_answer_is_remembered_for_a_short_while(
     monkeypatch, fresh_table_check
 ):
     runtime = fresh_table_check
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
     now = [1000.0]
     monkeypatch.setattr(runtime.time, "monotonic", lambda: now[0])
     asked = []
@@ -163,7 +147,6 @@ def test_a_failing_table_check_is_not_repeated_on_every_pass(
     monkeypatch, fresh_table_check, caplog
 ):
     runtime = fresh_table_check
-    monkeypatch.setattr(runtime, "runtime_v2_flag", lambda: True)
     monkeypatch.setattr(runtime.time, "monotonic", lambda: 1000.0)
 
     def broken(_engine):
@@ -175,50 +158,10 @@ def test_a_failing_table_check_is_not_repeated_on_every_pass(
     assert caplog.text.count("Could not check for the translation runtime tables") == 1
 
 
-def test_only_a_real_true_turns_the_switch_on(monkeypatch):
-    from subtitles.tools.translate import runtime
-
-    for value in (False, None, "true", 1, "yes"):
-        monkeypatch.setattr(
-            "app.config.settings",
-            SimpleNamespace(translator=SimpleNamespace(runtime_v2=value)),
-        )
-        assert runtime.runtime_v2_flag() is False
-    monkeypatch.setattr(
-        "app.config.settings",
-        SimpleNamespace(translator=SimpleNamespace(runtime_v2=True)),
-    )
-    assert runtime.runtime_v2_flag() is True
-
-
-def test_a_broken_settings_object_reads_as_off(monkeypatch):
-    from subtitles.tools.translate import runtime
-
-    monkeypatch.setattr("app.config.settings", SimpleNamespace())
-    assert runtime.runtime_v2_flag() is False
-
-
 # ---------------------------------------------------------------- the kind
 
 
-def test_with_the_switch_off_the_kind_is_not_registered(
-    monkeypatch, forget_translator_kind
-):
-    from provider_hub.kinds import SUBTITLE_PROVIDER, kind_for_api, known_kinds
-    from provider_hub.kinds.translator import register_when_enabled
-
-    monkeypatch.setattr(
-        "app.config.settings",
-        SimpleNamespace(translator=SimpleNamespace(runtime_v2=False)),
-    )
-    # A switched-off boot must not load the translation package at all.
-    monkeypatch.setitem(sys.modules, "subtitles.tools.translate.runtime", None)
-    assert register_when_enabled() is False
-    assert SUBTITLE_PROVIDER in known_kinds() and "translator" not in known_kinds()
-    assert kind_for_api(TRANSLATOR_MANIFEST_API) is None
-
-
-def test_a_translator_manifest_is_unsupported_while_the_switch_is_off(
+def test_a_translator_manifest_is_unsupported_before_kind_is_registered(
     forget_translator_kind,
 ):
     from provider_hub.compatibility import HostFacts, evaluate
@@ -408,28 +351,36 @@ def saveable(monkeypatch):
     return config
 
 
-def test_the_settings_read_hides_the_switch_and_the_pointers_but_keeps_the_rest():
+def test_the_settings_read_hides_pointers_and_legacy_keys_but_keeps_live_defaults():
     from app.config import get_settings
 
     translator = get_settings()["translator"]
-    for hidden in ("runtime_v2", "engine", "fallback_engine"):
-        assert hidden not in translator
-    # The old Translator page still reads everything it read before.
-    for shown in (
+    for hidden in (
+        "runtime_v2",
+        "engine",
+        "fallback_engine",
         "translator_type",
         "gemini_keys",
         "openrouter_model",
+        "openrouter_url",
+        "lingarr_url",
+    ):
+        assert hidden not in translator
+    for shown in (
         "default_score",
         "min_source_score",
+        "min_source_wait_minutes",
+        "translator_info",
+        "use_context_memory",
+        "openrouter_max_concurrent",
     ):
         assert shown in translator
 
 
-def test_the_settings_save_cannot_flip_the_switch_or_repoint_the_engine(saveable):
+def test_the_settings_save_cannot_repoint_the_engine_or_write_retired_keys(saveable):
     from app.config import settings
 
     before = (
-        settings.translator.runtime_v2,
         settings.translator.engine,
         settings.translator.fallback_engine,
     )
@@ -440,25 +391,21 @@ def test_the_settings_save_cannot_flip_the_switch_or_repoint_the_engine(saveable
                 ("settings-translator-runtime_v2", ["false"]),
                 ("settings-translator-engine", ["5"]),
                 ("settings-translator-fallback_engine", ["6"]),
+                ("settings-translator-translator_type", ["openrouter"]),
                 ("settings-translator-default_score", [str(score + 1)]),
             ]
         )
         assert (
-            settings.translator.runtime_v2,
             settings.translator.engine,
             settings.translator.fallback_engine,
         ) == before
-        saveable.save_settings([("settings-Translator-Runtime_V2", ["false"])])
-        assert settings.translator.runtime_v2 is True
+        assert not hasattr(settings.translator, "runtime_v2")
+        assert not hasattr(settings.translator, "translator_type")
         # An ordinary translator setting in the same request is still saved.
         assert settings.translator.default_score == score + 1
-        assert [key for key in settings.translator if key.lower() == "runtime_v2"] == [
-            "runtime_v2"
-        ]
     finally:
         settings.translator.default_score = score
         (
-            settings.translator.runtime_v2,
             settings.translator.engine,
             settings.translator.fallback_engine,
         ) = before
@@ -676,32 +623,30 @@ def test_a_real_start_with_a_stored_150_comes_up_with_100_and_says_so_where_it_i
     assert boot() == ("score 100", [])
 
 
-def test_the_switch_and_pointers_are_written_to_the_config_file():
+def test_the_pointers_are_written_to_the_config_file():
     import yaml
 
     from app import config
 
-    before = (config.settings.translator.runtime_v2, config.settings.translator.engine)
+    before = config.settings.translator.engine
     try:
-        config.settings.translator.runtime_v2 = True
         config.settings.translator.engine = "3"
         assert config.write_config() is True
         with open(config.config_yaml_file, encoding="utf-8") as handle:
             stored = yaml.safe_load(handle)["translator"]
-        assert stored["runtime_v2"] is True and stored["engine"] == "3"
+        assert "runtime_v2" not in stored and stored["engine"] == "3"
     finally:
-        config.settings.translator.runtime_v2, config.settings.translator.engine = (
-            before
-        )
+        config.settings.translator.engine = before
         config.write_config()
 
 
-def test_the_validators_default_the_switch_on():
+def test_the_validators_drop_the_switch_and_keep_live_translator_keys():
     from app.config import validators
 
     by_name = {
         validator.names[0]: validator for validator in validators if validator.names
     }
-    assert by_name["translator.runtime_v2"].default is True
+    assert "translator.runtime_v2" not in by_name
     assert by_name["translator.engine"].default == ""
     assert by_name["translator.fallback_engine"].default == ""
+    assert by_name["translator.min_source_wait_minutes"].default == 0

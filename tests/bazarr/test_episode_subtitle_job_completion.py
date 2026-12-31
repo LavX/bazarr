@@ -229,6 +229,13 @@ def subtitle_tool_request(episode_queue, schema_session, monkeypatch, tmp_path):
     )
     for module in (sync, mods, translate):
         monkeypatch.setattr(module, "jobs_queue", queue)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        endpoint,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
     monkeypatch.setattr(translate, "get_title", lambda *args, **kwargs: "Show")
     app = Flask(__name__)
 

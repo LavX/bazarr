@@ -72,6 +72,11 @@ def endpoint(schema_session, monkeypatch, tmp_path):
     def _translate(**kwargs):
         recorded["translated"] = kwargs
 
+    monkeypatch.setattr(
+        api_mod,
+        "translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
     monkeypatch.setattr(api_mod, "translate_subtitles_file", _translate)
     recorded["extracted_file"] = str(extracted_file)
 

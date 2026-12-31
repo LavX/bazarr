@@ -930,19 +930,6 @@ def test_a_translator_secret_is_scrubbed_without_unmasking_the_other_credentials
     assert scrub.registered_secret_values() == others
 
 
-def test_with_the_switch_off_the_translator_secrets_are_not_collected(
-    store, scrub_with_the_runtime_on, monkeypatch
-):
-    from app.config import settings
-
-    scrub, others = scrub_with_the_runtime_on
-    owner = (INSTANCE, _ai_engine(store, with_connection=False).id)
-    store.set_secret(owner, "token", KEY, destinations=frozenset())
-    monkeypatch.setattr(settings.translator, "runtime_v2", False, raising=False)
-    scrub.refresh_secret_values()
-    assert scrub.registered_secret_values() == others
-
-
 def test_a_short_engine_key_and_key_list_entries_are_masked_as_whole_tokens(
     store, scrub_with_the_runtime_on
 ):

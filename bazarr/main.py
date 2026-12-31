@@ -66,9 +66,7 @@ if args.create_db_revision:
     create_db_revision(app)
     stop_bazarr(EXIT_NORMAL)
 else:
-    from app.scheduler import scheduler
-
-    prepare_database_and_plugins(app, legacy_drain_scheduler=scheduler.aps_scheduler)
+    prepare_database_and_plugins(app)
 
 # Sweep leftovers not involved in a pending plugin-data operation. Init
 # already marked this run's workers and checked deferred data removals.

@@ -10,13 +10,12 @@ it fails, and the editor reads the translated lines back from the finished job.
 from types import SimpleNamespace
 
 import pytest
-import requests
 from flask import Flask
 
 from api.translator import translator as api_mod
 from app import jobs_queue as jobs_queue_module
-from subtitles.tools.translate import editor
-from subtitles.tools.translate.services import openrouter_translator
+from subtitles.tools.translate import availability, editor
+from subtitles.tools.translate.runtime.service import TranslationRuntimeError
 from utilities import job_dedupe
 
 LINES = [{"position": 0, "line": "Hello"}, {"position": 1, "line": "World"}]
@@ -29,7 +28,7 @@ def queue(monkeypatch):
     monkeypatch.setattr(
         jobs_queue_module, "event_stream", lambda **kwargs: events.append(kwargs)
     )
-    for module in (editor, job_dedupe, openrouter_translator):
+    for module in (editor, job_dedupe):
         monkeypatch.setattr(module, "jobs_queue", fresh)
     fresh.events = events
     # A fresh queue numbers its jobs from 1 again, so earlier results must go.
@@ -40,40 +39,42 @@ def queue(monkeypatch):
 
 @pytest.fixture
 def sidecar(monkeypatch):
-    for key, value in {
-        "openrouter_url": "http://sidecar:8765",
-        "openrouter_api_key": "sk-or-key",
-        "openrouter_encryption_key": "",
-        "openrouter_model": "deepseek/example",
-        "openrouter_provider_routing": "throughput",
-    }.items():
-        monkeypatch.setattr(openrouter_translator.settings.translator, key, value)
-    openrouter_translator.reset_sidecar_version_cache()
     monkeypatch.setattr(
-        openrouter_translator, "get_translator_auth_headers", lambda: {}
+        api_mod,
+        "translation_available",
+        lambda *args, **kwargs: availability.TranslationAvailability(True, ""),
     )
-    monkeypatch.setattr(openrouter_translator.time, "sleep", lambda seconds: None)
-    calls = SimpleNamespace(posts=[], deletes=[], polls=[])
+    calls = SimpleNamespace(posts=[], outcome=None, partial=None)
 
-    def post(url, json=None, **kwargs):
-        calls.posts.append(json)
-        return SimpleNamespace(status_code=200, json=lambda: {"jobId": "remote-1"})
+    def submit(
+        self,
+        lines,
+        source_language,
+        target_language,
+        title,
+        bazarr_job_id=None,
+        **_ignored,
+    ):
+        calls.posts.append(
+            {
+                "lines": [
+                    {"position": idx, "line": text} for idx, text in enumerate(lines)
+                ],
+                "sourceLanguage": source_language,
+                "targetLanguage": target_language,
+                "title": title,
+            }
+        )
+        if callable(calls.outcome):
+            return calls.outcome(self, lines, bazarr_job_id)
+        if isinstance(calls.outcome, BaseException):
+            raise calls.outcome
+        self.partial_error = calls.partial
+        if calls.outcome is not None:
+            return calls.outcome
+        return [{"position": idx, "line": text} for idx, text in enumerate(lines)]
 
-    def get(url, **kwargs):
-        if url.endswith("/health"):
-            return SimpleNamespace(
-                status_code=200, json=lambda: {"status": "healthy", "version": "2.0.0"}
-            )
-        status = calls.polls.pop(0)
-        return SimpleNamespace(status_code=200, json=lambda: status)
-
-    monkeypatch.setattr(openrouter_translator.requests, "post", post)
-    monkeypatch.setattr(openrouter_translator.requests, "get", get)
-    monkeypatch.setattr(
-        openrouter_translator.requests,
-        "delete",
-        lambda url, **kwargs: calls.deletes.append(url),
-    )
+    monkeypatch.setattr(editor._RuntimeEditorService, "submit_content", submit)
     return calls
 
 
@@ -163,25 +164,14 @@ def test_a_finished_job_hands_the_lines_back_at_their_editor_positions(queue, si
     job_id = editor.enqueue_editor_translation(
         shifted, "English", "Hungarian", title="Example"
     )
-    sidecar.polls = [
-        {"status": "processing", "progress": 50, "message": "Batch 1 of 2"},
-        {
-            "status": "completed",
-            "progress": 100,
-            "result": {
-                "lines": [
-                    {"position": 0, "line": "Szia"},
-                    {"position": 1, "line": "Világ"},
-                ]
-            },
-        },
+    sidecar.outcome = [
+        {"position": 0, "line": "Szia"},
+        {"position": 1, "line": "Világ"},
     ]
 
     job = _run(queue, job_id)
 
     assert job.status == "completed"
-    # The service's progress was mirrored onto the job the drawer and editor read.
-    assert (job.progress_value, job.progress_max) == (100, 100)
     assert job.job_name.startswith("Translated Example")
     assert sidecar.posts[0]["lines"] == [
         {"position": 0, "line": "Hello"},
@@ -196,13 +186,10 @@ def test_a_finished_job_hands_the_lines_back_at_their_editor_positions(queue, si
     }
 
 
-def test_an_unreachable_service_fails_the_job_with_the_reason(
-    queue, sidecar, monkeypatch
-):
-    def refuse(*args, **kwargs):
-        raise requests.exceptions.ConnectionError("refused")
-
-    monkeypatch.setattr(openrouter_translator.requests, "post", refuse)
+def test_a_runtime_failure_fails_the_job_with_the_reason(queue, sidecar):
+    sidecar.outcome = TranslationRuntimeError(
+        "OpenRouter rejected the key", "auth_failed"
+    )
     job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
 
     job = _run(queue, job_id)
@@ -212,76 +199,26 @@ def test_an_unreachable_service_fails_the_job_with_the_reason(
     assert job.job_name.startswith("Failed")
     state = editor.editor_translation_state(job_id)
     assert state["status"] == "failed"
-    assert "Cannot connect to the AI Subtitle Translator" in state["error"]
+    assert "OpenRouter rejected the key" in state["error"]
     assert job.error["message"] == state["error"]
-    assert [
-        event for event in queue.events if event["type"] in ("progress", "message")
-    ] == []
-
-
-def test_a_service_side_failure_is_the_reason(queue, sidecar):
-    job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-    sidecar.polls = [{"status": "failed", "error": "OpenRouter rejected the key"}]
-
-    job = _run(queue, job_id)
-
-    assert job.status == "failed"
-    assert (
-        "OpenRouter rejected the key"
-        in editor.editor_translation_state(job_id)["error"]
-    )
-
-
-def test_cancelling_the_job_cancels_the_remote_translation(queue, sidecar, monkeypatch):
-    job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-
-    def get(url, **kwargs):
-        # The user presses cancel while the service is still working.
-        for job in queue.jobs_running_queue:
-            job.cancelled = True
-        return SimpleNamespace(
-            status_code=200, json=lambda: {"status": "processing", "progress": 10}
-        )
-
-    monkeypatch.setattr(
-        openrouter_translator, "build_routing_config", lambda: ("deepseek/example", {})
-    )
-    monkeypatch.setattr(openrouter_translator.requests, "get", get)
-
-    job = _run(queue, job_id)
-
-    assert job.status == "cancelled"
-    assert job.progress_message == "Cancelled by user"
-    assert sidecar.deletes == ["http://sidecar:8765/api/v1/jobs/remote-1"]
-    assert editor.editor_translation_state(job_id)["status"] == "cancelled"
 
 
 def test_a_stop_after_the_synchronous_fallback_returned_still_ends_the_job_cancelled(
-    queue, monkeypatch
+    queue, sidecar
 ):
-    """The service's synchronous fallback has no cancel check of its own, so a Stop pressed while it ran
-    is only seen once it returns. The lines it brought back must not be kept as a finished translation."""
+    """A Stop pressed while the translation ran must keep the job cancelled."""
     job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
 
-    def fallback(
-        self,
-        lines,
-        source_language,
-        target_language,
-        title,
-        bazarr_job_id=None,
-        **fields,
-    ):
+    def fallback(self, lines, bazarr_job_id):
         for running in queue.jobs_running_queue:
             running.cancelled = True
         return [{"position": 0, "line": "Szia"}, {"position": 1, "line": "Vilag"}]
 
-    monkeypatch.setattr(editor.OpenRouterTranslatorService, "submit_content", fallback)
+    sidecar.outcome = fallback
 
     job = _run(queue, job_id)
 
     assert job.status == "cancelled"
-    # It was not renamed as translated, which would say the lines had landed.
     assert job.job_name.startswith("Translating ")
     assert editor._retained_result(job_id) is None
     assert editor.editor_translation_state(job_id)["status"] == "cancelled"
@@ -393,9 +330,7 @@ def test_a_translation_asked_for_again_after_it_ended_starts_with_one_client(
 ):
     first = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
     editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-    sidecar.polls.append(
-        {"status": "completed", "result": {"lines": [{"position": 0, "line": "a"}]}}
-    )
+    sidecar.outcome = [{"position": 0, "line": "a"}]
     _run(queue, first)
 
     again = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
@@ -415,9 +350,7 @@ def test_stopping_a_shared_translation_that_already_ended_finds_nothing_to_stop(
     that still runs, and answer success for a stop that did nothing."""
     first = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
     assert editor.enqueue_editor_translation(LINES, "English", "Hungarian") == first
-    sidecar.polls.append(
-        {"status": "completed", "result": {"lines": [{"position": 0, "line": "a"}]}}
-    )
+    sidecar.outcome = [{"position": 0, "line": "a"}]
     _run(queue, first)
 
     assert editor.cancel_editor_translation(first) is False
@@ -428,7 +361,7 @@ def test_stopping_a_shared_translation_that_failed_finds_nothing_to_stop(
 ):
     first = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
     editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-    sidecar.polls.append({"status": "failed", "error": "The model refused"})
+    sidecar.outcome = TranslationRuntimeError("The model refused", "provider_error")
     assert _run(queue, first).status == "failed"
 
     assert editor.cancel_editor_translation(first) is False
@@ -463,17 +396,9 @@ def test_cancel_stops_a_queued_or_a_running_editor_translation(queue):
 
 def test_a_result_outlives_its_job_leaving_the_bounded_queue(queue, sidecar):
     job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-    sidecar.polls = [
-        {
-            "status": "completed",
-            "progress": 100,
-            "result": {
-                "lines": [
-                    {"position": 0, "line": "Szia"},
-                    {"position": 1, "line": "Világ"},
-                ]
-            },
-        }
+    sidecar.outcome = [
+        {"position": 0, "line": "Szia"},
+        {"position": 1, "line": "Világ"},
     ]
     _run(queue, job_id)
     # Ten unrelated jobs finishing push it out of the queue's completed list.
@@ -490,7 +415,9 @@ def test_a_result_outlives_its_job_leaving_the_bounded_queue(queue, sidecar):
 
 def test_a_failure_outlives_its_job_leaving_the_bounded_queue(queue, sidecar):
     job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-    sidecar.polls = [{"status": "failed", "error": "OpenRouter rejected the key"}]
+    sidecar.outcome = TranslationRuntimeError(
+        "OpenRouter rejected the key", "auth_failed"
+    )
     job = _run(queue, job_id)
     queue.jobs_failed_queue.clear()
 
@@ -506,9 +433,7 @@ def test_an_unexpected_failure_keeps_the_same_message_the_job_shows(
     def broken(*args, **kwargs):
         raise ValueError("/secret/path in a provider payload")
 
-    monkeypatch.setattr(
-        openrouter_translator.OpenRouterTranslatorService, "submit_content", broken
-    )
+    monkeypatch.setattr(editor._RuntimeEditorService, "submit_content", broken)
     job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
     job = _run(queue, job_id)
     queue.jobs_failed_queue.clear()
@@ -537,20 +462,18 @@ def test_a_library_translation_failure_reason_lands_on_its_job(monkeypatch):
     monkeypatch.setattr(main, "get_title", lambda *args, **kwargs: "Example")
 
     def refuse(*args, **kwargs):
-        raise openrouter_translator.TranslationServiceError(
-            "Cannot connect to the AI Subtitle Translator service."
+        raise TranslationRuntimeError(
+            "Cannot connect to the translator engine.", "dependency_unavailable"
         )
 
     monkeypatch.setattr(main, "validate_translation_params", refuse)
 
     from app.jobs_queue import JobFailed
 
-    # The service error is the queue's JobFailed, so its reason is the job's
-    # error; the progress message is left alone.
-    assert issubclass(openrouter_translator.TranslationServiceError, JobFailed)
+    assert issubclass(TranslationRuntimeError, JobFailed)
     with pytest.raises(
-        openrouter_translator.TranslationServiceError,
-        match="Cannot connect to the AI Subtitle Translator service.",
+        TranslationRuntimeError,
+        match="Cannot connect to the translator engine.",
     ):
         main.translate_subtitles_file(
             "/v.mkv",
@@ -595,7 +518,6 @@ class TestEditorTranslationEndpoint:
         )
         assert status == 202
         assert body == {"jobId": _only_job(queue)["job_id"]}
-        # Nothing reached the service during the request.
         assert sidecar.posts == []
 
     def test_post_refuses_a_request_without_lines_or_language(self, queue, sidecar):
@@ -607,72 +529,19 @@ class TestEditorTranslationEndpoint:
         )
         assert queue.list_jobs_from_queue() == []
 
-    def test_post_without_a_configured_service_refuses_with_the_gate_reason(
-        self, queue, monkeypatch
-    ):
-        """The editor asks the translation gate about the AI Subtitle Translator
-        service it actually uses, so the URL check it used to make answers with
-        the gate's reason rather than its own."""
+    def test_post_refuses_when_translation_gate_is_closed(self, queue, monkeypatch):
         monkeypatch.setattr(
-            openrouter_translator.settings.translator, "openrouter_url", ""
+            api_mod,
+            "translation_available",
+            lambda *args, **kwargs: availability.TranslationAvailability(
+                False, "No translator is configured"
+            ),
         )
         assert self._call("post", json={"lines": LINES, "targetLanguage": "hu"}) == (
-            {"error": "The AI Subtitle Translator service URL is not configured"},
+            {"error": "No translator is configured"},
             409,
         )
         assert queue.list_jobs_from_queue() == []
-
-    def test_post_with_a_malformed_encryption_key_refuses_with_the_gate_reason(
-        self, queue, sidecar, monkeypatch
-    ):
-        """The client cannot encrypt anything for a key that is not exactly 64
-        hexadecimal characters, so the gate refuses before a job is queued."""
-        monkeypatch.setattr(
-            openrouter_translator.settings.translator, "openrouter_encryption_key", "zz"
-        )
-        assert self._call("post", json={"lines": LINES, "targetLanguage": "hu"}) == (
-            {
-                "error": "The AI Subtitle Translator encryption key must be exactly "
-                "64 hexadecimal characters"
-            },
-            409,
-        )
-        assert queue.list_jobs_from_queue() == []
-
-    def test_post_with_a_sidecar_key_and_no_api_key_still_queues(
-        self, queue, sidecar, monkeypatch
-    ):
-        """The sidecar can hold its own OpenRouter key, so the editor refuses a
-        translation the service would happily run when the gate demands a
-        Bazarr-side API key."""
-        monkeypatch.setattr(
-            openrouter_translator.settings.translator, "openrouter_api_key", ""
-        )
-        monkeypatch.setattr(
-            openrouter_translator.settings.translator,
-            "openrouter_encryption_key",
-            "0123456789abcdef" * 4,
-        )
-        body, status = self._call(
-            "post", json={"lines": LINES, "targetLanguage": "Hungarian"}
-        )
-        assert status == 202
-        assert body == {"jobId": _only_job(queue)["job_id"]}
-
-    def test_post_asks_about_the_service_not_the_configured_engine(
-        self, queue, sidecar, monkeypatch
-    ):
-        """The editor translates through the AI Subtitle Translator service
-        whatever the settings page has selected, so a switched-off engine does
-        not refuse the editor its own translation."""
-        monkeypatch.setattr(
-            openrouter_translator.settings.translator, "translator_type", "none"
-        )
-        body, status = self._call(
-            "post", json={"lines": LINES, "targetLanguage": "Hungarian"}
-        )
-        assert status == 202
-        assert body == {"jobId": _only_job(queue)["job_id"]}
 
     def test_delete_stops_the_job(self, queue, sidecar):
         job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
@@ -685,9 +554,7 @@ class TestEditorTranslationEndpoint:
     ):
         job_id = editor.enqueue_editor_translation(LINES, "English", "Hungarian")
         editor.enqueue_editor_translation(LINES, "English", "Hungarian")
-        sidecar.polls.append(
-            {"status": "completed", "result": {"lines": [{"position": 0, "line": "a"}]}}
-        )
+        sidecar.outcome = [{"position": 0, "line": "a"}]
         _run(queue, job_id)
 
         assert self._call("delete", query_string={"jobId": job_id})[1] == 404

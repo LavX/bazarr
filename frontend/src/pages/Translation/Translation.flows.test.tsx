@@ -273,8 +273,10 @@ it("refreshes a fresh staged approval on reconnect after its key is cleared", as
     };
     onlineManager.setOnline(true);
     expect(
-      await screen.findByRole("link", { name: "AI Translator settings" }),
-    ).toHaveAttribute("href", "/settings/translator");
+      await screen.findByText(
+        /Enter this back end's settings and key after installing the AI Subtitle Translator plugin/,
+      ),
+    ).toBeVisible();
   } finally {
     onlineManager.setOnline(wasOnline);
   }
@@ -1261,19 +1263,10 @@ describe("Translation page, an engine Bazarr+ runs itself", () => {
     const user = userEvent.setup();
     const group = await showPage();
     const radio = within(group).getByRole("radio", { name: /Lingarr/ });
-    expect(radio).toHaveAccessibleName(/Legacy/);
-    // It has no plugin, and that is not reported as a plugin that stopped.
     expect(screen.queryByText("Plugin not running")).not.toBeInTheDocument();
-    // What it does, and what "Legacy" means, are both said in words on the card.
     expect(
       screen.getByText(/Sends each job to your own Lingarr service\./),
     ).toBeVisible();
-    expect(
-      screen.getByText(/Kept from earlier versions: it is not a plugin/),
-    ).toBeVisible();
-    expect(radio).toHaveAccessibleDescription(
-      /Kept from earlier versions: it is not a plugin/,
-    );
     await user.click(radio);
     await waitFor(() =>
       expect(calls).toEqual([
@@ -2695,7 +2688,7 @@ describe("Translation page, an engine installed and waiting for a restart", () =
 
     server.use(
       http.get("/api/plugins/installations", () =>
-        HttpResponse.json({ data: engineInstallations([second]) }),
+        HttpResponse.json({ data: engineInstallations([second, lingarr()]) }),
       ),
     );
     // The installation poll sees the completed uninstall. Translation state is still cached.

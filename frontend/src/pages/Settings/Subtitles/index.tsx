@@ -847,7 +847,7 @@ const SettingsSubtitlesView: FunctionComponent = () => {
       <Section header="Translating">
         <Message>
           Translator configuration has moved to its own page.{" "}
-          <Link to="/settings/translator">Go to AI Translator →</Link>
+          <Link to="/translation">Go to Translation</Link>
         </Message>
       </Section>
     </Layout>

@@ -38,14 +38,18 @@ def translate_harness(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(translate_main, "alpha3_from_alpha2", lambda code: "nld")
 
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     translator = MagicMock()
     translator.translate.return_value = True
     translator.partial_error = None
+    translator.skipped = False
     monkeypatch.setattr(
-        translate_main.TranslatorFactory,
-        "create_translator",
-        staticmethod(lambda *a, **kw: translator),
+        runtime_service,
+        "RuntimeTranslatorService",
+        lambda *a, **kw: translator,
     )
+    translate_main._test_translator = translator
     return translate_main
 
 
@@ -121,7 +125,7 @@ def test_translation_job_label_preserves_partial_status(
     translate_harness, monkeypatch, partial, current_name
 ):
     translate_main = translate_harness
-    translator = translate_main.TranslatorFactory.create_translator("openrouter")
+    translator = translate_main._test_translator
     translator.partial_error = "Some batches failed" if partial else None
     names = []
     monkeypatch.setattr(

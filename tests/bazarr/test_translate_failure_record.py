@@ -131,13 +131,16 @@ def _run_successful_translation_job(
         lambda video_path, to_lang, forced, hi: f"/movies/fixture-{media_type}.hu.srt",
     )
     monkeypatch.setattr(translate_main, "alpha3_from_alpha2", lambda code: "hun")
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     translator = Mock()
     translator.translate.return_value = True
     translator.partial_error = None
+    translator.skipped = False
     monkeypatch.setattr(
-        translate_main.TranslatorFactory,
-        "create_translator",
-        staticmethod(lambda *args, **kwargs: translator),
+        runtime_service,
+        "RuntimeTranslatorService",
+        lambda *args, **kwargs: translator,
     )
     monkeypatch.setattr(translate_main, "activity", Mock())
     monkeypatch.setattr(
@@ -557,11 +560,11 @@ def test_saving_translator_settings_clears_the_record(schema_session, monkeypatc
             System=object,
         ),
     )
-    previous = config.settings.translator.translator_type
+    previous = config.settings.translator.min_source_score
     try:
-        config.save_settings([("settings-translator-translator_type", ["lingarr"])])
+        config.save_settings([("settings-translator-min_source_score", ["75"])])
     finally:
-        config.settings["translator.translator_type"] = previous
+        config.settings["translator.min_source_score"] = previous
 
     assert (
         failure_record.translation_recently_failed(

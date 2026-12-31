@@ -5,6 +5,22 @@ import pytest
 from unittest.mock import patch, MagicMock, call  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _default_translation_gate_open(monkeypatch):
+    """Default translation availability to open for mass-operation unit tests.
+
+    Tests that exercise a closed gate override ``availability.translation_available``
+    directly.
+    """
+    from subtitles.tools.translate import availability
+
+    monkeypatch.setattr(
+        availability,
+        "translation_available",
+        lambda *args, **kwargs: availability.TranslationAvailability(True, ""),
+    )
+
+
 class TestParseSubtitlesColumn:
     """Test _parse_subtitles_column helper."""
 
@@ -215,14 +231,15 @@ class TestProcessSubtitleItem:
         """The entry check answered before the job was queued, so the per-item
         branch re-asks the gate: a translator switched off mid-batch fails the
         item with the reason instead of queueing a doomed job for it."""
-        from types import SimpleNamespace
         from subtitles.mass_operations import _process_subtitle_item
         from subtitles.tools.translate import availability
 
         monkeypatch.setattr(
             availability,
-            "settings",
-            SimpleNamespace(translator=SimpleNamespace(translator_type="none")),
+            "translation_available",
+            lambda *a, **k: availability.TranslationAvailability(
+                False, "No translator is configured"
+            ),
         )
         item = self._make_item()
 
@@ -409,23 +426,22 @@ class TestMassBatchOperationTranslateGate:
 
     @staticmethod
     def _gate(monkeypatch, translator_type):
-        from types import SimpleNamespace
-
         from subtitles.tools.translate import availability
 
+        if translator_type == "none":
+            answer = availability.TranslationAvailability(
+                False, "No translator is configured"
+            )
+        elif translator_type == "google_translate":
+            answer = availability.TranslationAvailability(True, "")
+        else:
+            answer = availability.TranslationAvailability(
+                False, f"Translator {translator_type} is not configured"
+            )
         monkeypatch.setattr(
             availability,
-            "settings",
-            SimpleNamespace(
-                translator=SimpleNamespace(
-                    translator_type=translator_type,
-                    gemini_keys=[],
-                    lingarr_url="",
-                    openrouter_url="",
-                    openrouter_api_key="",
-                    openrouter_encryption_key="",
-                )
-            ),
+            "translation_available",
+            lambda *a, **k: answer,
         )
 
     @patch("subtitles.mass_operations.jobs_queue")

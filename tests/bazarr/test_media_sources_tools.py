@@ -35,7 +35,7 @@ def toolbox(world, isolated_jobs, monkeypatch):
     from media_sources import analysis
     from subtitles import sync
     from subtitles.tools import embedded_extract, embedded_ocr, mods, subsyncer
-    from subtitles.tools.translate.services import google_translator
+    from subtitles.tools.translate.runtime import service as runtime_service
 
     monkeypatch.setitem(settings.auth, "apikey", HEADERS["X-API-KEY"])
     monkeypatch.setattr(settings.general, "subfolder", "current")
@@ -58,8 +58,6 @@ def toolbox(world, isolated_jobs, monkeypatch):
             offset or "60",
         ),
     )
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
     monkeypatch.setattr(settings.translator, "translator_info", False)
     monkeypatch.setattr(
         subtitles,
@@ -70,7 +68,7 @@ def toolbox(world, isolated_jobs, monkeypatch):
         sync,
         mods,
         subsyncer,
-        google_translator,
+        runtime_service,
         content,
         subtitles,
         embedded_extract,
@@ -80,7 +78,20 @@ def toolbox(world, isolated_jobs, monkeypatch):
             monkeypatch.setattr(module, "jobs_queue", isolated_jobs)
     transport = Mock()
     transport.return_value.translate.return_value = "Translated cue"
-    monkeypatch.setattr(google_translator, "GoogleTranslator", transport)
+
+    class _StubDispatcher:
+        def run(self, spec):
+            out = [transport.return_value.translate(line) for line in spec.lines]
+            return SimpleNamespace(
+                kind="translated",
+                lines=out,
+                partial_error=None,
+                engine_name="Translator",
+                complete=lambda: None,
+                publication_failed=None,
+            )
+
+    monkeypatch.setattr(runtime_service, "Dispatcher", _StubDispatcher)
 
     def no_arr(*args, **kwargs):
         raise AssertionError(
@@ -1189,12 +1200,10 @@ def test_source_sync_overwrite_retires_only_unchanged_generated_outputs(
 @pytest.fixture
 def toolbox_runtime(toolbox, monkeypatch):
     from app import database
-    from app.config import settings
     from subtitles.tools.translate import runtime
     from subtitles.tools.translate.runtime import gate, service
     from translator_dispatch_helpers import Env
 
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(database, "engine", toolbox.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
@@ -1355,15 +1364,11 @@ def test_manual_source_translation_refuses_a_video_removed_at_capture(
 
 
 @pytest.mark.parametrize("encoding", ["utf-16", "cp1252"])
-@pytest.mark.parametrize("runtime_on", [False, True], ids=["legacy", "runtime"])
 def test_manual_source_translation_decodes_the_captured_editor_text(
-    toolbox, toolbox_runtime, monkeypatch, encoding, runtime_on
+    toolbox, toolbox_runtime, encoding
 ):
-    from app.config import settings
-
     env = toolbox_runtime
     env.ai_engine()
-    monkeypatch.setattr(settings.translator, "runtime_v2", runtime_on)
     context = pipeline._episode(toolbox.world)
     path, _ = _sidecars(toolbox, context)
     cue = "Café"
@@ -1375,34 +1380,23 @@ def test_manual_source_translation_decodes_the_captured_editor_text(
     assert cue in loaded.json["content"]
     _run(toolbox, _request(toolbox, context, path, "translate", language="hu"))
     target = Path(context.path).with_suffix(".hu.srt")
-    if runtime_on:
-        assert f"[hu] {cue}" in target.read_text()
-    else:
-        assert "Translated cue" in target.read_text()
-        assert cue in str(toolbox.transport.return_value.translate.call_args)
+    assert f"[hu] {cue}" in target.read_text()
 
 
 def test_manual_source_translation_runs_through_v2_runtime(toolbox, monkeypatch):
     from app import database
-    from app.config import settings
     from media_sources import repository
     from media_sources.indexer import SourcePublicationOwnerIndex
-    from subtitles.tools.translate import main, runtime
+    from subtitles.tools.translate import runtime
     from subtitles.tools.translate.runtime import gate, service
     from translator_dispatch_helpers import Env
 
     context = pipeline._episode(toolbox.world)
     path, _ = _sidecars(toolbox, context)
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(database, "engine", toolbox.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
     assert runtime.runtime_v2_enabled()
-    monkeypatch.setattr(
-        main.TranslatorFactory,
-        "create_translator",
-        Mock(side_effect=AssertionError("Expected the configured runtime")),
-    )
     load_owners = Mock(
         side_effect=AssertionError(
             "A sidecar beside its video needs only local ownership"
@@ -1465,7 +1459,6 @@ def test_source_translation_revalidates_input_before_worker_send(
     monkeypatch.setattr(settings.general, "subfolder", "relative")
     monkeypatch.setattr(settings.general, "subfolder_custom", folder.name)
     assert index_item(context.item_id) is not None
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(database, "engine", toolbox.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)

@@ -42,7 +42,6 @@ from typing import Any, Callable, Sequence
 from ..pick import split_pin
 from . import failure as fail
 from . import gate as gate_module
-from . import legacy_engines
 from . import wire
 from .destinations import effective_destinations, schema_for_backend, schema_for_engine
 from .failure import AttemptFailure
@@ -122,8 +121,6 @@ class JobSpec:
     check_cancel: Callable[[], None] = lambda: None
     # progress(done, total, message): shown on the job in the queue.
     progress: Callable[[int, int, str], None] | None = None
-    # Runs the in-core service for an engine that has no worker: ``legacy(engine, instance) -> LegacyResult``.
-    legacy: Callable[[Any, Any], "LegacyResult"] | None = None
     # Revalidates a library source after the plugin worker has been admitted.
     before_send: Callable[[], None] | None = None
     # A source scan may requeue a recorded retry when setup failed before any engine invocation.
@@ -138,23 +135,6 @@ class JobSpec:
     chunk_size: int | None = None
     overlap_context: int | None = None
     model_override: str | None = None
-
-
-@dataclass
-class LegacyResult:
-    """What an in-core engine hands back: the file it published, or the lines it translated."""
-
-    published: Any = None
-    lines: list[str] | None = None
-    partial_error: str | None = None
-
-
-class LegacyDeclined(Exception):
-    """The in-core engine cannot take the job (its server is unreachable). The fallback engine may."""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
 
 
 # ------------------------------------------------------------------------------------------- what goes out
@@ -450,32 +430,7 @@ class Dispatcher:
         jobs = TranslationJobs(self.session, clock=self.clock)
         history = HistoryStore(self.session, clock=self.clock)
         ledger = UsageLedger(self.session, clock=self.clock)
-        with self.holds.drain_admission():
-            if self.holds.has_drain_pauses():
-                pending = (
-                    jobs.active_for(spec.source_key, spec.target_key)
-                    if spec.pin_from_job
-                    else None
-                )
-                pin = spec.pinned_connection_id
-                if pin is None and pending is not None:
-                    pin = pending.pinned_connection_id
-                if gate_module.drain_blocks(self.store, self.holds, pin):
-                    reason = gate_module.REASONS[gate_module.SIDECAR_DRAIN]
-                    if (
-                        pending is not None
-                        and pending.state == QUEUED
-                        and pending.queue_job_id in (None, spec.queue_job_id)
-                    ):
-                        jobs.await_retry(
-                            pending.id,
-                            fail.GATE_CLOSED,
-                            reason,
-                            queued_only=True,
-                            owner=(QUEUED, spec.queue_job_id),
-                        )
-                    raise GateClosed(reason, gate_module.SIDECAR_DRAIN)
-            row = self._ensure_job(jobs, spec)
+        row = self._ensure_job(jobs, spec)
         if row is None or row.queue_job_id not in (None, spec.queue_job_id):
             return DispatchOutcome("skipped")
         _maintain_when_due(self.session, self.clock, self.monotonic, self.limits)
@@ -823,31 +778,28 @@ class Dispatcher:
     ) -> DispatchOutcome:
         for position, choice in enumerate(chain):
             instance = choice.instance
-            legacy = legacy_engines.legacy_engine_for(instance.plugin_id)
-            info = None if legacy is not None else self.plugins(instance.plugin_id)
+            info = self.plugins(instance.plugin_id)
             release = "" if info is None else info.digest
-            with self.holds.drain_admission():
-                self._check_drain(instance)
-                if position == 0:
-                    if not jobs.start(
-                        state.job_id,
-                        source_digest=digest,
-                        engine_instance_id=instance.id,
-                        settings_revision=instance.revision,
-                        release_digest=release,
-                        owner=state.owner,
-                    ):
-                        return DispatchOutcome("skipped", job_id=state.job_id)
-                    state.claimed = True
-                elif not jobs.switch_engine(
+            if position == 0:
+                if not jobs.start(
                     state.job_id,
+                    source_digest=digest,
                     engine_instance_id=instance.id,
                     settings_revision=instance.revision,
                     release_digest=release,
                     owner=state.owner,
                 ):
                     return DispatchOutcome("skipped", job_id=state.job_id)
-            plugin_id = legacy.plugin_id if legacy is not None else instance.plugin_id
+                state.claimed = True
+            elif not jobs.switch_engine(
+                state.job_id,
+                engine_instance_id=instance.id,
+                settings_revision=instance.revision,
+                release_digest=release,
+                owner=state.owner,
+            ):
+                return DispatchOutcome("skipped", job_id=state.job_id)
+            plugin_id = instance.plugin_id
             history.open_job(
                 state.ledger_id,
                 **{
@@ -872,12 +824,9 @@ class Dispatcher:
                     },
                 )
             try:
-                if legacy is not None:
-                    output = self._run_legacy(spec, legacy, instance, state)
-                else:
-                    output = self._run_plugin(
-                        spec, choice, info, state, jobs, history, ledger
-                    )
+                output = self._run_plugin(
+                    spec, choice, info, state, jobs, history, ledger
+                )
             except EngineDeclined as declined:
                 state.declines.append(declined.reason)
                 taken_over = (
@@ -920,15 +869,6 @@ class Dispatcher:
             output.notices = list(state.notices)
             return output
         raise Declined(state.declines)  # pragma: no cover - the loop returns or raises
-
-    def _check_drain(self, instance, serving_plugin_id=None) -> None:
-        if self.holds.paused(
-            instance.id, instance.plugin_id, serving_plugin_id=serving_plugin_id
-        ):
-            raise GateClosed(
-                gate_module.REASONS[gate_module.SIDECAR_DRAIN],
-                gate_module.SIDECAR_DRAIN,
-            )
 
     # ------------------------------------------------------------------------------------------ endings
     def _complete(self, jobs, history, state, output) -> None:
@@ -1061,14 +1001,9 @@ class Dispatcher:
 
     def _end_gate_closed(self, jobs, history, spec, state, closed: GateClosed) -> bool:
         with ledger_transaction(self.session):
-            if closed.cause == gate_module.SIDECAR_DRAIN:
-                ended = jobs.await_retry(
-                    state.job_id, fail.GATE_CLOSED, closed.reason, owner=state.owner
-                )
-            else:
-                ended = jobs.cancel(
-                    state.job_id, fail.GATE_CLOSED, closed.reason, owner=state.owner
-                )
+            ended = jobs.cancel(
+                state.job_id, fail.GATE_CLOSED, closed.reason, owner=state.owner
+            )
             if not ended:
                 return False
             history.open_job(
@@ -1116,40 +1051,6 @@ class Dispatcher:
                 + timedelta(days=32)
             ).replace(day=1)
         return now + timedelta(seconds=failure.retry_after or DEFAULT_RETRY_SECONDS)
-
-    # ------------------------------------------------------------------------------------------- legacy
-    def _run_legacy(
-        self, spec: JobSpec, legacy, instance, state: _Run
-    ) -> DispatchOutcome:
-        from ..core.translator_utils import EmptySourceTranslation
-
-        if spec.legacy is None:
-            raise AttemptFailure(
-                fail.WORKER_UNAVAILABLE,
-                "This caller cannot run an engine served by Bazarr+.",
-            )
-        state.engine_started = True
-        try:
-            result = spec.legacy(legacy, instance)
-        except LegacyDeclined as declined:
-            raise EngineDeclined(declined.reason) from None
-        except EmptySourceTranslation as error:
-            raise AttemptFailure(error.reason, str(error)) from None
-        if result.published is not None:
-            return DispatchOutcome(
-                "published",
-                published=result.published,
-                partial_error=result.partial_error,
-                plugin_id=legacy.plugin_id,
-                engine_name=legacy.name,
-            )
-        return DispatchOutcome(
-            "lines",
-            lines=list(result.lines or []),
-            partial_error=result.partial_error,
-            plugin_id=legacy.plugin_id,
-            engine_name=legacy.name,
-        )
 
     # -------------------------------------------------------------------------------------------- plugin
     def _languages(self, spec: JobSpec) -> tuple[LanguageSpec, LanguageSpec]:
@@ -1447,16 +1348,6 @@ class Dispatcher:
         if not usable:
             raise AttemptFailure(
                 fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION]
-            )
-        usable = [
-            item
-            for item in usable
-            if not self.holds.paused(instance.id, item.plugin_id)
-        ]
-        if not usable:
-            raise GateClosed(
-                gate_module.REASONS[gate_module.SIDECAR_DRAIN],
-                gate_module.SIDECAR_DRAIN,
             )
         open_ones, soonest = [], None
         for item in usable:
@@ -1872,26 +1763,24 @@ class Dispatcher:
         waited_time = 0.0
         while True:
             try:
-                with self.holds.drain_admission():
-                    self._check_drain(instance, serving_id)
-                    if spec.transform_mode:
-                        from provider_hub.capabilities import (
-                            plugin_supports_ai_transform,
-                        )
-
-                        if not plugin_supports_ai_transform(serving_id):
-                            raise AttemptFailure(
-                                fail.DEPENDENCY_UNAVAILABLE,
-                                "The selected back end does not support AI transform.",
-                            )
-                    handle = self.workers.submit(
-                        serving_id,
-                        request,
-                        secrets,
-                        context=context,
-                        on_progress=on_progress,
-                        **submit_kwargs,
+                if spec.transform_mode:
+                    from provider_hub.capabilities import (
+                        plugin_supports_ai_transform,
                     )
+
+                    if not plugin_supports_ai_transform(serving_id):
+                        raise AttemptFailure(
+                            fail.DEPENDENCY_UNAVAILABLE,
+                            "The selected back end does not support AI transform.",
+                        )
+                handle = self.workers.submit(
+                    serving_id,
+                    request,
+                    secrets,
+                    context=context,
+                    on_progress=on_progress,
+                    **submit_kwargs,
+                )
                 return handle, waited
             except SessionBusy as busy:
                 if waited_time >= self.worker_wait:

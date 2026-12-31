@@ -74,11 +74,15 @@ describe("TranslationForm and the translation gate", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 
-  it("keeps the action enabled and names the engine when the gate is open", async () => {
+  it("keeps the action enabled when the gate is open", async () => {
     configure("gemini", { available: true, reason: "" });
     customRender(<TranslationForm selections={[]} />);
 
-    expect(await screen.findByText(/Gemini/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "The engine selected on the Translation page will be used.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
   });
 
@@ -478,25 +482,5 @@ describe("TranslationForm and the manual pick", () => {
     expect(
       screen.queryByText("No translator is configured"),
     ).not.toBeInTheDocument();
-  });
-
-  it("shows no picker and skips translation and installation reads while the new translator is off", async () => {
-    settings();
-    const asked = translatorStatus(false, { available: true, reason: "" });
-    server.use(
-      http.get("/api/plugins/installations", () => {
-        asked.push("installations");
-        return HttpResponse.json({ data: [] });
-      }),
-    );
-    customRender(<TranslationForm selections={selection} />);
-
-    expect(
-      await screen.findByText("Google Translate will be used."),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("combobox", { name: "Translate with" }),
-    ).not.toBeInTheDocument();
-    expect(asked).toEqual([]);
   });
 });

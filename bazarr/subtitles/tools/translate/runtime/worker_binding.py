@@ -592,14 +592,10 @@ def bind(pool, definitions: TranslatorWorkers | None = None) -> workers.PoolWork
 
 
 def bind_when_enabled() -> bool:
-    """Bind the real workers when the runtime switch is on, once. True when a binding is in place.
+    """Bind the real workers once. True when a binding is in place.
 
-    Reads the switch itself and touches no table, so it runs at boot before the database is migrated.
+    Touches no table, so it runs at boot before the database is migrated.
     """
-    from . import runtime_v2_flag
-
-    if not runtime_v2_flag():
-        return False
     with _lock:
         if _port is not None:
             return True

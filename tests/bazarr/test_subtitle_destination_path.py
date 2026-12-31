@@ -120,17 +120,19 @@ def test_translate_passes_a_custom_folder_destination_to_the_translator(
     )
     monkeypatch.setattr(translate_main, "alpha3_from_alpha2", lambda code: "hun")
 
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     seen = {}
     translator = MagicMock()
     translator.translate.return_value = True
+    translator.partial_error = None
+    translator.skipped = False
 
-    def _create(kind, **kwargs):
+    def _create(**kwargs):
         seen.update(kwargs)
         return translator
 
-    monkeypatch.setattr(
-        translate_main.TranslatorFactory, "create_translator", staticmethod(_create)
-    )
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", _create)
 
     with (
         patch("api.subtitles.subtitles.postprocess_subtitles", lambda *a, **kw: None),
@@ -198,17 +200,19 @@ def test_translate_names_a_custom_language_target_with_its_regional_tag(
         translate_main, "validate_translation_params", lambda *a, **kw: None
     )
 
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     seen = {}
     translator = MagicMock()
     translator.translate.return_value = True
+    translator.partial_error = None
+    translator.skipped = False
 
-    def _create(kind, **kwargs):
+    def _create(**kwargs):
         seen.update(kwargs)
         return translator
 
-    monkeypatch.setattr(
-        translate_main.TranslatorFactory, "create_translator", staticmethod(_create)
-    )
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", _create)
 
     with (
         patch("api.subtitles.subtitles.postprocess_subtitles", lambda *a, **kw: None),
@@ -233,177 +237,3 @@ def test_translate_names_a_custom_language_target_with_its_regional_tag(
         "a translation to a custom language must name its file with the regional tag, "
         "not the language's internal code"
     )
-
-
-@pytest.mark.parametrize("mode", ["absolute", "relative"])
-@pytest.mark.parametrize("status", ["partial", "completed"])
-@pytest.mark.parametrize("failure", [None, "footer", "replace"])
-def test_translation_saves_atomic_results_in_configured_folder(
-    tmp_path, monkeypatch, subtitle_folder, mode, status, failure
-):
-    import sys
-    from types import SimpleNamespace
-
-    import pysubs2
-
-    from languages import get_languages
-    from subtitles.tools.translate import main as translate_main
-    from subtitles.tools.translate.services import (
-        openrouter_translator as service_module,
-    )
-
-    monkeypatch.setattr(
-        get_languages,
-        "languages_dict",
-        [
-            {"code2": "en", "code3": "eng", "code3b": "eng", "name": "English"},
-            {"code2": "hu", "code3": "hun", "code3b": "hun", "name": "Hungarian"},
-        ],
-        raising=False,
-    )
-    video = tmp_path / "video.mkv"
-    video.touch()
-    source = tmp_path / "video.en.srt"
-    source.write_text(
-        "1\n00:00:01,000 --> 00:00:02,000\nOne\n\n"
-        "2\n00:00:03,000 --> 00:00:04,000\nTwo\n",
-        encoding="utf-8",
-    )
-    original_source = source.read_bytes()
-    custom = tmp_path / "Subs"
-    destination = custom / "video.hu.srt"
-    subtitle_folder(mode, str(custom) if mode == "absolute" else "Subs")
-    if failure:
-        custom.mkdir()
-        destination.write_bytes(b"existing subtitle")
-
-    monkeypatch.setattr(service_module.settings.translator, "translator_info", True)
-    monkeypatch.setattr(
-        service_module.settings.translator, "translator_type", "openrouter"
-    )
-    monkeypatch.setattr(service_module, "get_title", lambda **kwargs: "Example")
-    monkeypatch.setattr(service_module, "get_translator_auth_headers", lambda: {})
-    monkeypatch.setattr(
-        service_module.OpenRouterTranslatorService,
-        "_get_api_key_value",
-        lambda self: "",
-    )
-    monkeypatch.setattr(
-        service_module.requests,
-        "post",
-        lambda *args, **kwargs: SimpleNamespace(
-            status_code=200, json=lambda: {"jobId": "fixture-job"}
-        ),
-    )
-    lines = [{"position": 0, "line": "Egy"}]
-    if status == "completed":
-        lines.append({"position": 1, "line": "Kettő"})
-    monkeypatch.setattr(
-        service_module.requests,
-        "get",
-        lambda *args, **kwargs: SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "status": status,
-                "result": {"lines": lines},
-                "error": "Some batches failed" if failure else None,
-            },
-        ),
-    )
-    history = []
-    monkeypatch.setattr(
-        service_module, "history_log_movie", lambda **kwargs: history.append(kwargs)
-    )
-    monkeypatch.setattr(
-        service_module.jobs_queue, "update_job_progress", lambda **kwargs: None
-    )
-    names = []
-    monkeypatch.setattr(
-        translate_main.jobs_queue, "get_job_name", lambda job_id: "Translating Example"
-    )
-    monkeypatch.setattr(
-        translate_main.jobs_queue,
-        "update_job_name",
-        lambda **kwargs: names.append(kwargs["new_job_name"]),
-    )
-    monkeypatch.setattr(
-        translate_main.TranslatorFactory,
-        "create_translator",
-        staticmethod(
-            lambda kind, **kwargs: service_module.OpenRouterTranslatorService(**kwargs)
-        ),
-    )
-    postprocessed = []
-
-    def fail_write(*args, **kwargs):
-        raise OSError("synthetic write failure")
-
-    if failure == "footer":
-        monkeypatch.setattr(service_module, "add_translator_info", fail_write)
-    elif failure == "replace":
-        from subtitles.tools import subsync_engines
-
-        monkeypatch.setattr(subsync_engines.os, "replace", fail_write)
-
-    monkeypatch.setitem(
-        sys.modules,
-        "api.subtitles.subtitles",
-        SimpleNamespace(
-            postprocess_subtitles=lambda *args, **kwargs: postprocessed.append(args[0])
-        ),
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "subtitles.tools.combine.main",
-        SimpleNamespace(try_combine_for_video=lambda **kwargs: None),
-    )
-    kwargs = dict(
-        video_path=str(video),
-        source_srt_file=str(source),
-        from_lang="en",
-        to_lang="hu",
-        forced=False,
-        hi=False,
-        media_type="movies",
-        sonarr_series_id=None,
-        sonarr_episode_id=None,
-        radarr_id=9,
-        metadata={},
-        job_id="fixture-job",
-        arr_instance_id=3,
-    )
-    if failure:
-        # The service raises the reason itself now, so the job fails with it.
-        with pytest.raises(
-            service_module.TranslationServiceError, match="synthetic write failure"
-        ):
-            translate_main.translate_subtitles_file(**kwargs)
-    else:
-        assert translate_main.translate_subtitles_file(**kwargs) == str(destination)
-
-    assert source.read_bytes() == original_source
-    assert not list(custom.glob(".bazarr-translate-*"))
-    if failure:
-        assert destination.read_bytes() == b"existing subtitle"
-        assert not history
-        assert not postprocessed
-        assert names[-1].startswith("Failed")
-    else:
-        output = pysubs2.load(destination)
-        assert [cue.plaintext for cue in output[:2]] == (
-            ["Egy", "Two"] if status == "partial" else ["Egy", "Kettő"]
-        )
-        assert [(cue.start, cue.end) for cue in output[:2]] == [
-            (1000, 2000),
-            (3000, 4000),
-        ]
-        assert ("partially translated" in output[-1].plaintext.lower()) == (
-            status == "partial"
-        )
-        assert ("partial" in history[0]["result"].message.lower()) == (
-            status == "partial"
-        )
-        assert names[-1].startswith(
-            "Partially translated" if status == "partial" else "Translated"
-        )
-        assert postprocessed == [str(destination)]

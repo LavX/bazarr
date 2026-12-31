@@ -81,7 +81,6 @@ function installationMismatch(
 ): boolean {
   return (
     state.instances.some((engine) => {
-      if (engine.legacy) return false;
       const row = engineRows.get(engine.plugin_id);
       if (!row) return engine.plugin !== null;
       const pointedTo =
@@ -220,7 +219,6 @@ export function useRestartAware() {
     };
     const instances = state.instances.map((engine) => {
       const marked = mark(engine);
-      if (engine.legacy) return marked;
       if (removing.has(engine.plugin_id)) return { ...marked, removing: true };
       const row = engineRows.get(engine.plugin_id);
       if (row) {

@@ -227,20 +227,22 @@ def test_a_sports_translation_binds_and_writes_the_regional_tag_destination(
         1, 2, str(source), "ea", from_language="hu", forced=forced, hi=hi
     )
 
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     seen = {}
     translator = MagicMock()
     translator.translate.return_value = True
+    translator.partial_error = None
+    translator.skipped = False
 
-    def _create(kind, **kwargs):
+    def _create(**kwargs):
         seen.update(kwargs)
         return translator
 
     monkeypatch.setattr(
         translate_main, "validate_translation_params", lambda *a, **kw: None
     )
-    monkeypatch.setattr(
-        translate_main.TranslatorFactory, "create_translator", staticmethod(_create)
-    )
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", _create)
 
     with patch("subtitles.tools.combine.main.try_combine_for_video", lambda **kw: None):
         translate_main.translate_subtitles_file(

@@ -159,18 +159,13 @@ class TranslatorKind(Kind):
             # The engine instances, their connections and secrets stay, and so do the plugin's folders, marked so
             # that no sweep takes them for leftovers. Installing the plugin again picks them up.
             try:
-                from subtitles.tools.translate.runtime import (
-                    runtime_v2_flag,
-                    worker_binding,
+                from subtitles.tools.translate.runtime import worker_binding
+                from subtitles.tools.translate.runtime.legacy_migration import (
+                    settle_legacy_selection,
                 )
 
                 worker_binding.plugin_kept(plugin_id)
-                if runtime_v2_flag():
-                    from subtitles.tools.translate.runtime.legacy_migration import (
-                        settle_legacy_selection,
-                    )
-
-                    settle_legacy_selection(_store(), removed_plugin=plugin_id)
+                settle_legacy_selection(_store(), removed_plugin=plugin_id)
             except Exception:
                 logger.warning(
                     "Could not finish keeping the data of translator %s",
@@ -292,18 +287,6 @@ def register_translator_kind() -> Kind:
 
 
 def register_when_enabled() -> bool:
-    """Register the kind when the runtime switch is on. True when the kind is registered.
-
-    Reads the setting itself, on purpose: ``runtime_v2_flag`` lives in the ``subtitles`` package, and
-    importing that package this early in startup would load a great deal that a switched-off boot has
-    never loaded at this point.
-    """
-    try:
-        from app.config import settings
-
-        if getattr(settings.translator, "runtime_v2", False) is not True:
-            return False
-    except Exception:
-        return False
+    """Register the translator kind unconditionally. True when registered."""
     register_translator_kind()
     return True

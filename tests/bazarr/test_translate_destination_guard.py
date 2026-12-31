@@ -65,9 +65,9 @@ def _run_translation_job(monkeypatch, tmp_path, translator, expectation):
             update_job_name=lambda **kwargs: renames.append(kwargs["new_job_name"]),
         ),
     )
-    monkeypatch.setattr(
-        translate_main.TranslatorFactory, "create_translator", staticmethod(_create)
-    )
+    from subtitles.tools.translate.runtime import service as runtime_service
+
+    monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", _create)
     monkeypatch.setattr(
         "api.subtitles.subtitles.postprocess_subtitles", lambda *a, **kw: None
     )
@@ -179,15 +179,13 @@ def test_the_write_refusal_mid_run_is_also_a_skip(monkeypatch, tmp_path):
 
 
 def test_a_service_wrapped_refusal_is_still_a_skip(monkeypatch, tmp_path):
-    """OpenRouter wraps the write guard's refusal in its own service error;
+    """The runtime service wraps the write guard's refusal in its own error;
     the job has to see through the wrapper."""
     from subtitles.tools.subsync_engines import (
         SubtitleSourceChanged,
         capture_subtitle_versions,
     )
-    from subtitles.tools.translate.services.openrouter_translator import (
-        TranslationServiceError,
-    )
+    from subtitles.tools.translate.runtime.service import TranslationRuntimeError
 
     destination = tmp_path / "fixture.hu.srt"
     expectation = capture_subtitle_versions(
@@ -196,8 +194,9 @@ def test_a_service_wrapped_refusal_is_still_a_skip(monkeypatch, tmp_path):
     translator = Mock()
 
     def _refuse(job_id=None):
-        raise TranslationServiceError(
-            "AI translation failed: Queued subtitle input or destination changed"
+        raise TranslationRuntimeError(
+            "AI translation failed: Queued subtitle input or destination changed",
+            "source_changed",
         ) from SubtitleSourceChanged("Queued subtitle input or destination changed")
 
     translator.translate.side_effect = _refuse

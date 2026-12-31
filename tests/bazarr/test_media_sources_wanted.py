@@ -589,7 +589,6 @@ def test_wanted_checks_translation_before_asking_providers(
     from subtitles.tools.translate import availability, failure_record
 
     monkeypatch.setattr(wanted, "jobs_queue", isolated_jobs)
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
     monkeypatch.setattr(
         availability, "translation_available", lambda: SimpleNamespace(available=True)
     )
@@ -2387,7 +2386,6 @@ def test_runtime_keeps_manual_and_wanted_translation_reservations_separate(
     from translator_dispatch_helpers import Env
 
     monkeypatch.setattr(wanted, "jobs_queue", isolated_jobs)
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     monkeypatch.setattr(database, "engine", world.db.get_bind())
     monkeypatch.setattr(runtime, "_tables_present", False)
     monkeypatch.setattr(runtime, "_absent_until", 0.0)
@@ -2551,13 +2549,17 @@ def test_translation_after_a_wanted_download_keeps_its_publication_scope(
         subtitle_source_version,
         sync_output_owner_is_unique,
     )
-    from subtitles.tools.translate import main
+    from subtitles.tools.translate import availability, main
 
     monkeypatch.setattr(wanted, "jobs_queue", isolated_jobs)
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
     monkeypatch.setattr(settings.translator, "min_source_wait_minutes", 0)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
+
+    def _available(*a, **k):
+        return availability.TranslationAvailability(True, "")
+
+    monkeypatch.setattr(availability, "translation_available", _available)
+    monkeypatch.setattr(main, "translation_available", _available)
     profile = [
         {"id": 1, "language": "en", "forced": "False", "hi": "False"},
         {
@@ -2582,10 +2584,12 @@ def test_translation_after_a_wanted_download_keeps_its_publication_scope(
     original = folder / "Film.en.srt"
     destination = folder / "Film.hu.srt"
     pipeline._download(monkeypatch)
+    from subtitles.tools.translate.runtime import service as runtime_service
+
     engine = Mock(side_effect=AssertionError("the translator should not run"))
     translates = change not in ("translator unavailable", "arr claimed")
     if not translates:
-        monkeypatch.setattr(main.TranslatorFactory, "create_translator", engine)
+        monkeypatch.setattr(runtime_service, "RuntimeTranslatorService", engine)
 
     def claim_media():
         monkeypatch.setattr(settings.general, "use_radarr", True)
@@ -2631,22 +2635,32 @@ def test_translation_after_a_wanted_download_keeps_its_publication_scope(
     if change == "arr claimed":
         claim_media()
     elif translates:
-        from subtitles.tools.translate.services import google_translator
-
         transport = Mock()
         transport.return_value.translate.return_value = "Translated cue"
-        monkeypatch.setattr(google_translator, "GoogleTranslator", transport)
-        monkeypatch.setattr(google_translator, "jobs_queue", isolated_jobs)
+
+        class _StubDispatcher:
+            def run(self, spec):
+                return SimpleNamespace(
+                    kind="translated",
+                    lines=[
+                        transport.return_value.translate(line) for line in spec.lines
+                    ],
+                    partial_error=None,
+                    engine_name="Translator",
+                    complete=lambda: None,
+                    publication_failed=None,
+                )
+
+        monkeypatch.setattr(runtime_service, "Dispatcher", _StubDispatcher)
+        monkeypatch.setattr(runtime_service, "jobs_queue", isolated_jobs)
         if change == "arr claimed during translation":
-            save = google_translator.pysubs2.SSAFile.save
+            save = runtime_service.pysubs2.SSAFile.save
 
             def save_and_claim(subtitles, *args, **kwargs):
                 save(subtitles, *args, **kwargs)
                 claim_media()
 
-            monkeypatch.setattr(
-                google_translator.pysubs2.SSAFile, "save", save_and_claim
-            )
+            monkeypatch.setattr(runtime_service.pysubs2.SSAFile, "save", save_and_claim)
         elif change == "arr claimed after preparation":
             publication = indexer.source_item_publication
 

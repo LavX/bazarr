@@ -239,14 +239,13 @@ describe("the wizard's own URL", () => {
       ),
     } as unknown as ReturnType<typeof useSettingsMutation>);
     const user = userEvent.setup();
-    const router = openWizardAt("/setup/translator", [
+    const router = openWizardAt("/setup/general", [
       "/setup/welcome",
-      "/setup/translator",
+      "/setup/general",
     ]);
 
-    await user.type(
-      await screen.findByLabelText(/openrouter api key/i),
-      "sk-1",
+    await user.click(
+      await screen.findByLabelText(/upgrade previously downloaded subtitles/i),
     );
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
     expect(landed).toBeDefined();
@@ -280,14 +279,13 @@ describe("the wizard's own URL", () => {
       ),
     } as unknown as ReturnType<typeof useSettingsMutation>);
     const user = userEvent.setup();
-    const router = openWizardAt("/setup/translator", [
+    const router = openWizardAt("/setup/general", [
       "/setup/welcome",
-      "/setup/translator",
+      "/setup/general",
     ]);
 
-    await user.type(
-      await screen.findByLabelText(/openrouter api key/i),
-      "sk-1",
+    await user.click(
+      await screen.findByLabelText(/upgrade previously downloaded subtitles/i),
     );
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
     expect(landed).toBeDefined();
@@ -303,15 +301,19 @@ describe("the wizard's own URL", () => {
       await router.navigate(1);
     });
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/setup/translator"),
+      expect(router.state.location.pathname).toBe("/setup/general"),
     );
-    expect(await screen.findByLabelText(/openrouter api key/i)).toBeVisible();
+    expect(
+      await screen.findByLabelText(/upgrade previously downloaded subtitles/i),
+    ).toBeVisible();
 
     act(() => firstVisit?.());
 
-    // Still on the second visit, not carried on to the step after Translation.
-    expect(router.state.location.pathname).toBe("/setup/translator");
-    expect(screen.getByLabelText(/openrouter api key/i)).toBeVisible();
+    // Still on the second visit, not carried on to the step after General.
+    expect(router.state.location.pathname).toBe("/setup/general");
+    expect(
+      screen.getByLabelText(/upgrade previously downloaded subtitles/i),
+    ).toBeVisible();
   });
 
   it("a save that lands while the step is still on screen still advances", async () => {
@@ -324,17 +326,16 @@ describe("the wizard's own URL", () => {
       ),
     } as unknown as ReturnType<typeof useSettingsMutation>);
     const user = userEvent.setup();
-    const router = openWizardAt("/setup/translator");
+    const router = openWizardAt("/setup/general");
 
-    await user.type(
-      await screen.findByLabelText(/openrouter api key/i),
-      "sk-1",
+    await user.click(
+      await screen.findByLabelText(/upgrade previously downloaded subtitles/i),
     );
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
     act(() => landed?.());
 
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/setup/plugins"),
+      expect(router.state.location.pathname).toBe("/setup/finish"),
     );
   });
 

@@ -1,10 +1,4 @@
-"""The translation lane under the v2 runtime switch: passed over when on, unchanged when off.
-
-Off is the regression guard: a translation held back by its lane holds the line exactly as it always
-did, the old factory path is the one in use, and none of the new modules is reached.
-"""
-
-from pathlib import Path
+"""The translation lane under the v2 runtime: passed over when full so other work proceeds."""
 
 import pytest
 
@@ -34,29 +28,9 @@ def limits(monkeypatch):
 
 
 @pytest.fixture
-def switch_on(monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
+def runtime_ready(monkeypatch):
     monkeypatch.setattr(
         "subtitles.tools.translate.runtime.runtime_v2_enabled", lambda: True
-    )
-
-
-@pytest.fixture
-def switch_off(monkeypatch):
-    """The real switch, off, with proof that nothing looked at the database to decide."""
-    from app.config import settings
-    from subtitles.tools.translate import runtime
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(
-        runtime,
-        "_runtime_tables_exist",
-        lambda: pytest.fail("the database was consulted"),
-    )
-    monkeypatch.setattr(
-        runtime, "runtime_v2_enabled", lambda: pytest.fail("the runtime was asked")
     )
 
 
@@ -82,8 +56,8 @@ def _running_translations(queue):
     return sum(1 for job in queue.jobs_running_queue if is_translation_job(job))
 
 
-def test_with_the_switch_on_the_parent_is_not_held_behind_children_waiting_for_the_lane(
-    queue, limits, switch_on
+def test_the_parent_is_not_held_behind_children_waiting_for_the_lane(
+    queue, limits, runtime_ready
 ):
     _one_parent_behind_twenty_children(queue)
 
@@ -97,9 +71,7 @@ def test_with_the_switch_on_the_parent_is_not_held_behind_children_waiting_for_t
     assert len(queue.jobs_pending_queue) == CHILDREN
 
 
-def test_with_the_switch_on_children_still_run_in_order_one_at_a_time(
-    queue, limits, switch_on
-):
+def test_children_still_run_in_order_one_at_a_time(queue, limits, runtime_ready):
     _one_parent_behind_twenty_children(queue)
     queue._reserve_next_job()  # the parent
     started = []
@@ -117,9 +89,7 @@ def test_with_the_switch_on_children_still_run_in_order_one_at_a_time(
     assert started == list(range(1, CHILDREN + 1))
 
 
-def test_with_the_switch_on_a_search_behind_a_full_lane_starts(
-    queue, limits, switch_on
-):
+def test_a_search_behind_a_full_lane_starts(queue, limits, runtime_ready):
     _feed(queue, "Translating a (EN to FR)", TRANSLATION, 0)
     _feed(queue, "Translating b (EN to FR)", EDITOR_TRANSLATION, 1)
     _feed(queue, "Searching", SEARCH, 2)
@@ -129,9 +99,7 @@ def test_with_the_switch_on_a_search_behind_a_full_lane_starts(
     assert queue._reserve_next_job() is None
 
 
-def test_with_the_switch_on_a_full_general_limit_still_holds_everything(
-    queue, monkeypatch, switch_on
-):
+def test_a_full_general_limit_still_holds_everything(queue, monkeypatch, runtime_ready):
     from app.config import settings
 
     monkeypatch.setattr(settings.general, "concurrent_jobs", 1)
@@ -144,55 +112,9 @@ def test_with_the_switch_on_a_full_general_limit_still_holds_everything(
     assert queue._reserve_next_job() is None
 
 
-def test_with_the_switch_off_a_translation_held_by_the_lane_holds_the_line(
-    queue, limits, switch_off
-):
-    _one_parent_behind_twenty_children(queue)
-
-    assert queue._reserve_next_job() is None, "the line moved with the switch off"
-    assert len(queue.jobs_pending_queue) == CHILDREN + 1
-
-
-def test_with_the_switch_off_the_old_lane_decides_exactly_as_before(
-    queue, limits, switch_off
-):
-    _feed(queue, "Translating a (EN to FR)", TRANSLATION, 0)
-    _feed(queue, "Example in the editor", EDITOR_TRANSLATION, 1)
-    _feed(queue, "Searching", SEARCH, 2)
-
-    assert queue._reserve_next_job().func == "translate_subtitles_file"
-    assert queue._reserve_next_job() is None, (
-        "a second translation ran beside the first"
-    )
-    assert queue._reserve_next_job() is None, "a job behind a held translation ran"
-
-
-def test_with_the_switch_off_the_runtime_package_is_not_imported_by_the_queue(
-    queue, limits, switch_off, monkeypatch
-):
-    import sys
-
-    for name in [
-        name
-        for name in sys.modules
-        if name.startswith("subtitles.tools.translate.runtime")
-    ]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setitem(
-        sys.modules, "subtitles.tools.translate.runtime", None
-    )  # an import now raises
-    _one_parent_behind_twenty_children(queue)
-    queue._warm_translation_runtime_check()
-    assert queue._reserve_next_job() is None
-
-
-def test_with_the_switch_on_the_consumer_checks_the_tables_outside_the_lock(
-    queue, limits, monkeypatch
-):
-    from app.config import settings
+def test_the_consumer_checks_the_tables_outside_the_lock(queue, limits, monkeypatch):
     from subtitles.tools.translate import runtime
 
-    monkeypatch.setattr(settings.translator, "runtime_v2", True)
     held = []
     monkeypatch.setattr(
         runtime,
@@ -207,29 +129,6 @@ def test_the_lane_is_still_the_same_two_functions():
     from app.jobs_queue import TRANSLATION_JOBS
 
     assert TRANSLATION_JOBS == frozenset({TRANSLATION, EDITOR_TRANSLATION})
-
-
-def test_the_old_translation_paths_reach_the_new_runtime_only_inside_functions_behind_the_switch():
-    """Enqueue, the gate and the editor keep the factory path. The runtime is imported by no module-level
-    statement, so a switched-off process never loads it; every reference sits in a function that asks the switch."""
-    import ast
-
-    from subtitles.tools.translate import main
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    assert main.TranslatorFactory is TranslatorFactory
-    base = Path(__file__).parents[2] / "bazarr/subtitles/tools/translate"
-    for name in ("main.py", "editor.py", "availability.py"):
-        tree = ast.parse((base / name).read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                targets = [alias.name for alias in node.names] + [
-                    getattr(node, "module", None) or ""
-                ]
-                assert not any("runtime" in target.split(".") for target in targets), (
-                    name,
-                    ast.dump(node),
-                )
 
 
 def test_the_tables_only_the_migration_makes_are_left_out_of_the_boot_create_all(

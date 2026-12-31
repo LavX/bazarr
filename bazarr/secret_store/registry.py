@@ -79,11 +79,9 @@ USER_VISIBLE_SECRETS = frozenset(
         # External Postgres (full login pair).
         "postgresql.username",
         "postgresql.password",
-        # AI Subtitle Translator. The "encryption_key" here is a USER-managed
-        # secret - the Translator settings page exposes it as a Password field
-        # ("Encryption Key (optional)") that the user enters and rotates. It
-        # is NOT a master key that signs other secrets, so it's user-visible
-        # at rest and decrypted before the API returns it.
+        # Retired pre-2.9 translator credentials kept here strictly so upgrades from
+        # 2.7/2.8 decrypt them at boot for legacy_migration before removing them from
+        # config.yaml (they are blocked from /api/system/settings by SERVER_OWNED_SETTING_PATHS).
         "translator.openrouter_api_key",
         "translator.openrouter_encryption_key",
         "translator.lingarr_token",

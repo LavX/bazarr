@@ -205,51 +205,6 @@ def test_an_instance_that_owns_nothing_gives_an_empty_title(library):
 # --- the owner has to survive the trip from the endpoint to the lookup --------
 
 
-@pytest.mark.parametrize(
-    "module_name, service_name, helper",
-    [
-        ("openrouter_translator", "OpenRouterTranslatorService", "get_title"),
-        ("lingarr_translator", "LingarrTranslatorService", "get_title"),
-        ("gemini_translator", "GeminiTranslatorService", "get_description"),
-    ],
-)
-def test_translator_services_pass_the_owner_to_the_lookup(
-    monkeypatch, module_name, service_name, helper
-):
-    import importlib
-
-    module = importlib.import_module(
-        f"subtitles.tools.translate.services.{module_name}"
-    )
-    seen = {}
-
-    def _capture(*args, **kwargs):
-        seen.update(kwargs)
-        seen["positional"] = args
-        return ""
-
-    monkeypatch.setattr(module, helper, _capture)
-
-    service = getattr(module, service_name)(
-        source_srt_file="in.srt",
-        dest_srt_file="out.srt",
-        lang_obj=None,
-        to_lang="hun",
-        from_lang="en",
-        media_type="movie",
-        video_path="/movies/x.mkv",
-        orig_to_lang="hu",
-        forced=False,
-        hi=False,
-        sonarr_series_id=None,
-        sonarr_episode_id=None,
-        radarr_id=7,
-        arr_instance_id=2,
-    )
-
-    assert service.arr_instance_id == 2
-
-
 def test_translate_subtitles_file_labels_the_job_with_the_owning_instance(monkeypatch):
     from subtitles.tools.translate import main as translate_main
 

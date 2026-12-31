@@ -129,7 +129,7 @@ def start_google_from_seed(*, activated_release=None) -> bool:
             return False
     else:
         if getattr(
-            settings.translator, "translator_type", None
+            settings.translator, "translator_type", GOOGLE_PLUGIN_ID
         ) != GOOGLE_PLUGIN_ID or not may_select_google_default(store):
             return False
 

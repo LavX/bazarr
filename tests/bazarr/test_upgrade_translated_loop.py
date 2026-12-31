@@ -751,6 +751,10 @@ def _wanted_movie_env(upgrade_db, monkeypatch):
 
     queued = []
     monkeypatch.setattr(
+        "subtitles.tools.translate.availability.translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
+    monkeypatch.setattr(
         "subtitles.tools.translate.main.translate_subtitles_file",
         lambda **k: queued.append(k),
     )
@@ -876,6 +880,10 @@ def _wanted_episode_env(upgrade_db, monkeypatch):
     monkeypatch.setattr(wanted, "get_providers", lambda: ["opensubtitlescom"])
 
     queued = []
+    monkeypatch.setattr(
+        "subtitles.tools.translate.availability.translation_available",
+        lambda *a, **k: SimpleNamespace(available=True, reason=""),
+    )
     monkeypatch.setattr(
         "subtitles.tools.translate.main.translate_subtitles_file",
         lambda **k: queued.append(k),

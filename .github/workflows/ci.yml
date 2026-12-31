@@ -663,9 +663,7 @@ jobs:
             tests/bazarr/test_custom_language_matches.py \
             tests/bazarr/test_installer_backup.py \
             tests/bazarr/test_embedded_history_indexer.py \
-            tests/bazarr/test_encryption.py \
             tests/bazarr/test_extra_languages.py \
-            tests/bazarr/test_gemini_translator.py \
             tests/bazarr/test_get_video_scenename_fallback.py \
             tests/bazarr/test_jellyfin_client.py \
             tests/bazarr/test_jellyfin_operations.py \
@@ -688,13 +686,6 @@ jobs:
             tests/bazarr/test_media_sources_original_titles.py \
             tests/bazarr/test_language_profile_guards.py \
             tests/bazarr/test_logging_filters.py \
-            tests/bazarr/test_openrouter_provider_routing.py \
-            tests/bazarr/test_openrouter_model_migration.py \
-            tests/bazarr/test_openrouter_translator_partial.py \
-            tests/bazarr/test_openrouter_translator.py \
-            tests/bazarr/test_translation_progress_lifecycle.py \
-            tests/bazarr/test_translator_model_migration.py \
-            tests/bazarr/test_gemini_model_migration.py \
             tests/bazarr/test_provider_hub_floor.py \
             tests/bazarr/test_provider_hub_seeded_startup.py \
             tests/bazarr/test_provider_hub_install_serialization.py \
@@ -726,10 +717,8 @@ jobs:
             tests/bazarr/test_translate_failure_record.py \
             tests/bazarr/test_translate_job_media_name.py \
             tests/bazarr/test_translate_surface_refusals.py \
-            tests/bazarr/test_translator_auth.py \
             tests/bazarr/test_translation_encoding_and_score.py \
             tests/bazarr/test_translation_history_api.py \
-            tests/bazarr/test_translator_sidecar_errors.py \
             tests/bazarr/test_upgrade_embedded_history.py \
             tests/bazarr/test_upgrade_subtitle_toggles.py \
             tests/test_save_hi_metadata.py \

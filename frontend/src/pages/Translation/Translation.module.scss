@@ -309,20 +309,6 @@
   white-space: nowrap;
 }
 
-.legacy {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: mantine.rem(11px);
-  font-weight: 600;
-  line-height: 1;
-  color: var(--bz-text-secondary);
-  background: var(--bz-hover-bg-emphasis);
-  white-space: nowrap;
-}
-
 .chip {
   display: inline-flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { FunctionComponent, useMemo } from "react";
+import { FunctionComponent } from "react";
 import {
   Alert,
   Badge,
@@ -13,7 +13,6 @@ import { notifications } from "@mantine/notifications";
 import { isObject } from "lodash";
 import {
   useBatchAction,
-  useSystemSettings,
   useTranslationAvailability,
   useTranslationRefusal,
 } from "@/apis/hooks";
@@ -26,116 +25,6 @@ import { useModals, withModal } from "@/modules/modals";
 import { useSelectorOptions } from "@/utilities";
 import FormUtils from "@/utilities/form";
 import { useEnabledLanguages } from "@/utilities/languages";
-
-// Translations map for Google Translate compatibility
-const googleTranslations: Record<string, string> = {
-  af: "afrikaans",
-  sq: "albanian",
-  am: "amharic",
-  ar: "arabic",
-  hy: "armenian",
-  az: "azerbaijani",
-  eu: "basque",
-  be: "belarusian",
-  bn: "bengali",
-  bs: "bosnian",
-  bg: "bulgarian",
-  ca: "catalan",
-  ceb: "cebuano",
-  ny: "chichewa",
-  zh: "chinese (simplified)",
-  zt: "chinese (traditional)",
-  co: "corsican",
-  hr: "croatian",
-  cs: "czech",
-  da: "danish",
-  nl: "dutch",
-  en: "english",
-  eo: "esperanto",
-  et: "estonian",
-  tl: "filipino",
-  fi: "finnish",
-  fr: "french",
-  fy: "frisian",
-  gl: "galician",
-  ka: "georgian",
-  de: "german",
-  el: "greek",
-  gu: "gujarati",
-  ht: "haitian creole",
-  ha: "hausa",
-  haw: "hawaiian",
-  iw: "hebrew",
-  hi: "hindi",
-  hmn: "hmong",
-  hu: "hungarian",
-  is: "icelandic",
-  ig: "igbo",
-  id: "indonesian",
-  ga: "irish",
-  it: "italian",
-  ja: "japanese",
-  jw: "javanese",
-  kn: "kannada",
-  kk: "kazakh",
-  km: "khmer",
-  ko: "korean",
-  ku: "kurdish (kurmanji)",
-  ky: "kyrgyz",
-  lo: "lao",
-  la: "latin",
-  lv: "latvian",
-  lt: "lithuanian",
-  lb: "luxembourgish",
-  mk: "macedonian",
-  mg: "malagasy",
-  ms: "malay",
-  ml: "malayalam",
-  mt: "maltese",
-  mi: "maori",
-  mr: "marathi",
-  mn: "mongolian",
-  my: "myanmar (burmese)",
-  ne: "nepali",
-  no: "norwegian",
-  ps: "pashto",
-  fa: "persian",
-  pl: "polish",
-  pt: "portuguese",
-  pa: "punjabi",
-  ro: "romanian",
-  ru: "russian",
-  sm: "samoan",
-  gd: "scots gaelic",
-  sr: "serbian",
-  st: "sesotho",
-  sn: "shona",
-  sd: "sindhi",
-  si: "sinhala",
-  sk: "slovak",
-  sl: "slovenian",
-  so: "somali",
-  es: "spanish",
-  su: "sundanese",
-  sw: "swahili",
-  sv: "swedish",
-  tg: "tajik",
-  ta: "tamil",
-  te: "telugu",
-  th: "thai",
-  tr: "turkish",
-  uk: "ukrainian",
-  ur: "urdu",
-  uz: "uzbek",
-  vi: "vietnamese",
-  cy: "welsh",
-  xh: "xhosa",
-  yi: "yiddish",
-  yo: "yoruba",
-  zu: "zulu",
-  fil: "Filipino",
-  he: "Hebrew",
-};
 
 export interface WantedEpisodeItem {
   type: "episode";
@@ -186,20 +75,13 @@ interface Props {
   onComplete?: () => void;
 }
 
-interface TranslationConfig {
-  service: string;
-  model: string;
-}
-
 const MassTranslateForm: FunctionComponent<Props> = ({ items, onComplete }) => {
-  const settings = useSystemSettings();
   const { mutateAsync, isPending } = useBatchAction();
   const modals = useModals();
   const translation = useTranslationAvailability();
   // The availability above is a cached status, so the gate can have closed
   // since it was read: a 409 is where the server's reason gets a say.
   const showTranslationRefusal = useTranslationRefusal();
-  // With the new translator on, a back end can be picked for every item of this run.
   const pick = useManualPick();
 
   const { data: languages } = useEnabledLanguages();
@@ -230,61 +112,17 @@ const MassTranslateForm: FunctionComponent<Props> = ({ items, onComplete }) => {
     },
   });
 
-  const translatorType = settings?.data?.translator?.translator_type;
-  // The old setting means nothing once the new translator is on.
-  const isGoogleTranslator =
-    !pick.runtime && translatorType === "google_translate";
-
-  const availableLanguages = useMemo(() => {
-    if (isGoogleTranslator) {
-      return languages.filter((v) => v.code2 in googleTranslations);
-    }
-    return languages;
-  }, [languages, isGoogleTranslator]);
-
   const sourceOptions = useSelectorOptions(
-    availableLanguages,
+    languages,
     (v) => v.name,
     (v) => v.code2,
   );
 
   const targetOptions = useSelectorOptions(
-    availableLanguages,
+    languages,
     (v) => v.name,
     (v) => v.code2,
   );
-
-  const getTranslationConfig = (
-    settingsData: ReturnType<typeof useSystemSettings>,
-  ): TranslationConfig => {
-    const tType = settingsData?.data?.translator?.translator_type;
-
-    switch (tType) {
-      case "google_translate":
-        return { service: "Google Translate", model: "" };
-      case "gemini":
-        return {
-          service: "Gemini",
-          model: ` (${settingsData?.data?.translator?.gemini_model || ""})`,
-        };
-      case "lingarr":
-        return { service: "Lingarr", model: "" };
-      case "openrouter":
-        return {
-          service: "AI Subtitle Translator",
-          model: ` (${settingsData?.data?.translator?.openrouter_model || ""})`,
-        };
-      default:
-        // An engine the form does not recognise is not "Google Translate":
-        // it is whatever the settings page holds, and the gate below is what
-        // says whether it can translate at all.
-        return { service: "", model: "" };
-    }
-  };
-
-  const config = getTranslationConfig(settings);
-  const translatorService = config.service;
-  const translatorModel = config.model;
 
   const handleSubmit = async (values: {
     sourceLanguage: Language.Info | null;
@@ -385,23 +223,10 @@ const MassTranslateForm: FunctionComponent<Props> = ({ items, onComplete }) => {
           </Alert>
         ) : translation.available ? (
           <Alert>
-            {pick.runtime ? (
-              <Text size="sm">
-                The engine selected on the Translation page will be used to
-                translate <strong>{items.length}</strong> item(s).
-              </Text>
-            ) : (
-              <>
-                <Text size="sm">
-                  {translatorService}
-                  {translatorModel} will be used to translate{" "}
-                  <strong>{items.length}</strong> item(s).
-                </Text>
-                <Text size="xs" c="var(--bz-text-tertiary)" mt="xs">
-                  You can choose translation service in the subtitles settings.
-                </Text>
-              </>
-            )}
+            <Text size="sm">
+              The engine selected on the Translation page will be used to
+              translate <strong>{items.length}</strong> item(s).
+            </Text>
           </Alert>
         ) : (
           <Alert color="red">{translation.reason}</Alert>
@@ -428,15 +253,6 @@ const MassTranslateForm: FunctionComponent<Props> = ({ items, onComplete }) => {
           <Text size="sm" c="var(--bz-text-tertiary)">
             {items.length} items selected for translation
           </Text>
-        )}
-
-        {isGoogleTranslator && (
-          <Alert variant="outline" color="yellow">
-            <Text size="xs">
-              Enabled languages not listed here are unsupported by{" "}
-              {translatorService}.
-            </Text>
-          </Alert>
         )}
 
         <TranslationPick pick={pick} disabled={isPending} />

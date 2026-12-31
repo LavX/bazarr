@@ -9,10 +9,8 @@ import logging
 import os
 import re
 import subprocess
-import tempfile
 import uuid
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any, Sequence
 
 from guess_language import guess_language
@@ -929,25 +927,17 @@ def translate_candidate_to_bytes(
 
     from subtitles.tools.translate.availability import runtime_active
 
-    if runtime_active():
-        result = _translate_via_runtime(
-            candidate=candidate,
-            source_path=source_path,
-            source_lines=source_lines,
-            source_lang=effective_lang,
-            target_code=target_code,
-            target_hi=target_hi,
-            video=video,
-        )
-    else:
-        result = _translate_via_legacy(
-            source_lines=source_lines,
-            source_lang=effective_lang or "en",
-            target_code=target_code,
-            target_hi=target_hi,
-            video=video,
-            source_path=source_path,
-        )
+    if not runtime_active():
+        return None
+    result = _translate_via_runtime(
+        candidate=candidate,
+        source_path=source_path,
+        source_lines=source_lines,
+        source_lang=effective_lang,
+        target_code=target_code,
+        target_hi=target_hi,
+        video=video,
+    )
     if result is None:
         return None
     translated_lines, engine_name, complete_cb, failed_cb = (*result, None)[:4]
@@ -976,181 +966,6 @@ def translate_candidate_to_bytes(
         return None
 
 
-def _is_unreachable_legacy_error(error: BaseException) -> bool:
-    import requests
-    from deep_translator.exceptions import RequestError
-
-    if isinstance(
-        error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
-    ):
-        return True
-    if isinstance(error, RequestError) and str(error).startswith(
-        ("Connection error", "Request timed out")
-    ):
-        return True
-    name = type(error).__name__
-    return "Connection" in name or "Timeout" in name
-
-
-def _map_positioned_lines(
-    answered: Any, source_lines: Sequence[str]
-) -> list[str] | None:
-    if not isinstance(answered, list):
-        return None
-    by_position = {
-        item["position"]: item["line"]
-        for item in answered
-        if isinstance(item, dict) and isinstance(item.get("line"), str)
-    }
-    return [by_position.get(idx, text) for idx, text in enumerate(source_lines)]
-
-
-def _build_srt_from_lines(source_lines: Sequence[str]) -> str:
-    from datetime import timedelta
-
-    import srt
-
-    cues = [
-        srt.Subtitle(
-            index=idx + 1,
-            start=timedelta(seconds=idx * 2),
-            end=timedelta(seconds=idx * 2 + 1),
-            content=line if line.strip() else " ",
-        )
-        for idx, line in enumerate(source_lines)
-    ]
-    return srt.compose(cues)
-
-
-def _translate_lines_with_legacy_service(
-    translator_type: str,
-    *,
-    source_lines: Sequence[str],
-    source_lang: str,
-    target_code: str,
-    target_hi: bool,
-    video: Any,
-    source_path: str | None = None,
-    engine_name: str | None = None,
-    raise_on_error: bool = False,
-) -> list[str] | None:
-    from app.config import settings
-    from subliminal.video import Episode
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    label = engine_name or translator_type
-    media_type = "episode" if isinstance(video, Episode) else "movie"
-    to_lang = _alpha3_from_alpha2_safe(target_code) or target_code
-    try:
-        from subzero.language import Language as SubLanguage
-
-        lang_obj: Any = SubLanguage.fromalpha2(target_code[:2].lower())
-    except Exception:
-        lang_obj = SimpleNamespace(alpha2=target_code)
-
-    service = TranslatorFactory.create_translator(
-        translator_type,
-        source_srt_file=source_path,
-        dest_srt_file=None,
-        lang_obj=lang_obj,
-        to_lang=to_lang,
-        from_lang=source_lang,
-        media_type=media_type,
-        video_path=getattr(video, "original_path", None),
-        orig_to_lang=target_code,
-        forced=False,
-        hi=target_hi,
-        sonarr_series_id=None,
-        sonarr_episode_id=getattr(video, "sonarrEpisodeId", None),
-        radarr_id=getattr(video, "radarrId", None),
-    )
-
-    if translator_type == "lingarr":
-        answered = service._translate_content(list(source_lines), job_id=None)
-        mapped = _map_positioned_lines(answered, source_lines)
-        if mapped is None and raise_on_error:
-            raise RuntimeError(f"{label} did not return a usable translation.")
-        return mapped
-
-    if translator_type == "openrouter":
-        answered = service._submit_and_poll(list(source_lines), bazarr_job_id=None)
-        mapped = _map_positioned_lines(answered, source_lines)
-        if mapped is None and raise_on_error:
-            raise RuntimeError(f"{label} did not return a usable translation.")
-        return mapped
-
-    if translator_type == "google_translate":
-        try:
-            from deep_translator.exceptions import TranslationNotFound
-        except Exception:  # pragma: no cover - defensive fallback
-            TranslationNotFound = ()
-        translated_lines: list[str] = []
-        for line in source_lines:
-            if not line.strip():
-                translated_lines.append(line)
-                continue
-            try:
-                translated = service._translate_text(line, job_id=None)
-            except TranslationNotFound:
-                translated = line
-            translated_lines.append(
-                translated if isinstance(translated, str) and translated else line
-            )
-        return translated_lines
-
-    if translator_type == "gemini":
-        import srt
-
-        with tempfile.TemporaryDirectory(
-            prefix="bazarr_autotranslate_gemini_"
-        ) as tmp_dir:
-            output_file = os.path.join(tmp_dir, "out.srt")
-            progress_file = os.path.join(tmp_dir, ".progress")
-            service.job_id = None
-            service.api_keys = service._get_configured_api_keys()
-            service.current_api_key = service._select_next_api_key()
-            service.gemini_api_key = service.current_api_key
-            service.target_language = (
-                _language_name_from_alpha3_safe(to_lang, target_code) or target_code
-            )
-            service.source_srt_file = source_path or "autotranslate.srt"
-            service.input_file = service.source_srt_file
-            service.output_file = output_file
-            service.progress_file = progress_file
-            service.model_name = settings.translator.gemini_model
-            service.batch_size = service._get_batch_size()
-            service.description = ""
-            service._translate_with_gemini(
-                source_text=_build_srt_from_lines(source_lines)
-            )
-            if not os.path.isfile(output_file) or os.path.getsize(output_file) == 0:
-                if raise_on_error:
-                    raise RuntimeError(f"{label} did not return a usable translation.")
-                return None
-            with open(output_file, "r", encoding="utf-8") as handle:
-                parsed = list(srt.parse(handle.read()))
-            return [
-                parsed[idx].content if idx < len(parsed) and line.strip() else line
-                for idx, line in enumerate(source_lines)
-            ]
-
-    if hasattr(service, "_translate_content"):
-        try:
-            answered = service._translate_content(list(source_lines), job_id=None)
-        except TypeError as exc:
-            if "job_id" not in str(exc):
-                raise
-            answered = service._translate_content(list(source_lines))
-        mapped = _map_positioned_lines(answered, source_lines)
-        if mapped is None and raise_on_error:
-            raise RuntimeError(f"{label} did not return a usable translation.")
-        return mapped
-
-    if raise_on_error:
-        raise RuntimeError(f"{label} does not support line translation.")
-    return None
-
-
 def _translate_via_runtime(
     *,
     candidate: LocalSourceCandidate,
@@ -1161,42 +976,16 @@ def _translate_via_runtime(
     target_hi: bool,
     video: Any,
 ) -> tuple[list[str], str, Any, Any] | None:
-    from app.config import settings
     from subtitles.tools.translate.runtime.dispatch import (
         Declined,
         DispatchFailed,
         Dispatcher,
         GateClosed,
         JobSpec,
-        LegacyDeclined,
-        LegacyResult,
     )
     from subtitles.tools.translate.runtime.jobs import target_key
 
     media, history_media = _video_context(video)
-
-    def legacy(engine, _instance):
-        try:
-            translated_lines = _translate_lines_with_legacy_service(
-                engine.translator_type,
-                source_lines=source_lines,
-                source_lang=source_lang or "en",
-                target_code=target_code,
-                target_hi=target_hi,
-                video=video,
-                source_path=source_path,
-                engine_name=engine.name,
-                raise_on_error=True,
-            )
-        except Exception as error:
-            if _is_unreachable_legacy_error(error):
-                raise LegacyDeclined(
-                    f"The {engine.name} server could not be reached."
-                ) from error
-            raise
-        if translated_lines is None:
-            raise RuntimeError(f"{engine.name} did not return a usable translation.")
-        return LegacyResult(lines=translated_lines)
 
     source_key = f"autotranslate:{candidate.video_path}:{candidate.stream_index if candidate.kind == 'embedded' else source_path}"
     spec = JobSpec(
@@ -1209,7 +998,6 @@ def _translate_via_runtime(
         target_name=_language_name_safe(target_code),
         media=media,
         history_media=history_media,
-        legacy=legacy,
     )
     try:
         outcome = Dispatcher().run(spec)
@@ -1229,47 +1017,10 @@ def _translate_via_runtime(
         return None
     if outcome.kind == "skipped" or not outcome.lines:
         return None
-    engine_name = (
-        outcome.engine_name
-        or getattr(settings.translator, "translator_type", None)
-        or "AI Translator"
-    )
+    engine_name = outcome.engine_name or "AI Translator"
     return (
         list(outcome.lines),
         engine_name,
         outcome.complete,
         outcome.publication_failed,
     )
-
-
-def _translate_via_legacy(
-    *,
-    source_lines: list[str],
-    source_lang: str,
-    target_code: str,
-    target_hi: bool,
-    video: Any,
-    source_path: str | None = None,
-) -> tuple[list[str], str, Any, Any] | None:
-    from app.config import settings
-
-    translator_type = getattr(settings.translator, "translator_type", None)
-    if not translator_type or translator_type in ("None", "none", ""):
-        return None
-    try:
-        translated_lines = _translate_lines_with_legacy_service(
-            translator_type,
-            source_lines=source_lines,
-            source_lang=source_lang,
-            target_code=target_code,
-            target_hi=target_hi,
-            video=video,
-            source_path=source_path,
-            raise_on_error=False,
-        )
-        if translated_lines is None:
-            return None
-        return translated_lines, translator_type, None, None
-    except Exception:
-        logger.warning("AutoTranslate legacy translation failed", exc_info=True)
-        return None

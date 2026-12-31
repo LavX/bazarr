@@ -1096,10 +1096,7 @@ def test_review_deleted_generated_destination_stays_deleted(
         "promote",
         "mods",
         "manual-sync",
-        "google",
-        "lingarr",
-        "openrouter",
-        "gemini",
+        "translator",
         "manual-download",
         "auto-download",
         "postprocessing",
@@ -1333,16 +1330,21 @@ def test_review_editor_write_cannot_be_lost_at_sync_publication(
                 post_processing.postprocessing(["fixture command"], str(flow.video))
                 writer_results.append(200)
             else:
-                module = importlib.import_module(
-                    f"subtitles.tools.translate.services.{operation}_translator"
+                from subtitles.tools.translate.runtime import (
+                    service as runtime_service,
                 )
-                classes = {
-                    "google": "GoogleTranslatorService",
-                    "lingarr": "LingarrTranslatorService",
-                    "openrouter": "OpenRouterTranslatorService",
-                    "gemini": "GeminiTranslatorService",
-                }
-                service = getattr(module, classes[operation])(
+
+                dispatcher = SimpleNamespace(
+                    run=lambda spec: SimpleNamespace(
+                        kind="translated",
+                        lines=["User selected text" for _ in spec.lines],
+                        partial_error=None,
+                        engine_name="Translator",
+                        complete=lambda: None,
+                        publication_failed=None,
+                    )
+                )
+                service = runtime_service.RuntimeTranslatorService(
                     source_srt_file=str(promotion),
                     dest_srt_file=str(source),
                     lang_obj=None,
@@ -1356,45 +1358,14 @@ def test_review_editor_write_cannot_be_lost_at_sync_publication(
                     sonarr_series_id=None,
                     sonarr_episode_id=None,
                     radarr_id=30,
+                    dispatcher=dispatcher,
                 )
-                monkeypatch.setattr(module, "jobs_queue", Mock())
-                monkeypatch.setattr(module, "history_log_movie", Mock())
-                monkeypatch.setattr(module, "create_process_result", Mock())
-                monkeypatch.setattr(module, "add_translator_info", lambda *args: None)
-                if operation == "google":
-                    monkeypatch.setattr(
-                        service, "_translate_text", lambda *args: "User selected text"
-                    )
-                elif operation == "lingarr":
-                    monkeypatch.setattr(
-                        service,
-                        "_translate_content",
-                        lambda *args, **kwargs: [
-                            {"position": 0, "line": "User selected text"}
-                        ],
-                    )
-                elif operation == "openrouter":
-                    monkeypatch.setattr(
-                        service,
-                        "_submit_and_poll",
-                        lambda *args, **kwargs: [
-                            {"position": 0, "line": "User selected text"}
-                        ],
-                    )
-                else:
-                    monkeypatch.setattr(service, "_get_configured_api_keys", lambda: [])
-                    monkeypatch.setattr(
-                        service, "_select_next_api_key", lambda: "fixture"
-                    )
-                    monkeypatch.setattr(service, "_check_saved_progress", lambda: None)
-                    monkeypatch.setattr(
-                        module, "get_description", lambda *args, **kwargs: ""
-                    )
-                    monkeypatch.setattr(
-                        service,
-                        "_translate_with_gemini",
-                        lambda: Path(service.output_file).write_text(user_text),
-                    )
+                monkeypatch.setattr(runtime_service, "jobs_queue", Mock())
+                monkeypatch.setattr(runtime_service, "history_log_movie", Mock())
+                monkeypatch.setattr(runtime_service, "create_process_result", Mock())
+                monkeypatch.setattr(
+                    runtime_service, "add_translator_info", lambda *args: None
+                )
                 service.translate(job_id=123)
                 writer_results.append(200)
 
@@ -1820,21 +1791,10 @@ def test_review_notification_failure_does_not_strand_upload_sync(
 
 @pytest.fixture
 def review_translator(upload_flow, monkeypatch, request):
-    import importlib
+    from subtitles.tools.translate.runtime import service as runtime_service
 
     flow = upload_flow
-    name, existing = (
-        request.param if isinstance(request.param, tuple) else (request.param, True)
-    )
-    module = importlib.import_module(
-        f"subtitles.tools.translate.services.{name}_translator"
-    )
-    class_name = {
-        "google": "GoogleTranslatorService",
-        "lingarr": "LingarrTranslatorService",
-        "openrouter": "OpenRouterTranslatorService",
-        "gemini": "GeminiTranslatorService",
-    }[name]
+    existing = request.param if isinstance(request.param, bool) else True
     source = flow.video.with_suffix(".hu.srt")
     destination = flow.video.with_suffix(".en.srt")
     source.write_text("1\n00:00:01,000 --> 00:00:02,000\nSource\n")
@@ -1842,7 +1802,22 @@ def review_translator(upload_flow, monkeypatch, request):
         destination.write_text(
             "1\n00:00:01,000 --> 00:00:02,000\nOriginal destination\n"
         )
-    service = getattr(module, class_name)(
+    started, release, computed = Event(), Event(), Event()
+
+    def compute(spec):
+        started.set()
+        assert release.wait(60)
+        computed.set()
+        return SimpleNamespace(
+            kind="translated",
+            lines=["Translated text" for _ in spec.lines],
+            partial_error=getattr(service, "partial_error", None),
+            engine_name="Translator",
+            complete=lambda: None,
+            publication_failed=None,
+        )
+
+    service = runtime_service.RuntimeTranslatorService(
         source_srt_file=str(source),
         dest_srt_file=str(destination),
         lang_obj=None,
@@ -1857,38 +1832,12 @@ def review_translator(upload_flow, monkeypatch, request):
         sonarr_episode_id=None,
         radarr_id=30,
         arr_instance_id=7,
+        dispatcher=SimpleNamespace(run=compute),
     )
-    monkeypatch.setattr(module, "jobs_queue", flow.queue)
-    monkeypatch.setattr(module, "history_log_movie", Mock())
-    monkeypatch.setattr(module, "create_process_result", Mock())
-    monkeypatch.setattr(module, "add_translator_info", lambda *args: None)
-    started, release, computed = Event(), Event(), Event()
-
-    def compute(*args, **kwargs):
-        started.set()
-        assert release.wait(60)
-        computed.set()
-        if name == "google":
-            return "Translated text"
-        if name == "gemini":
-            Path(service.output_file).write_text(
-                "1\n00:00:01,000 --> 00:00:02,000\nTranslated text\n"
-            )
-            return
-        return [{"position": 0, "line": "Translated text"}]
-
-    transport = {
-        "google": "_translate_text",
-        "lingarr": "_translate_content",
-        "openrouter": "_submit_and_poll",
-        "gemini": "_translate_with_gemini",
-    }[name]
-    monkeypatch.setattr(service, transport, compute)
-    if name == "gemini":
-        monkeypatch.setattr(service, "_get_configured_api_keys", lambda: [])
-        monkeypatch.setattr(service, "_select_next_api_key", lambda: "fixture")
-        monkeypatch.setattr(service, "_check_saved_progress", lambda: None)
-        monkeypatch.setattr(module, "get_description", lambda *args, **kwargs: "")
+    monkeypatch.setattr(runtime_service, "jobs_queue", flow.queue)
+    monkeypatch.setattr(runtime_service, "history_log_movie", Mock())
+    monkeypatch.setattr(runtime_service, "create_process_result", Mock())
+    monkeypatch.setattr(runtime_service, "add_translator_info", lambda *args: None)
     job_id = flow.queue.feed_jobs_pending_queue(
         "Translation", "fixture", "translate", is_progress=True
     )
@@ -1921,9 +1870,7 @@ def review_translator(upload_flow, monkeypatch, request):
     assert not worker.is_alive()
 
 
-@pytest.mark.parametrize(
-    "review_translator", ["google", "lingarr", "openrouter", "gemini"], indirect=True
-)
+@pytest.mark.parametrize("review_translator", [True], indirect=True)
 @pytest.mark.parametrize("change", ["edit", "delete"])
 def test_review_translation_preserves_changes_made_during_remote_work(
     review_translator, monkeypatch, change
@@ -1952,9 +1899,7 @@ def test_review_translation_preserves_changes_made_during_remote_work(
         assert not run.destination.exists()
 
 
-@pytest.mark.parametrize(
-    "review_translator", ["google", "lingarr", "openrouter", "gemini"], indirect=True
-)
+@pytest.mark.parametrize("review_translator", [True], indirect=True)
 def test_review_translation_cancellation_while_waiting_to_publish_keeps_old_file(
     review_translator,
 ):
@@ -1973,11 +1918,7 @@ def test_review_translation_cancellation_while_waiting_to_publish_keeps_old_file
     assert run.destination.read_bytes() == original
 
 
-@pytest.mark.parametrize(
-    "review_translator",
-    [(name, False) for name in ["google", "lingarr", "openrouter", "gemini"]],
-    indirect=True,
-)
+@pytest.mark.parametrize("review_translator", [False], indirect=True)
 def test_review_new_translation_preserves_process_umask(review_translator):
     run = review_translator
     control = run.destination.with_name("permission-control.txt")

@@ -114,15 +114,6 @@ function usePointerChoices() {
   };
 }
 
-/** What "Legacy" means, said in words wherever the mark is shown. */
-export const LEGACY_NOTE =
-  "Kept from earlier versions: it is not a plugin, so there is nothing to install or update.";
-
-/** For an engine kept from earlier versions, which Bazarr+ runs itself. */
-export const LegacyMark: FunctionComponent = () => (
-  <span className={styles.legacy}>Legacy</span>
-);
-
 export const OfficialMark: FunctionComponent = () => (
   <span className={styles.official}>
     <FontAwesomeIcon icon={faCircleCheck} />
@@ -176,7 +167,6 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
         !item.awaiting_restart &&
         !item.removing &&
         !item.pluginDisabled &&
-        !item.legacy &&
         !item.legacy_install &&
         offeredIds.has(item.plugin_id)
       ),
@@ -226,11 +216,9 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
           <label className={styles.engineLabel} htmlFor={id}>
             {engineName(engine)}
             {engine.official && <OfficialMark />}
-            {engine.legacy && <LegacyMark />}
           </label>
           <p className={styles.engineText} id={`${id}-text`}>
             {engineLine(engine)}
-            {engine.legacy && ` ${LEGACY_NOTE}`}
           </p>
           <div className={styles.engineMeta}>
             <StatusBadge tone={status.tone} label={status.label} />

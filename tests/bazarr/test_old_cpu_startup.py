@@ -318,7 +318,7 @@ def test_requirements_probe_checks_numpy_packages_by_metadata(
     assert requirements.missing_runtime_requirements() == []
 
     assert not set(imported) & requirements.NUMPY_RUNTIME_IMPORTS
-    assert {"numpy", "ffsubsync", "autosubsync", "json_tricks"} <= set(checked)
+    assert {"numpy", "ffsubsync", "autosubsync"} <= set(checked)
     assert "flask" in imported
 
 
@@ -354,27 +354,6 @@ def test_requirements_probe_still_imports_everything_on_a_modern_cpu(
 
     assert requirements.missing_runtime_requirements() == []
     assert requirements.NUMPY_RUNTIME_IMPORTS <= set(imported)
-
-
-def test_gemini_reply_parser_skips_json_tricks_on_a_cpu_without_sse42(
-    cpu_without_sse42, monkeypatch
-):
-    from subtitles.tools.translate.services import gemini_translator
-
-    # None in sys.modules makes any import of the package raise.
-    monkeypatch.setitem(sys.modules, "json_tricks", None)
-
-    assert gemini_translator._loads_reply('[{"index": 1, "text": "a"}]') == [
-        {"index": 1, "text": "a"}
-    ]
-
-
-def test_gemini_reply_parser_keeps_json_tricks_on_a_modern_cpu(modern_cpu):
-    from subtitles.tools.translate.services import gemini_translator
-
-    assert gemini_translator._loads_reply('[{"index": 1, "text": "a"}]') == [
-        {"index": 1, "text": "a"}
-    ]
 
 
 def test_textdistance_is_no_longer_a_requirement():

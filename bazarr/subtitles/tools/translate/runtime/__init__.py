@@ -1,13 +1,9 @@
 # coding=utf-8
 """The v2 translation runtime: engine instances, connections and everything built on them.
 
-One switch, ``translator.runtime_v2``, decides whether any of it runs. It is on
-by default, it is not offered by the settings API, and ``runtime_v2_enabled`` is
-the only place that reads it for dispatch. Startup code (the translator plugin
-kind's ``register_when_enabled``, the scrub refresh in init.py) reads the same
-setting directly, so a switched-off boot never imports this package. Callers branch on that function at the dispatch
-boundary (enqueue, the availability gate, route registration) and nowhere else.
-Modules in this package may be imported with the switch off; they must not run.
+``runtime_v2_enabled`` reports whether the runtime database tables exist yet (during early boot
+before migrations run, they may not). Once migrations have run, the translation runtime is always
+active.
 """
 
 from __future__ import annotations
@@ -17,8 +13,6 @@ import threading
 import time
 
 logger = logging.getLogger(__name__)
-
-SWITCH_PATH = "translator.runtime_v2"
 
 _REQUIRED_TABLES = frozenset(
     {
@@ -40,16 +34,6 @@ _tables_present = False
 # on every pass.
 ABSENT_RECHECK_SECONDS = 30.0
 _absent_until = 0.0
-
-
-def runtime_v2_flag() -> bool:
-    """The switch alone, read straight from the settings. Touches no database."""
-    try:
-        from app.config import settings
-
-        return getattr(settings.translator, "runtime_v2", False) is True
-    except Exception:
-        return False
 
 
 def _runtime_tables_exist() -> bool:
@@ -75,12 +59,7 @@ def _runtime_tables_exist() -> bool:
 
 
 def runtime_v2_enabled() -> bool:
-    """True when the switch is on and the runtime tables exist.
-
-    With the switch off this returns False before it looks at the database.
-    """
-    if not runtime_v2_flag():
-        return False
+    """True when the translation runtime tables exist."""
     return _runtime_tables_exist()
 
 
@@ -94,11 +73,10 @@ def run_startup_tasks() -> bool:
 
     Called from init.py and again right after the migrations. On the first start after an upgrade the tables do not
     exist at init, so the first call does nothing (and logs nothing); the second one asks the database afresh, with no
-    wait for the remembered "tables missing" answer to expire, and does the work as soon as the migration made them. With
-    the switch off it does nothing at all.
+    wait for the remembered "tables missing" answer to expire, and does the work as soon as the migration made them.
     """
     global _startup_done, _absent_until
-    if _startup_done or not runtime_v2_flag():
+    if _startup_done:
         return _startup_done
     with _startup_lock:
         if _startup_done:

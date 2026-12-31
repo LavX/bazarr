@@ -1013,7 +1013,7 @@ def test_full_app_api_and_ui_routing(monkeypatch, tmp_path, base_prefix):
         database_module.database.close()
 
 
-def test_full_app_translation_routes_return_404_when_runtime_v2_disabled(tmp_path):
+def test_full_app_translation_routes_stay_enabled_with_legacy_config_flag(tmp_path):
     repo_root = Path(__file__).resolve().parents[2]
     bazarr_root = repo_root / "bazarr"
     custom_libs_root = repo_root / "custom_libs"
@@ -1056,13 +1056,16 @@ flask_app.register_blueprint(ui_module.ui_bp, url_prefix=base_url.rstrip('/'))
 client = flask_app.test_client()
 headers = {{'Host': 'localhost:6767', 'X-API-KEY': settings.auth.apikey}}
 
-assert settings.translator.runtime_v2 is False
-for path in ('/api', '/api/nonexistent', '/api/translation/state', '/api/translation/queue/1/cancel', '/api/translation/history'):
+for path in ('/api', '/api/nonexistent'):
     for method in ('get', 'post', 'put', 'delete', 'patch'):
         resp = getattr(client, method)(path, headers=headers)
         assert resp.status_code == 404, (method, path, resp.status_code, resp.get_data(as_text=True))
         assert resp.is_json
         assert resp.get_json() == {{'message': 'Not Found'}}
+
+state_resp = client.get('/api/translation/state', headers=headers)
+assert state_resp.status_code == 200, state_resp.get_data(as_text=True)
+assert state_resp.is_json
 
 post_status = client.post('/api/system/status', headers=headers)
 assert post_status.status_code == 405

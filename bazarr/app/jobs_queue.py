@@ -1574,13 +1574,11 @@ class JobsQueue:
 
     @staticmethod
     def _warm_translation_runtime_check():
-        """With the v2 runtime switch on, look for its tables here, outside the queue lock.
+        """Look for the translation runtime tables here, outside the queue lock.
 
         The answer is remembered by the runtime, so the check the reservation makes under the lock is
-        served from memory. With the switch off this is one setting read and nothing else.
+        served from memory.
         """
-        if getattr(settings.translator, "runtime_v2", False) is not True:
-            return
         from subtitles.tools.translate.runtime import runtime_v2_enabled
 
         runtime_v2_enabled()
@@ -1742,22 +1740,15 @@ class JobsQueue:
         return running_translations < settings.translator.openrouter_max_concurrent
 
     def _translation_lane_is_full_only(self, job) -> bool:
-        """Whether ``job`` waits only because the translation lane is full, and the v2 runtime says to pass it over.
+        """Whether ``job`` waits only because the translation lane is full, so later jobs may pass it.
 
-        This is the one place the queue looks at the translation runtime switch. With the switch off it
-        is always False and a translation at the front holds the line, as it always did. With it on, a
-        translation that is held back by its lane alone does not hold up the jobs behind it: a mass
+        A translation that is held back by its lane alone does not hold up the jobs behind it: a mass
         translation's batch of children no longer keeps a search or a download from starting while the
         general limit has room. Call with ``_queue_lock`` held.
         """
         if not is_translation_job(job):
             return False
         if len(self.jobs_running_queue) >= settings.general.concurrent_jobs:
-            return False
-        # The raw setting first, the way the kind registration reads it: with the switch off the runtime
-        # package is never imported here. With it on the table check is answered from memory; the consumer
-        # loop refreshes it outside the lock (_warm_translation_runtime_check).
-        if getattr(settings.translator, "runtime_v2", False) is not True:
             return False
         from subtitles.tools.translate.runtime import runtime_v2_enabled
 

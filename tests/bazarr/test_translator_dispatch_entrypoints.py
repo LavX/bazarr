@@ -5,7 +5,6 @@ BAZARR_PG_TEST_URL is set.
 """
 
 import os
-import sys
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -213,26 +212,6 @@ def queued(monkeypatch):
     return added
 
 
-def test_with_the_switch_off_a_request_is_queued_exactly_as_before_and_the_runtime_is_never_touched(
-    queued, monkeypatch
-):
-    from app.config import settings
-    from subtitles.tools.translate import main
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    for name in [
-        name
-        for name in sys.modules
-        if name.startswith("subtitles.tools.translate.runtime")
-    ]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setitem(
-        sys.modules, "subtitles.tools.translate.runtime", None
-    )  # an import now raises
-    assert _request(main) == 101
-    assert queued == ["Translating Film (EN to FR)"]
-
-
 def test_with_the_switch_on_a_request_for_a_source_that_has_a_job_follows_it(
     env, queued, queue_status, monkeypatch
 ):
@@ -350,37 +329,8 @@ def _translator(monkeypatch, **attributes):
     return made
 
 
-def test_with_the_switch_off_the_job_builds_the_factorys_translator(job, monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
-    built = []
-    translator = Mock(partial_error=None, skipped=False)
-    translator.translate.return_value = True
-
-    def create(translator_type, **kwargs):
-        built.append((translator_type, sorted(kwargs)))
-        return translator
-
-    monkeypatch.setattr(
-        job.main.TranslatorFactory, "create_translator", staticmethod(create)
-    )
-    job()
-    assert built[0][0] == "google_translate"
-    assert "source_key" not in built[0][1] and "pinned_connection_id" not in built[0][1]
-    assert "to_lang" in built[0][1] and "expected_destination_versions" in built[0][1]
-
-
-def test_with_the_switch_on_the_job_builds_the_runtime_service_and_never_the_factory(
-    job, monkeypatch
-):
+def test_the_job_builds_the_runtime_service(job, monkeypatch):
     monkeypatch.setattr(job.main, "_runtime_active", lambda: True)
-    monkeypatch.setattr(
-        job.main.TranslatorFactory,
-        "create_translator",
-        staticmethod(lambda *a, **k: pytest.fail("the factory was called")),
-    )
     made = _translator(monkeypatch)
     job()
     assert made[0]["source_key"] == SOURCE and "pinned_connection_id" not in made[0]
@@ -1189,6 +1139,7 @@ def test_native_dispatch_preserves_its_claim_when_attachment_arrives_late(
                 source_srt_file=str(media.source),
                 job_id=job_id,
             ),
+            raising=False,
         )
         parent = queue.feed_jobs_pending_queue(
             "Translate movies", batch.__name__, "process_movie_translation"
@@ -1377,93 +1328,6 @@ def test_native_dispatch_preserves_its_claim_when_attachment_arrives_late(
         assert (env.last_job().id, env.last_job().state) == (row.id, "completed")
 
 
-def test_lingarr_publishes_through_its_own_service_and_the_runtime_writes_nothing(
-    env, media, monkeypatch
-):
-    from app.config import settings
-    from subtitles.tools.translate.runtime import legacy_engines
-
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-    instance = env.store.create_instance(
-        legacy_engines.LINGARR_PLUGIN_ID, settings={legacy_engines.SAVED_FLAG: True}
-    )
-    env.pointers.engine = instance.id
-    built = []
-    old = Mock(partial_error=None)
-    old.translate.return_value = str(media.dest)
-
-    def create(translator_type, **kwargs):
-        built.append((translator_type, kwargs))
-        return old
-
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    monkeypatch.setattr(TranslatorFactory, "create_translator", staticmethod(create))
-    service = build_service(env, media)
-    assert service.translate(job_id=None) == str(media.dest)
-    assert (
-        built[0][0] == "lingarr"
-        and built[0][1]["to_lang"] == "fra"
-        and built[0][1]["source_srt_file"]
-    )
-    assert not media.dest.exists(), (
-        "the old service wrote the file, and it is a stub here"
-    )
-    assert media.logged == [] and env.requests() == []
-
-
-def test_a_lingarr_server_that_cannot_be_reached_declines_and_the_fallback_engine_publishes(
-    env, media, monkeypatch
-):
-    from deep_translator.exceptions import RequestError
-
-    from app.config import settings
-    from subtitles.tools.translate.runtime import legacy_engines
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    monkeypatch.setattr(settings.translator, "translator_info", False)
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-    instance = env.store.create_instance(
-        legacy_engines.LINGARR_PLUGIN_ID, settings={legacy_engines.SAVED_FLAG: True}
-    )
-    env.pointers.engine = instance.id
-    env.pointers.fallback = env.ai_engine(select=False).id
-    old = Mock(partial_error=None)
-    old.translate.side_effect = RequestError("Connection error")
-    monkeypatch.setattr(
-        TranslatorFactory, "create_translator", staticmethod(lambda *a, **k: old)
-    )
-    assert build_service(env, media).translate(job_id=None) == str(media.dest)
-    assert "[fr] One" in media.dest.read_text(encoding="utf-8")
-
-
-def test_a_failure_of_the_old_service_that_is_not_the_server_being_down_is_not_a_decline(
-    env, media, monkeypatch
-):
-    from app.config import settings
-    from subtitles.tools.translate.runtime import legacy_engines
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-    instance = env.store.create_instance(
-        legacy_engines.LINGARR_PLUGIN_ID, settings={legacy_engines.SAVED_FLAG: True}
-    )
-    env.pointers.engine = instance.id
-    old = Mock(partial_error=None)
-    old.translate.side_effect = ValueError("Authentication failed")
-    monkeypatch.setattr(
-        TranslatorFactory, "create_translator", staticmethod(lambda *a, **k: old)
-    )
-    with pytest.raises(ValueError):
-        build_service(env, media).translate(job_id=None)
-
-
 # ------------------------------------------------------------------------------------------------- the editor
 
 
@@ -1542,14 +1406,6 @@ def test_the_editor_says_why_when_the_gate_is_closed(env, editor_queue, monkeypa
         state["status"] == "failed" and "No translator is configured" in state["error"]
     )
     assert "Translation page" in state["error"]
-
-
-def test_with_the_switch_off_the_editor_uses_the_sidecar_service(monkeypatch):
-    from app.config import settings
-    from subtitles.tools.translate import editor
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    assert editor._runtime_editor_service("movie") is None
 
 
 def test_a_subtitle_that_cannot_be_written_leaves_the_job_awaiting_a_retry_and_says_so(
@@ -1895,74 +1751,3 @@ def test_the_job_completes_only_once_the_subtitle_is_written(env, media):
     service.translate(job_id=None)
     job = env.last_job()
     assert job.state == "completed" and media.dest.exists() and env.checkpoints() == []
-
-
-def _editor_lingarr(env, monkeypatch, answer):
-    from app.config import settings
-    from subtitles.tools.translate.runtime import legacy_engines, service
-    from subtitles.tools.translate.services.translator_factory import TranslatorFactory
-
-    monkeypatch.setattr(
-        settings.translator, "lingarr_url", "http://lingarr.example.test:9876"
-    )
-    env.pointers.engine = env.store.create_instance(
-        legacy_engines.LINGARR_PLUGIN_ID, settings={legacy_engines.SAVED_FLAG: True}
-    ).id
-    built = []
-    old = Mock()
-    old._translate_content.return_value = answer
-
-    def create(translator_type, **kwargs):
-        built.append((translator_type, kwargs))
-        return old
-
-    monkeypatch.setattr(TranslatorFactory, "create_translator", staticmethod(create))
-    monkeypatch.setattr(
-        service,
-        "jobs_queue",
-        SimpleNamespace(
-            raise_if_cancelled=lambda job_id: None,
-            update_job_progress=lambda **kwargs: True,
-        ),
-    )
-    return built, service
-
-
-def test_the_editors_lingarr_service_is_built_with_the_real_languages(env, monkeypatch):
-    built, service = _editor_lingarr(
-        env,
-        monkeypatch,
-        [{"position": 0, "line": "Szia"}, {"position": 1, "line": "Világ"}],
-    )
-    result = service.translate_lines(
-        ["Hello", "World"], "en", "hu", dispatcher=env.dispatcher()
-    )
-    assert result.lines == ["Szia", "Világ"] and result.partial_error is None
-    assert built[0][0] == "lingarr"
-    assert (built[0][1]["from_lang"], built[0][1]["orig_to_lang"]) == ("en", "hu")
-    assert env.last_job().state == "completed"
-
-
-def test_a_lingarr_answer_of_none_is_a_failure_and_not_the_untranslated_source(
-    env, monkeypatch
-):
-    from subtitles.tools.translate.runtime.service import TranslationRuntimeError
-
-    _built, service = _editor_lingarr(env, monkeypatch, None)
-    with pytest.raises(TranslationRuntimeError) as caught:
-        service.translate_lines(
-            ["Hello", "World"], "en", "hu", dispatcher=env.dispatcher()
-        )
-    assert caught.value.reason == "invalid_result"
-    assert env.last_job().state != "completed"
-
-
-def test_lines_lingarr_left_out_are_a_partial_translation(env, monkeypatch):
-    _built, service = _editor_lingarr(
-        env, monkeypatch, [{"position": 0, "line": "Szia"}]
-    )
-    result = service.translate_lines(
-        ["Hello", "World"], "en", "hu", dispatcher=env.dispatcher()
-    )
-    assert result.lines == ["Szia", "World"]
-    assert result.partial_error == "No translated text was returned for 1 of 2 cues."

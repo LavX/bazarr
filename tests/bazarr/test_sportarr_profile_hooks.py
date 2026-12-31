@@ -10,7 +10,6 @@ import pytest
 import pysubs2
 import sqlalchemy as sa
 from subtitles.tools.subsync_engines import SubtitleSourceChanged
-from subtitles.tools.translate.services.lingarr_translator import LingarrAuthError
 
 from test_sportarr_manual import manual_library, indexed_library, migration_engine
 
@@ -22,13 +21,10 @@ def profile_library(manual_library, monkeypatch):
     from app.jobs_queue import jobs_queue
     from app.event_handler import socketio
     from sportarr import profile_hooks, workflows
+    from subtitles import processing
     from subtitles.indexer import sports
-    from subtitles.tools.translate.services import (
-        google_translator,
-        gemini_translator,
-        lingarr_translator,
-        openrouter_translator,
-    )
+    from subtitles.tools.translate import availability
+    from subtitles.tools.translate.runtime import service as runtime_service
 
     service, session, folder = manual_library
     monkeypatch.setattr(profile_hooks, "database", session)
@@ -40,26 +36,17 @@ def profile_library(manual_library, monkeypatch):
     def native_history(*a, **k):
         raise AssertionError("Sports must not dispatch native history")
 
-    for module in (
-        google_translator,
-        gemini_translator,
-        lingarr_translator,
-        openrouter_translator,
-    ):
-        monkeypatch.setattr(module, "history_log", native_history)
-        monkeypatch.setattr(module, "history_log_movie", native_history)
+    monkeypatch.setattr(runtime_service, "history_log", native_history)
+    monkeypatch.setattr(runtime_service, "history_log_movie", native_history)
+
+    def always_available(*a, **k):
+        return availability.TranslationAvailability(True, "")
+
+    monkeypatch.setattr(availability, "translation_available", always_available)
+    monkeypatch.setattr(processing, "translation_available", always_available)
     monkeypatch.setattr(settings.translator, "translator_info", False)
     monkeypatch.setattr(settings.translator, "min_source_score", 0)
     monkeypatch.setattr(settings.translator, "default_score", 80)
-    monkeypatch.setattr(settings.translator, "gemini_keys", ["fixture"])
-    monkeypatch.setattr(settings.translator, "openrouter_url", "http://fixture")
-    monkeypatch.setattr(settings.translator, "lingarr_url", "http://fixture/base")
-    monkeypatch.setattr(settings.translator, "lingarr_token", "")
-    # A configured key, not a blank one: the translation availability gate
-    # refuses an openrouter engine without one, and this fixture's transport
-    # is fully mocked, so the value is only ever read, never used.
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "fixture")
-    monkeypatch.setattr(settings.translator, "openrouter_encryption_key", "")
     for queue in (
         "jobs_pending_queue",
         "jobs_running_queue",
@@ -121,121 +108,49 @@ def profile_library(manual_library, monkeypatch):
         jobs_queue._progress_buffer.clear()
 
 
-def transport(monkeypatch, engine, phase="complete", during=None):
-    import requests
-    from subtitles.tools.translate.services import google_translator, gemini_translator
+def transport(monkeypatch, phase="complete", during=None):
+    from subtitles.tools.translate.runtime import dispatch, service as runtime_service
 
     calls = []
 
-    def post(url, **kwargs):
-        calls.append((url, kwargs))
-        if during:
-            during()
-        if engine == "lingarr":
-            assert url == "http://fixture/base/api/translate/line"
-            assert set(kwargs["json"]) <= {
-                "subtitleLine",
-                "sourceLanguage",
-                "targetLanguage",
-                "contextLinesBefore",
-                "contextLinesAfter",
-            }
-            if phase == "fail" or (phase == "partial" and len(calls) == 2):
-                return SimpleNamespace(status_code=400)
+    class StubDispatcher:
+        def run(self, spec):
+            calls.append(spec)
+            if during:
+                during()
+            if spec.check_cancel:
+                spec.check_cancel()
+            if phase == "fail":
+                raise dispatch.DispatchFailed(
+                    "unexpected_error",
+                    "fixture transport failure",
+                    retry_later=False,
+                )
+            if phase == "empty":
+                raise dispatch.DispatchFailed(
+                    "empty_translation",
+                    "No translated text was returned",
+                    retry_later=False,
+                )
+            if phase == "partial":
+                return SimpleNamespace(
+                    kind="translated",
+                    lines=["A végső kör.", spec.lines[1]],
+                    partial_error="Partial result: 1 of 2 cues were not translated.",
+                    engine_name="Translator",
+                    complete=lambda: None,
+                    publication_failed=None,
+                )
             return SimpleNamespace(
-                status_code=200,
-                text="" if phase == "empty" else "A végső kör.",
-                headers={"Content-Type": "text/plain"},
+                kind="translated",
+                lines=["A végső kör." for _ in spec.lines],
+                partial_error=None,
+                engine_name="Translator",
+                complete=lambda: None,
+                publication_failed=None,
             )
-        payload = kwargs["json"]
-        assert "arrMediaId" not in payload and "mediaType" not in payload
-        if engine != "openrouter":
-            raise AssertionError(f"Unexpected POST for {engine}: {url}")
-        assert url.endswith("/api/v1/jobs/translate/content")
-        if phase == "fail":
-            return SimpleNamespace(status_code=400, text="fixture failure")
-        return SimpleNamespace(status_code=200, json=lambda: {"jobId": "fixture-job"})
 
-    def get(url, **kwargs):
-        calls.append((url, kwargs))
-        if url.endswith("/health"):
-            return SimpleNamespace(status_code=404)
-        assert engine == "openrouter", f"Unexpected GET for {engine}: {url}"
-        assert url.endswith("/api/v1/jobs/fixture-job")
-        if phase == "fail":
-            status, error = "failed", "fixture failure"
-        elif phase == "partial":
-            status, error = "partial", "fixture partial failure"
-        else:
-            status, error = "completed", None
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "status": status,
-                "progress": 100,
-                "error": error,
-                "result": {
-                    "lines": [
-                        {"position": i, "line": "A végső kör."}
-                        for i in range(
-                            0 if phase == "empty" else 1 if phase == "partial" else 2
-                        )
-                    ]
-                },
-            },
-        )
-
-    def google(self, text):
-        if during:
-            during()
-        calls.append(text)
-        if phase == "fail" or (phase == "partial" and "winner" in text):
-            from deep_translator.exceptions import TranslationNotFound
-
-            raise TranslationNotFound(text)
-        if phase == "empty":
-            return ""
-        return "A végső kör."
-
-    def gemini(method, url, **kwargs):
-        if during:
-            during()
-        calls.append(url)
-        payload = json.loads(kwargs["data"])
-        batch = json.loads(payload["contents"][0]["parts"][0]["text"])
-        if phase == "fail":
-            raise ValueError("fixture transport failure")
-        if phase == "partial":
-            batch = batch[:1]
-        if phase == "empty":
-            batch = []
-        response = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [
-                            {
-                                "text": json.dumps(
-                                    [
-                                        {
-                                            "index": item["index"],
-                                            "content": "A végső kör.",
-                                        }
-                                        for item in batch
-                                    ]
-                                )
-                            }
-                        ]
-                    }
-                }
-            ]
-        }
-        return SimpleNamespace(text=json.dumps(response), raise_for_status=lambda: None)
-
-    monkeypatch.setattr(requests, "post", post)
-    monkeypatch.setattr(requests, "get", get)
-    monkeypatch.setattr(requests, "request", gemini)
-    monkeypatch.setattr(google_translator.GoogleTranslator, "translate", google)
+    monkeypatch.setattr(runtime_service, "Dispatcher", StubDispatcher)
     return calls
 
 
@@ -262,16 +177,11 @@ def run_job(library, job):
     return translate_subtitles_file(**(job.kwargs | {"job_id": job.job_id}))
 
 
-@pytest.mark.parametrize(
-    "engine", ["google_translate", "gemini", "lingarr", "openrouter"]
-)
-def test_real_queue_engine_history_and_combine(profile_library, monkeypatch, engine):
-    from app.config import settings
+def test_real_queue_engine_history_and_combine(profile_library, monkeypatch):
     from app.database import TableHistorySports, TableSportsEvents
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", engine)
-    calls = transport(monkeypatch, engine)
+    calls = transport(monkeypatch)
     jobs = enqueue(lib)
     assert len(jobs) == 1
     enqueue(lib)
@@ -309,7 +219,6 @@ def test_real_queue_engine_history_and_combine(profile_library, monkeypatch, eng
     "change", ["source", "media", "mapping", "owner", "profile", "rule", "destination"]
 )
 def test_queued_snapshot_rejects_changed_input(profile_library, monkeypatch, change):
-    from app.config import settings
     from app.database import (
         TableArrInstances,
         TableSportsLeagues,
@@ -317,7 +226,6 @@ def test_queued_snapshot_rejects_changed_input(profile_library, monkeypatch, cha
     )
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
     job = enqueue(lib)[0]
     if change == "source":
         lib.source.write_text("new source")
@@ -346,7 +254,7 @@ def test_queued_snapshot_rejects_changed_input(profile_library, monkeypatch, cha
         lib.session.execute(sa.update(TableLanguagesProfiles).values(items="[]"))
     else:
         (lib.folder / "1/event.hu.srt").write_text("new destination")
-    calls = transport(monkeypatch, "lingarr")
+    calls = transport(monkeypatch)
     with pytest.raises((ValueError, RuntimeError, OSError, SubtitleSourceChanged)):
         run_job(lib, job)
     assert not calls, (
@@ -354,21 +262,15 @@ def test_queued_snapshot_rejects_changed_input(profile_library, monkeypatch, cha
     )
 
 
-@pytest.mark.parametrize(
-    "engine", ["google_translate", "gemini", "lingarr", "openrouter"]
-)
 @pytest.mark.parametrize("phase", ["partial", "empty", "fail"])
-def test_engine_output_accounting(profile_library, monkeypatch, engine, phase):
-    from app.config import settings
+def test_engine_output_accounting(profile_library, monkeypatch, phase):
     from app.database import TableHistorySports
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", engine)
-    transport(monkeypatch, engine, phase)
+    transport(monkeypatch, phase)
     job = enqueue(lib)[0]
     source = lib.source.read_bytes()
-    partial = phase == "partial" and engine != "gemini"
-    if partial:
+    if phase == "partial":
         run_job(lib, job)
         row = lib.session.execute(sa.select(TableHistorySports)).scalar_one()
         assert row.action == 6 and "Partial result" in row.description
@@ -377,47 +279,13 @@ def test_engine_output_accounting(profile_library, monkeypatch, engine, phase):
         assert cues[0].plaintext == "A végső kör."
         assert cues[1].plaintext == "The winner arrives."
     else:
-        with pytest.raises((ValueError, RuntimeError, OSError, LingarrAuthError)):
+        from app.jobs_queue import JobFailed
+
+        with pytest.raises((ValueError, RuntimeError, OSError, JobFailed)):
             run_job(lib, job)
         assert not (lib.folder / "1/event.hu.srt").exists()
         assert not lib.session.execute(sa.select(TableHistorySports)).all()
     assert lib.source.read_bytes() == source
-
-
-def test_google_mixed_whitespace_keeps_source_cue(profile_library, monkeypatch):
-    from app.config import settings
-    from app.database import TableHistorySports, TableSportsEvents
-    from subtitles.tools.translate.services.google_translator import GoogleTranslator
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
-    monkeypatch.setattr(
-        GoogleTranslator,
-        "translate",
-        lambda self, text: "A final lap." if "final lap" in text else "   ",
-    )
-    source = lib.source.read_bytes()
-    job = enqueue(lib)[0]
-    run_job(lib, job)
-    cues = pysubs2.load(str(lib.folder / "1/event.hu.srt"))
-    assert [cue.plaintext for cue in cues] == [
-        "A final lap.",
-        "The winner arrives.",
-    ]
-    assert [(cue.start, cue.end) for cue in cues] == [(0, 1000), (1100, 2000)]
-    row = lib.session.execute(sa.select(TableHistorySports)).scalar_one()
-    assert (row.event_id, row.arr_instance_id, row.action) == (61, 1, 6)
-    assert "Partial result" in row.description
-    assert "No translated text was returned for 1 cues." in row.description
-    assert "Partially translated" in job.job_name
-    assert lib.source.read_bytes() == source
-    combined = pysubs2.load(str(lib.folder / "1/event.en.combined-hu.srt"))
-    assert "The winner arrives." in combined[1].plaintext
-    lib.session.expire_all()
-    assert "hu" not in ast.literal_eval(
-        lib.session.get(TableSportsEvents, 61).missing_subtitles
-    )
-    assert not (lib.folder / "2/event.hu.srt").exists()
 
 
 def independent_update(lib, statement):
@@ -483,12 +351,10 @@ def change_input(lib, change):
 def test_slow_translation_releases_owner_and_rejects_stale_result(
     profile_library, monkeypatch, change
 ):
-    from app.config import settings
     from app.database import TableArrInstances, TableHistorySports
     from subtitles.tools.subsync_engines import SubtitleDestinationChanged
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
     touched = []
 
     def during():
@@ -502,7 +368,7 @@ def test_slow_translation_releases_owner_and_rejects_stale_result(
             change_input(lib, change)
             touched.append(True)
 
-    transport(monkeypatch, "lingarr", during=during)
+    transport(monkeypatch, during=during)
     with pytest.raises(
         (
             ValueError,
@@ -534,7 +400,6 @@ def test_final_publication_protects_assignment_and_rule(
     profile_library, monkeypatch, protected
 ):
     import os
-    from app.config import settings
     from app.database import (
         TableArrInstances,
         TableLanguagesProfiles,
@@ -543,8 +408,7 @@ def test_final_publication_protects_assignment_and_rule(
     from subtitles.tools import subsync_engines
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
-    transport(monkeypatch, "lingarr")
+    transport(monkeypatch)
     statements = {
         "owner": sa.update(TableArrInstances)
         .where(TableArrInstances.id == 1)
@@ -572,30 +436,20 @@ def test_final_publication_protects_assignment_and_rule(
     independent_update(lib, statements[protected])
 
 
-@pytest.mark.parametrize("when", ["queued", "response", "retry", "publication"])
-def test_lingarr_cancellation_never_publishes(profile_library, monkeypatch, when):
-    import requests
-    from app.config import settings
+@pytest.mark.parametrize("when", ["queued", "response", "publication"])
+def test_runtime_cancellation_never_publishes(profile_library, monkeypatch, when):
     from app.database import TableHistorySports
     from app.jobs_queue import JobCancelled
     from sportarr import output
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
     job = enqueue(lib)[0]
-    calls = []
-
-    def post(url, **kwargs):
-        calls.append(url)
-        if when in ("response", "retry"):
-            job.cancelled = True
-        if when == "retry":
-            raise requests.exceptions.ConnectionError("fixture connection failed")
-        return SimpleNamespace(
-            status_code=200, text="A végső kör.", headers={"Content-Type": "text/plain"}
-        )
-
-    monkeypatch.setattr(requests, "post", post)
+    calls = transport(
+        monkeypatch,
+        during=(lambda: setattr(job, "cancelled", True))
+        if when == "response"
+        else None,
+    )
     if when == "queued":
         job.cancelled = True
     if when == "publication":
@@ -609,7 +463,7 @@ def test_lingarr_cancellation_never_publishes(profile_library, monkeypatch, when
         monkeypatch.setattr(output.SportsOutputNamespace, "validate", validate)
     with pytest.raises(JobCancelled):
         run_job(lib, job)
-    assert len(calls) == (0 if when == "queued" else 2 if when == "publication" else 1)
+    assert len(calls) == (0 if when == "queued" else 1)
     assert not (lib.folder / "1/event.hu.srt").exists()
     assert not lib.session.execute(sa.select(TableHistorySports)).all()
 
@@ -650,13 +504,11 @@ def test_real_composition_has_no_download_history(profile_library, count, format
 def test_refresh_failure_preserves_translation_and_history(
     profile_library, monkeypatch
 ):
-    from app.config import settings
     from app.database import TableHistorySports
     from subtitles.indexer import sports
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
-    transport(monkeypatch, "openrouter")
+    transport(monkeypatch)
 
     def failed(*a, **k):
         raise OSError("fixture refresh failure")
@@ -667,143 +519,6 @@ def test_refresh_failure_preserves_translation_and_history(
     assert (lib.folder / "1/event.hu.srt").is_file()
     row = lib.session.execute(sa.select(TableHistorySports)).scalar_one()
     assert row.action == 6 and row.artifact
-
-
-@pytest.mark.parametrize(
-    "status,content_type,body",
-    [
-        (200, "application/json", "A végső kör."),
-        (200, "application/json", {"error": "bad"}),
-        (200, "text/html", "<html>error</html>"),
-        (200, "text/plain", "<!DOCTYPE html>error"),
-        (401, "application/json", None),
-        (403, "application/json", None),
-        (404, "text/plain", None),
-        (405, "text/plain", None),
-        (422, "application/json", None),
-    ],
-)
-def test_lingarr_negotiation_and_terminal_status(
-    profile_library, monkeypatch, status, content_type, body
-):
-    import requests
-    from app.config import settings
-    from app.database import TableHistorySports
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
-    requests_seen = []
-
-    def post(url, **kwargs):
-        requests_seen.append((url, kwargs))
-        return SimpleNamespace(
-            status_code=status,
-            text=body,
-            json=lambda: body,
-            headers={"Content-Type": content_type},
-        )
-
-    monkeypatch.setattr(requests, "post", post)
-    job = enqueue(lib)[0]
-    if status == 200 and content_type == "application/json" and isinstance(body, str):
-        run_job(lib, job)
-        assert len(requests_seen) == 2
-    else:
-        with pytest.raises((ValueError, LingarrAuthError)):
-            run_job(lib, job)
-        assert len(requests_seen) == 1
-        assert not lib.session.execute(sa.select(TableHistorySports)).all()
-        assert not (lib.folder / "1/event.hu.srt").exists()
-    assert all(url.endswith("/api/translate/line") for url, _ in requests_seen)
-
-
-def test_lingarr_retries_only_the_current_line(profile_library, monkeypatch):
-    import requests
-    from app.config import settings
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
-    calls = []
-
-    def post(url, **kwargs):
-        calls.append(kwargs["json"]["subtitleLine"])
-        return SimpleNamespace(
-            status_code=503 if len(calls) == 2 else 200,
-            text="A végső kör.",
-            headers={"Content-Type": "text/plain"},
-        )
-
-    monkeypatch.setattr(requests, "post", post)
-    run_job(lib, enqueue(lib)[0])
-    assert calls == ["The final lap.", "The winner arrives.", "The winner arrives."]
-
-
-@pytest.mark.parametrize("engine", ["google_translate", "gemini", "openrouter"])
-def test_each_engine_preserves_queue_cancellation(profile_library, monkeypatch, engine):
-    from app.config import settings
-    from app.jobs_queue import JobCancelled
-    from app.database import TableHistorySports
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", engine)
-    job = enqueue(lib)[0]
-    transport(monkeypatch, engine, during=lambda: setattr(job, "cancelled", True))
-    with pytest.raises(JobCancelled):
-        run_job(lib, job)
-    assert not (lib.folder / "1/event.hu.srt").exists()
-    assert not lib.session.execute(sa.select(TableHistorySports)).all()
-
-
-@pytest.mark.parametrize("phase", ["complete", "partial", "empty", "fail"])
-def test_openrouter_async_sports_protocol(profile_library, monkeypatch, phase):
-    import requests
-    from app.config import settings
-    from app.database import TableHistorySports
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
-    posted = []
-
-    def post(url, **kwargs):
-        posted.append((url, kwargs["json"]))
-        return SimpleNamespace(status_code=200, json=lambda: {"jobId": "fixture-job"})
-
-    def get(url, **kwargs):
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "status": "failed"
-                if phase == "fail"
-                else "partial"
-                if phase == "partial"
-                else "completed",
-                "progress": 100,
-                "error": "fixture partial failure" if phase == "partial" else None,
-                "result": {
-                    "lines": [
-                        {"position": i, "line": "A végső kör."}
-                        for i in range(
-                            0 if phase == "empty" else 1 if phase == "partial" else 2
-                        )
-                    ]
-                },
-            },
-        )
-
-    monkeypatch.setattr(requests, "post", post)
-    monkeypatch.setattr(requests, "get", get)
-    job = enqueue(lib)[0]
-    if phase in ("complete", "partial"):
-        run_job(lib, job)
-        row = lib.session.execute(sa.select(TableHistorySports)).scalar_one()
-        assert ("Partial result" in row.description) == (phase == "partial")
-    else:
-        with pytest.raises((RuntimeError, OSError)):
-            run_job(lib, job)
-        assert not lib.session.execute(sa.select(TableHistorySports)).all()
-        assert not (lib.folder / "1/event.hu.srt").exists()
-    assert len(posted) == 1 and posted[0][0].endswith("/api/v1/jobs/translate/content")
-    assert "arrMediaId" not in posted[0][1] and "mediaType" not in posted[0][1]
 
 
 def test_provider_dispatch_occurs_after_history_index_and_unlock(
@@ -945,7 +660,6 @@ def test_sports_profile_output_folders(profile_library, monkeypatch, folder_mode
     from app.database import TableSportsEvents
 
     lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "lingarr")
     target = (
         lib.folder / "1/subtitles"
         if folder_mode == "relative"
@@ -973,114 +687,10 @@ def test_sports_profile_output_folders(profile_library, monkeypatch, folder_mode
     lib.base = lib.hooks.capture_profile_operation(
         lib.base.context, lib.service.candidate_signature(lib.base.context)
     )
-    transport(monkeypatch, "lingarr")
+    transport(monkeypatch)
     run_job(lib, enqueue(lib)[0])
     assert (target / "event.hu.srt").is_file()
     assert (target / "event.en.combined-hu.srt").is_file()
-
-
-def test_native_lingarr_content_contract_remains_native(profile_library, monkeypatch):
-    import requests
-    from app.database import TableMovies, TableArrInstances
-    from subtitles.tools.translate.services.lingarr_translator import (
-        LingarrTranslatorService,
-    )
-    from subtitles.tools.translate.services import lingarr_translator
-    from subtitles.tools.translate.core import translator_utils
-    from subzero.language import Language
-
-    lib = profile_library
-    lib.session.execute(
-        sa.insert(TableArrInstances).values(
-            id=3, kind="radarr", name="Native", stable_key="native", port=7878
-        )
-    )
-    lib.session.execute(
-        sa.insert(TableMovies).values(
-            id=61,
-            arr_instance_id=3,
-            radarrId=61,
-            path="/native/movie.mkv",
-            title="Native movie collision",
-            tmdbId="61",
-            subtitles="[]",
-        )
-    )
-    monkeypatch.setattr(translator_utils, "database", lib.session)
-    seen, history = [], []
-
-    def post(url, **kwargs):
-        seen.append((url, kwargs))
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: [
-                {"position": 0, "line": "First translation"},
-                {"position": 1, "line": "Second translation"},
-            ],
-        )
-
-    monkeypatch.setattr(requests, "post", post)
-    monkeypatch.setattr(
-        lingarr_translator, "history_log_movie", lambda **kwargs: history.append(kwargs)
-    )
-    destination = str(lib.folder / "1/native.hu.srt")
-    service = LingarrTranslatorService(
-        source_srt_file=str(lib.source),
-        dest_srt_file=destination,
-        lang_obj=Language("hun"),
-        to_lang="hun",
-        from_lang="en",
-        media_type="movies",
-        video_path=lib.base.context.mapped_path,
-        orig_to_lang="hu",
-        forced=False,
-        hi=False,
-        sonarr_series_id=None,
-        sonarr_episode_id=None,
-        radarr_id=61,
-        arr_instance_id=3,
-    )
-    service.translate()
-    assert seen[0][0] == "http://fixture/base/api/translate/content"
-    assert seen[0][1]["json"]["arrMediaId"] == 61
-    assert seen[0][1]["json"]["mediaType"] == "Movie"
-    assert seen[0][1]["json"]["title"] == "Native movie collision"
-    assert seen[0][1]["headers"] == {"Content-Type": "application/json"}
-    assert history[0]["radarr_id"] == 61 and history[0]["action"] == 6
-    assert [(cue.start, cue.end) for cue in pysubs2.load(destination)] == [
-        (0, 1000),
-        (1100, 2000),
-    ]
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        [{"bad": "shape"}, {"bad": "shape"}],
-        [{"index": "0", "content": "A"}, {"index": "0", "content": "B"}],
-    ],
-)
-def test_gemini_does_not_publish_malformed_or_duplicate_positions(
-    profile_library, monkeypatch, reply
-):
-    import requests
-    from app.config import settings
-    from app.database import TableHistorySports
-
-    lib = profile_library
-    monkeypatch.setattr(settings.translator, "translator_type", "gemini")
-    response = {"candidates": [{"content": {"parts": [{"text": json.dumps(reply)}]}}]}
-    monkeypatch.setattr(
-        requests,
-        "request",
-        lambda *a, **k: SimpleNamespace(
-            text=json.dumps(response), raise_for_status=lambda: None
-        ),
-    )
-    with pytest.raises((ValueError, RuntimeError)):
-        run_job(lib, enqueue(lib)[0])
-    assert not (lib.folder / "1/event.hu.srt").exists()
-    assert not lib.session.execute(sa.select(TableHistorySports)).all()
 
 
 @pytest.mark.parametrize("shape", ["three", "four"])

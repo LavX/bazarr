@@ -1651,10 +1651,10 @@ def test_optional_library_and_translator_are_onboarding_not_failure(
     summary_database, quiet_queue, monkeypatch
 ):
     import sys
-    from app.config import settings
     from discover.summary import get_summary
+    from subtitles.tools.translate import availability
 
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "")
+    monkeypatch.setattr(availability, "ai_translator_configured", lambda: False)
     # The SignalR module is present and unstarted on every running Bazarr, so
     # this criterion has to be asserted against that shape rather than against
     # a fixture that removed the module the production process always has.
@@ -1681,60 +1681,24 @@ def _translator_item_present(monkeypatch):
     return "translator" in {item["id"] for item in get_summary()["onboarding"]["items"]}
 
 
-def test_translator_onboarding_item_fires_on_the_default_install(
+def test_translator_onboarding_item_fires_when_ai_translator_is_not_configured(
     summary_database, quiet_queue, monkeypatch
 ):
-    """The item has to be able to fire on a default config.
+    from subtitles.tools.translate import availability
 
-    The shipped engine is Google Translate, which the translation gate calls
-    available, and the service URL ships with a non-empty placeholder host. The
-    item is about the optional AI translator, so neither may retire it.
-    """
-    from app.config import settings
-
-    assert (settings.translator.openrouter_url or "").strip()
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "")
+    monkeypatch.setattr(availability, "ai_translator_configured", lambda: False)
 
     assert _translator_item_present(monkeypatch) is True
 
 
-def test_translator_onboarding_item_ignores_a_stray_api_key_on_another_engine(
+def test_translator_onboarding_item_retires_when_ai_translator_is_configured(
     summary_database, quiet_queue, monkeypatch
 ):
-    from app.config import settings
+    from subtitles.tools.translate import availability
 
-    monkeypatch.setattr(settings.translator, "translator_type", "google_translate")
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "sk-or-leftover")
-
-    assert _translator_item_present(monkeypatch) is True
-
-
-def test_translator_onboarding_item_retires_for_a_sidecar_with_its_own_key(
-    summary_database, quiet_queue, monkeypatch
-):
-    """The API key stays empty when the sidecar holds its own credential."""
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "")
-    monkeypatch.setattr(settings.translator, "openrouter_encryption_key", "a" * 64)
+    monkeypatch.setattr(availability, "ai_translator_configured", lambda: True)
 
     assert _translator_item_present(monkeypatch) is False
-
-
-def test_translator_onboarding_item_stays_while_the_gate_refuses_the_ai_engine(
-    summary_database, quiet_queue, monkeypatch
-):
-    from app.config import settings
-
-    monkeypatch.setattr(settings.translator, "runtime_v2", False)
-    monkeypatch.setattr(settings.translator, "translator_type", "openrouter")
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "sk-or-configured")
-    monkeypatch.setattr(settings.translator, "openrouter_encryption_key", "not-hex")
-
-    assert _translator_item_present(monkeypatch) is True
 
 
 @pytest.mark.parametrize("configured", ["setup_complete", "use_sonarr", "provider"])
@@ -1923,7 +1887,6 @@ def test_an_unused_library_is_never_reported_as_a_disconnected_live_sync(
 
     monkeypatch.setattr(settings.general, "use_sonarr", False)
     monkeypatch.setattr(settings.general, "use_radarr", False)
-    monkeypatch.setattr(settings.translator, "openrouter_api_key", "")
     monkeypatch.setitem(sys.modules, "app.signalr_client", _started_signalr())
 
     summary = get_summary()

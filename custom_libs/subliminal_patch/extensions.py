@@ -136,13 +136,27 @@ try:
 except KeyError:
     pass
 
-babelfish.language_converters.register('addic7ed = subliminal_patch.language:PatchedAddic7edConverter')
-babelfish.language_converters.register('opensubtitles = subliminal_patch.language:PatchedOpenSubtitlesConverter')
-babelfish.language_converters.register('szopensubtitles = subliminal_patch.language:PatchedOpenSubtitlesConverter')
-subliminal.refiner_manager.register('sz_metadata = subliminal_patch.refiners.metadata:refine')
-subliminal.refiner_manager.register('sz_omdb = subliminal_patch.refiners.omdb:refine')
-subliminal.refiner_manager.register('sz_tvdb = subliminal_patch.refiners.tvdb:refine')
-subliminal.refiner_manager.register('drone = subliminal_patch.refiners.drone:refine')
-subliminal.refiner_manager.register('filebot = subliminal_patch.refiners.filebot:refine')
-subliminal.refiner_manager.register('file_info_file = subliminal_patch.refiners.file_info_file:refine')
-subliminal.refiner_manager.register('symlinks = subliminal_patch.refiners.symlinks:refine')
+def _register_once(manager, entry_point):
+    try:
+        manager.register(entry_point)
+    except ValueError:
+        pass
+
+
+for _converter in (
+    'addic7ed = subliminal_patch.language:PatchedAddic7edConverter',
+    'opensubtitles = subliminal_patch.language:PatchedOpenSubtitlesConverter',
+    'szopensubtitles = subliminal_patch.language:PatchedOpenSubtitlesConverter',
+):
+    _register_once(babelfish.language_converters, _converter)
+
+for _refiner in (
+    'sz_metadata = subliminal_patch.refiners.metadata:refine',
+    'sz_omdb = subliminal_patch.refiners.omdb:refine',
+    'sz_tvdb = subliminal_patch.refiners.tvdb:refine',
+    'drone = subliminal_patch.refiners.drone:refine',
+    'filebot = subliminal_patch.refiners.filebot:refine',
+    'file_info_file = subliminal_patch.refiners.file_info_file:refine',
+    'symlinks = subliminal_patch.refiners.symlinks:refine',
+):
+    _register_once(subliminal.refiner_manager, _refiner)

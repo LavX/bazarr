@@ -14,7 +14,6 @@ import {
   useTranslationStatusRefetch,
 } from "@/apis/hooks";
 import { useLanguages } from "@/apis/hooks/languages";
-import { useTranslatorModels } from "@/apis/hooks/translator";
 import {
   AUTOMATIC_LABEL,
   useManualPick,
@@ -217,9 +216,8 @@ export default function TranslatePanel({
 
   const [applied, setApplied] = useState(false);
 
-  // With the new translator on, one back end can be picked for this translation.
+  // One back end can be picked for this translation.
   const pick = useManualPick();
-  const { data: modelsData } = useTranslatorModels(open && !pick.runtime);
   const { data: serverLanguages } = useLanguages();
   // The panel's own gate answer, not the configured engine's: it posts to the
   // editor endpoint, which asks about the AI Subtitle Translator service.
@@ -446,7 +444,6 @@ export default function TranslatePanel({
   const jobMessage =
     jobData?.progress_message ||
     (jobData?.status === "pending" ? "Queued..." : "");
-  const modelUsed = modelsData?.default_model || "";
   // A pick is answered for its own back end by the server, so the gate for the selected engine does not
   // hold it back.
   const gateClosed = !translation.available && pick.picked === null;
@@ -651,9 +648,6 @@ export default function TranslatePanel({
           This one does the whole translation alone.
         </div>
       )}
-
-      {/* Model info */}
-      {modelUsed && <div style={styles.statusText}>Model: {modelUsed}</div>}
 
       {/* Cue count */}
       <div style={styles.statusText}>
