@@ -723,6 +723,7 @@ jobs:
             tests/bazarr/test_upgrade_subtitle_toggles.py \
             tests/test_save_hi_metadata.py \
             tests/subliminal_patch/test_core.py \
+            tests/subliminal_patch/test_episode_gate.py \
             tests/subliminal_patch/test_prioritized_satisfaction.py \
             tests/subliminal_patch/test_core_persistent.py \
             tests/subliminal_patch/test_score.py \

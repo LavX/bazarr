@@ -191,6 +191,8 @@ def detect_release_type_mismatch(
 
     best = None
     for candidate in candidates:
+        if candidate.get("rejected_reason") == "wrong_episode":
+            continue
         provider_name = candidate.get("provider_name") or ""
         from provider_hub.traits import is_generated_subtitle_provider
 

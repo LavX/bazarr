@@ -11,6 +11,7 @@ import subliminal
 from guessit.api import GuessitException
 from subzero.language import Language
 from subliminal_patch.core import ListingStopped, _subtitle_matches_requested_languages, save_subtitles
+from subliminal_patch.episode_gate import episode_mismatch_reason
 from subtitles.tools.subsync_engines import subtitle_write_locks, write_subtitle_file
 from subliminal_patch.core_persistent import list_all_subtitles, download_subtitles
 from subliminal_patch.score import compute_score, DEFAULT_SCORES
@@ -227,6 +228,16 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
                         or ((context is not None or not normal) and s.language not in language_set)):
                     logging.debug(f"Skipping subtitle {s.language} because it's not requested")  # noqa: G004
                     continue
+
+                if media_type == "series":
+                    mismatch_reason = episode_mismatch_reason(s, video)
+                    if mismatch_reason:
+                        logging.debug(
+                            "BAZARR Skipping wrong-episode candidate %r (%s)",
+                            s,
+                            mismatch_reason,
+                        )
+                        continue
 
                 try:
                     matches = s.matches if hasattr(s, 'matches') and isinstance(s.matches, set) and len(s.matches) \
