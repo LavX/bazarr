@@ -509,6 +509,35 @@ describe("subtitleDocumentReducer UNDO/REDO", () => {
     expect(state.redoStack).toHaveLength(0);
   });
 
+  it("applies, undoes, and redoes a 2,000-cue BATCH_OPS in linear time", () => {
+    const cues = Array.from({ length: 2000 }, (_, i) =>
+      makeCue({
+        id: `cue-${i}`,
+        startMs: i * 1000,
+        endMs: i * 1000 + 800,
+        text: `Original line ${i}`,
+      }),
+    );
+    let state = createInitialDocumentState(cues);
+    const ops = cues.map((_, i) => createEditText(i, `Replaced line ${i}`));
+
+    const started = performance.now();
+    state = applyAction(state, { type: "BATCH_OPS", ops });
+    const elapsedMs = performance.now() - started;
+
+    expect(state.cues[0].text).toBe("Replaced line 0");
+    expect(state.cues[1999].text).toBe("Replaced line 1999");
+    expect(elapsedMs).toBeLessThan(200);
+
+    state = applyAction(state, { type: "UNDO" });
+    expect(state.cues[0].text).toBe("Original line 0");
+    expect(state.cues[1999].text).toBe("Original line 1999");
+
+    state = applyAction(state, { type: "REDO" });
+    expect(state.cues[0].text).toBe("Replaced line 0");
+    expect(state.cues[1999].text).toBe("Replaced line 1999");
+  });
+
   it("undo of add cue removes it", () => {
     const cues = makeThreeCues();
     let state = createInitialDocumentState(cues);

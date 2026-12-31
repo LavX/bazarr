@@ -167,7 +167,14 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
         >
           {item?.poster && (
             <Grid.Col span={1} visibleFrom="sm">
-              <Image src={item.poster} mx="auto" maw="250px"></Image>
+              <Image
+                src={item.poster}
+                mx="auto"
+                maw="250px"
+                loading="eager"
+                fetchPriority="high"
+                style={{ aspectRatio: "2 / 3", objectFit: "cover" }}
+              ></Image>
             </Grid.Col>
           )}
           <Grid.Col span={8} maw="100%" style={{ overflow: "hidden" }}>

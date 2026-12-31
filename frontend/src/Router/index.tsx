@@ -31,49 +31,8 @@ import App from "@/App";
 import { Lazy } from "@/components/async";
 import { resolvePluginSlotIcon } from "@/components/PluginSlotIcons";
 import Authentication from "@/pages/Authentication";
-import BlacklistMoviesView from "@/pages/Blacklist/Movies";
-import BlacklistSeriesView from "@/pages/Blacklist/Series";
-import BlacklistSportsView from "@/pages/Blacklist/Sports";
 import DiscoverView from "@/pages/Discover";
-import DistributionHubView from "@/pages/DistributionHub";
-import Episodes from "@/pages/Episodes";
 import NotFound from "@/pages/errors/NotFound";
-import MoviesHistoryView from "@/pages/History/Movies";
-import SeriesHistoryView from "@/pages/History/Series";
-import SportsHistoryView from "@/pages/History/Sports";
-import MovieView from "@/pages/Movies";
-import MovieDetailView from "@/pages/Movies/Details";
-import PluginHubView from "@/pages/PluginHub";
-import PluginPageView from "@/pages/PluginPage";
-import SeriesView from "@/pages/Series";
-import SettingsConnectionsView from "@/pages/Settings/Connections";
-import SettingsGeneralView from "@/pages/Settings/General";
-import SettingsLanguagesView from "@/pages/Settings/Languages";
-import SettingsNotificationsView from "@/pages/Settings/Notifications";
-import PluginSettingsView from "@/pages/Settings/PluginSettings";
-import SettingsProvidersView from "@/pages/Settings/Providers";
-import SettingsSchedulerView from "@/pages/Settings/Scheduler";
-import SettingsSubtitlesView from "@/pages/Settings/Subtitles";
-import SettingsUIView from "@/pages/Settings/UI";
-import SettingsWhisperAIView from "@/pages/Settings/WhisperAI";
-import OnboardingWizardView from "@/pages/Setup/OnboardingWizard";
-import {
-  SourceLeagueDetailView,
-  SourceMovieDetailView,
-  SourceSeriesDetailView,
-} from "@/pages/SourceDetail";
-import Sports from "@/pages/Sports";
-import SportsEvents from "@/pages/SportsEvents";
-import SystemAnnouncementsView from "@/pages/System/Announcements";
-import SystemBackupsView from "@/pages/System/Backups";
-import SystemLogsView from "@/pages/System/Logs";
-import SystemProvidersView from "@/pages/System/Providers";
-import SystemReleasesView from "@/pages/System/Releases";
-import SystemTasksView from "@/pages/System/Tasks";
-import TranslationView from "@/pages/Translation";
-import WantedMoviesView from "@/pages/Wanted/Movies";
-import WantedSeriesView from "@/pages/Wanted/Series";
-import WantedSportsView from "@/pages/Wanted/Sports";
 import { Environment } from "@/utilities";
 import ArrMediaRoute from "./ArrMediaRoute";
 import Redirector from "./Redirector";
@@ -83,6 +42,84 @@ import TranslationSettingsRoute, {
   TranslationRedirect,
 } from "./TranslationSettingsRoute";
 import { CustomRouteObject } from "./type";
+
+function lazyRoute<P extends object = Record<string, never>>(
+  loader: () => Promise<{ default: FunctionComponent<P> }>,
+): FunctionComponent<P> {
+  const Component = lazy(loader);
+  const Wrapped: FunctionComponent<P> = (props) => (
+    <Lazy>
+      <Component {...props} />
+    </Lazy>
+  );
+  return Wrapped;
+}
+
+const BlacklistMoviesView = lazyRoute(() => import("@/pages/Blacklist/Movies"));
+const BlacklistSeriesView = lazyRoute(() => import("@/pages/Blacklist/Series"));
+const BlacklistSportsView = lazyRoute(() => import("@/pages/Blacklist/Sports"));
+const DistributionHubView = lazyRoute(() => import("@/pages/DistributionHub"));
+const Episodes = lazyRoute(() => import("@/pages/Episodes"));
+const MoviesHistoryView = lazyRoute(() => import("@/pages/History/Movies"));
+const SeriesHistoryView = lazyRoute(() => import("@/pages/History/Series"));
+const SportsHistoryView = lazyRoute(() => import("@/pages/History/Sports"));
+const MovieView = lazyRoute(() => import("@/pages/Movies"));
+const MovieDetailView = lazyRoute(() => import("@/pages/Movies/Details"));
+const PluginHubView = lazyRoute(() => import("@/pages/PluginHub"));
+const PluginPageView = lazyRoute(() => import("@/pages/PluginPage"));
+const SeriesView = lazyRoute(() => import("@/pages/Series"));
+const SettingsConnectionsView = lazyRoute(
+  () => import("@/pages/Settings/Connections"),
+);
+const SettingsGeneralView = lazyRoute(() => import("@/pages/Settings/General"));
+const SettingsLanguagesView = lazyRoute(
+  () => import("@/pages/Settings/Languages"),
+);
+const SettingsNotificationsView = lazyRoute(
+  () => import("@/pages/Settings/Notifications"),
+);
+const PluginSettingsView = lazyRoute(
+  () => import("@/pages/Settings/PluginSettings"),
+);
+const SettingsProvidersView = lazyRoute(
+  () => import("@/pages/Settings/Providers"),
+);
+const SettingsSchedulerView = lazyRoute(
+  () => import("@/pages/Settings/Scheduler"),
+);
+const SettingsSubtitlesView = lazyRoute(
+  () => import("@/pages/Settings/Subtitles"),
+);
+const SettingsUIView = lazyRoute(() => import("@/pages/Settings/UI"));
+const SettingsWhisperAIView = lazyRoute(
+  () => import("@/pages/Settings/WhisperAI"),
+);
+const OnboardingWizardView = lazyRoute(
+  () => import("@/pages/Setup/OnboardingWizard"),
+);
+const SourceLeagueDetailView = lazyRoute(async () => ({
+  default: (await import("@/pages/SourceDetail")).SourceLeagueDetailView,
+}));
+const SourceMovieDetailView = lazyRoute(async () => ({
+  default: (await import("@/pages/SourceDetail")).SourceMovieDetailView,
+}));
+const SourceSeriesDetailView = lazyRoute(async () => ({
+  default: (await import("@/pages/SourceDetail")).SourceSeriesDetailView,
+}));
+const Sports = lazyRoute(() => import("@/pages/Sports"));
+const SportsEvents = lazyRoute(() => import("@/pages/SportsEvents"));
+const SystemAnnouncementsView = lazyRoute(
+  () => import("@/pages/System/Announcements"),
+);
+const SystemBackupsView = lazyRoute(() => import("@/pages/System/Backups"));
+const SystemLogsView = lazyRoute(() => import("@/pages/System/Logs"));
+const SystemProvidersView = lazyRoute(() => import("@/pages/System/Providers"));
+const SystemReleasesView = lazyRoute(() => import("@/pages/System/Releases"));
+const SystemTasksView = lazyRoute(() => import("@/pages/System/Tasks"));
+const TranslationView = lazyRoute(() => import("@/pages/Translation"));
+const WantedMoviesView = lazyRoute(() => import("@/pages/Wanted/Movies"));
+const WantedSeriesView = lazyRoute(() => import("@/pages/Wanted/Series"));
+const WantedSportsView = lazyRoute(() => import("@/pages/Wanted/Sports"));
 
 const StatisticsView = lazy(() => import("@/pages/Statistics"));
 const SystemStatusView = lazy(() => import("@/pages/System/Status"));

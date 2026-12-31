@@ -46,11 +46,11 @@ $cream: #fff8e1;
   transform: scale(1.05);
   opacity: 0;
   transition: opacity 2s ease-in-out;
-  will-change: opacity;
 }
 
 .backdropActive {
   opacity: 1;
+  will-change: opacity;
 }
 
 // Dark gradient/vignette overlay on top of the backdrop image, always present

@@ -75,10 +75,21 @@ export type CueOperationType =
   | "MERGE_CUES"
   | "REPLACE_CUES";
 
+type BatchPatch =
+  | { kind: "editText"; indexOrId: number | string; newText: string }
+  | {
+      kind: "editTiming";
+      indexOrId: number | string;
+      startMs: number;
+      endMs: number;
+    };
+
 export interface CueOperation {
   type: CueOperationType;
   apply(cues: Cue[]): Cue[];
   inverse(cues: Cue[]): CueOperation;
+  /** Optional descriptor allowing BATCH_OPS to fuse edits in O(N). */
+  batchPatch?: BatchPatch;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +144,7 @@ export function createEditText(
 ): CueOperation {
   return {
     type: "EDIT_TEXT",
+    batchPatch: { kind: "editText", indexOrId, newText },
     apply(cues) {
       const idx =
         typeof indexOrId === "string"
@@ -160,6 +172,7 @@ export function createEditTiming(
 ): CueOperation {
   return {
     type: "EDIT_TIMING",
+    batchPatch: { kind: "editTiming", indexOrId, startMs, endMs },
     apply(cues) {
       const idx =
         typeof indexOrId === "string"
@@ -382,51 +395,87 @@ export function subtitleDocumentReducer(
     }
 
     case "BATCH_OPS": {
-      // Apply multiple operations as a single undoable unit
+      // Apply multiple operations as a single undoable unit in O(N + M) for
+      // edit ops instead of copying the full cue array on every op.
       if (action.ops.length === 0) return state;
-      let cues = state.cues;
-      const inverses: CueOperation[] = [];
-      for (const op of action.ops) {
-        inverses.push(op.inverse(cues));
-        cues = op.apply(cues);
-      }
+
+      const applyBatch = (
+        initial: Cue[],
+        ops: readonly CueOperation[],
+        collectInverses: boolean,
+      ): { cues: Cue[]; inverses: CueOperation[] } => {
+        const inverses: CueOperation[] = [];
+        let cues = [...initial];
+        let idToIndex: Map<string, number> | null = null;
+
+        const resolveIndex = (indexOrId: number | string): number => {
+          if (typeof indexOrId === "number") return indexOrId;
+          if (!idToIndex) {
+            idToIndex = new Map<string, number>();
+            for (let i = 0; i < cues.length; i++) {
+              idToIndex.set(cues[i].id, i);
+            }
+          }
+          return idToIndex.get(indexOrId) ?? -1;
+        };
+
+        for (const op of ops) {
+          const patch = op.batchPatch;
+          if (patch) {
+            const idx = resolveIndex(patch.indexOrId);
+            if (idx >= 0 && idx < cues.length) {
+              const prev = cues[idx];
+              if (patch.kind === "editText") {
+                if (collectInverses) {
+                  inverses.push(createEditText(prev.id, prev.text));
+                }
+                cues[idx] = { ...prev, text: patch.newText };
+              } else {
+                if (collectInverses) {
+                  inverses.push(
+                    createEditTiming(prev.id, prev.startMs, prev.endMs),
+                  );
+                }
+                cues[idx] = {
+                  ...prev,
+                  startMs: patch.startMs,
+                  endMs: patch.endMs,
+                };
+              }
+            } else if (collectInverses) {
+              inverses.push(op.inverse(cues));
+            }
+          } else {
+            if (collectInverses) {
+              inverses.push(op.inverse(cues));
+            }
+            cues = op.apply(cues);
+            idToIndex = null;
+          }
+        }
+        return { cues, inverses };
+      };
+
+      const { cues, inverses } = applyBatch(state.cues, action.ops, true);
       const changed = affectedCueIds(state.cues, cues);
       const newModified = new Set(state.modifiedCueIds);
       for (const id of changed) newModified.add(id);
 
-      // Create a compound inverse that undoes all ops in reverse order
-      const compoundInverse: CueOperation = {
-        type: "DELETE_CUES" as CueOperationType, // label doesn't matter
+      const makeBatchOp = (
+        forwardOps: readonly CueOperation[],
+        reverseOps: readonly CueOperation[],
+      ): CueOperation => ({
+        type: "DELETE_CUES" as CueOperationType,
         apply(currentCues) {
-          let result = currentCues;
-          for (let i = inverses.length - 1; i >= 0; i--) {
-            result = inverses[i].apply(result);
-          }
-          return result;
+          return applyBatch(currentCues, forwardOps, false).cues;
         },
-        inverse(currentCues) {
-          // Re-applying the original batch
-          let result = currentCues;
-          for (const op of action.ops) {
-            result = op.apply(result);
-          }
-          // Return an op that undoes again
-          const reInverses = action.ops.map((op, idx) => inverses[idx]);
-          return {
-            type: "DELETE_CUES" as CueOperationType,
-            apply(c) {
-              let r = c;
-              for (let i = reInverses.length - 1; i >= 0; i--) {
-                r = reInverses[i].apply(r);
-              }
-              return r;
-            },
-            inverse() {
-              return compoundInverse;
-            },
-          };
+        inverse() {
+          return makeBatchOp(reverseOps, forwardOps);
         },
-      };
+      });
+
+      const reversedInverses = [...inverses].reverse();
+      const compoundInverse = makeBatchOp(reversedInverses, action.ops);
 
       const undoStack = [...state.undoStack, compoundInverse];
       if (undoStack.length > MAX_UNDO) {

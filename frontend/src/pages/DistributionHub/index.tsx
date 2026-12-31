@@ -20,6 +20,9 @@ type TabKey = "overview" | "keys" | "tiers" | "settings";
 
 const DistributionHubView: FunctionComponent = () => {
   const [tab, setTab] = useState<TabKey>("overview");
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(
+    () => new Set([tab]),
+  );
   const settings = useDistSettings();
   const saveSettings = useDistSaveSettings();
 
@@ -70,8 +73,14 @@ const DistributionHubView: FunctionComponent = () => {
 
       <Tabs
         value={tab}
-        onChange={(v) => v && setTab(v as TabKey)}
-        keepMounted={false}
+        onChange={(v) => {
+          if (!v) return;
+          const next = v as TabKey;
+          setTab(next);
+          setVisitedTabs((prev) =>
+            prev.has(next) ? prev : new Set(prev).add(next),
+          );
+        }}
       >
         <Tabs.List>
           <Tabs.Tab
@@ -98,16 +107,20 @@ const DistributionHubView: FunctionComponent = () => {
         </Tabs.List>
 
         <Tabs.Panel value="overview" pt="md">
-          <OverviewPanel />
+          {(visitedTabs.has("overview") || tab === "overview") && (
+            <OverviewPanel />
+          )}
         </Tabs.Panel>
         <Tabs.Panel value="keys" pt="md">
-          <KeysPanel />
+          {(visitedTabs.has("keys") || tab === "keys") && <KeysPanel />}
         </Tabs.Panel>
         <Tabs.Panel value="tiers" pt="md">
-          <TiersPanel />
+          {(visitedTabs.has("tiers") || tab === "tiers") && <TiersPanel />}
         </Tabs.Panel>
         <Tabs.Panel value="settings" pt="md">
-          <SettingsPanel />
+          {(visitedTabs.has("settings") || tab === "settings") && (
+            <SettingsPanel />
+          )}
         </Tabs.Panel>
       </Tabs>
     </Container>

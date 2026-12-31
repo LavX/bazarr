@@ -29,6 +29,34 @@ export default defineConfig(({ mode, command }) => {
   return {
     plugins: [
       react(),
+      {
+        name: "preload-geist-latin-font",
+        transformIndexHtml: {
+          order: "post",
+          handler(_html, ctx) {
+            if (!ctx.bundle) return [];
+            const fontAsset = Object.keys(ctx.bundle).find(
+              (fileName) =>
+                fileName.includes("geist-latin-wght-normal") &&
+                fileName.endsWith(".woff2"),
+            );
+            if (!fontAsset) return [];
+            return [
+              {
+                tag: "link",
+                attrs: {
+                  rel: "preload",
+                  as: "font",
+                  type: "font/woff2",
+                  href: `./${fontAsset}`,
+                  crossorigin: "",
+                },
+                injectTo: "head",
+              },
+            ];
+          },
+        },
+      },
       checker({
         typescript: true,
         enableBuild: false,
@@ -44,6 +72,9 @@ export default defineConfig(({ mode, command }) => {
           `${imagesFolder}/apple-touch-icon-180x180.png`,
         ],
         manifest: {
+          id: "./",
+          start_url: "./",
+          display: "standalone",
           name: "Bazarr",
           short_name: "Bazarr",
           description:
@@ -68,28 +99,28 @@ export default defineConfig(({ mode, command }) => {
           ],
           screenshots: [
             {
-              src: `/${imagesFolder}/pwa-wide-series-list.jpeg`,
+              src: `${imagesFolder}/pwa-wide-series-list.jpeg`,
               sizes: "1447x1060",
               label: "Series List",
               form_factor: "wide",
               type: "image/jpeg",
             },
             {
-              src: `/${imagesFolder}/pwa-wide-series-overview.jpeg`,
+              src: `${imagesFolder}/pwa-wide-series-overview.jpeg`,
               sizes: "1447x1060",
               label: "Series Overview",
               form_factor: "wide",
               type: "image/jpeg",
             },
             {
-              src: `/${imagesFolder}/pwa-narrow-series-list.jpeg`,
+              src: `${imagesFolder}/pwa-narrow-series-list.jpeg`,
               sizes: "491x973",
               label: "Series List",
               form_factor: "narrow",
               type: "image/jpeg",
             },
             {
-              src: `/${imagesFolder}/pwa-narrow-series-overview.jpeg`,
+              src: `${imagesFolder}/pwa-narrow-series-overview.jpeg`,
               sizes: "491x973",
               label: "Series Overview",
               form_factor: "narrow",

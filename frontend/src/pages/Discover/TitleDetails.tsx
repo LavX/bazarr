@@ -304,11 +304,18 @@ export default function TitleDetails({
                 className={styles.detailBackdrop}
                 src={movie.backdrop_url!}
                 alt=""
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 onError={() => setFailedBackdrop(movie.backdrop_url)}
               />
             )}
             <span className={styles.detailPoster} aria-hidden="true">
-              <MediaPoster key={movie.poster_url} src={movie.poster_url} />
+              <MediaPoster
+                key={movie.poster_url}
+                src={movie.poster_url}
+                priority
+              />
             </span>
             <div className={styles.detailHeroCopy}>
               <div className={styles.detailHeroHeading}>

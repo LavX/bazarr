@@ -135,16 +135,48 @@ export function usePaginationQuery<
   const { data } = results;
 
   useEffect(() => {
-    if (results.isSuccess && results.data && cacheIndividual) {
-      results.data.data.forEach((item) => {
+    if (!results.isSuccess || !results.data || !cacheIndividual) {
+      return;
+    }
+    const items = results.data.data;
+    const seedSlice = (startIdx: number, endIdx: number) => {
+      for (let i = startIdx; i < endIdx; i++) {
+        const item = items[i];
         if (individualKey) {
           client.setQueryData(individualKey(item), item);
         } else {
           const id = GetItemId(item);
           if (id) client.setQueryData([...queryKey, id], item);
         }
-      });
+      }
+    };
+
+    const CHUNK_SIZE = 50;
+    if (items.length <= CHUNK_SIZE) {
+      seedSlice(0, items.length);
+      return;
     }
+
+    let cancelled = false;
+    let cursor = 0;
+    let timer: number | undefined;
+    const runNextChunk = () => {
+      if (cancelled) return;
+      const next = Math.min(items.length, cursor + CHUNK_SIZE);
+      seedSlice(cursor, next);
+      cursor = next;
+      if (cursor < items.length) {
+        timer = window.setTimeout(runNextChunk, 0);
+      }
+    };
+    runNextChunk();
+
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    };
   }, [
     results.isSuccess,
     results.data,

@@ -98,6 +98,15 @@ static_bp = Blueprint(
 
 ui_bp.register_blueprint(static_bp)
 
+
+@ui_bp.after_request
+def _cache_hashed_assets(response):
+    """Emit long-lived immutable caching on Vite content-hashed /assets/* files."""
+    if request.endpoint == "ui.static" and response.status_code in (200, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("font/woff2", ".woff2")

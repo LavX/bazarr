@@ -161,11 +161,29 @@ export default function LibraryHero() {
   useEffect(() => {
     // Nothing to rotate through, so nothing to schedule.
     if (covers.length < 2) return;
-    const timer = window.setInterval(
-      () => setTurn((current) => current + 1),
-      COVER_SECONDS * 1000,
-    );
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    const start = () => {
+      if (timer !== undefined) return;
+      timer = window.setInterval(
+        () => setTurn((current) => current + 1),
+        COVER_SECONDS * 1000,
+      );
+    };
+    const stop = () => {
+      if (timer === undefined) return;
+      window.clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [covers.length]);
   const backdrop = covers.length ? covers[turn % covers.length] : null;
   // Fetch the next one while this one is still showing, so its turn begins on
@@ -240,6 +258,7 @@ export default function LibraryHero() {
             src={backdrop}
             alt=""
             loading="eager"
+            fetchPriority="high"
             decoding="async"
             onError={() =>
               setFailed((current) => new Set(current).add(backdrop))

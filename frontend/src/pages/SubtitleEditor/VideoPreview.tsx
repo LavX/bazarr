@@ -17,7 +17,8 @@ import {
   faVideoSlash,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import Hls, { type ErrorData } from "hls.js";
+import type HlsType from "hls.js";
+import type { ErrorData } from "hls.js";
 import SubtitleCueText from "@/components/SubtitleCueText";
 import { Environment } from "@/utilities/env";
 import { appendArrInstanceParam } from "./editorScope";
@@ -1133,52 +1134,61 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
       if (!video || !hlsUrl) return;
 
       setVideoError(false);
-      let hls: Hls | null = null;
+      let cancelled = false;
+      let hls: HlsType | null = null;
 
-      if (Hls.isSupported()) {
-        hls = new Hls({
-          xhrSetup: (xhr) => {
-            if (apiKey) xhr.setRequestHeader("X-API-KEY", apiKey);
-          },
-          // Generous back-buffer so seek-back within the recently played window
-          // is instant (no segment refetch).
-          backBufferLength: 90,
-          maxBufferLength: 30,
-        });
-        hls.loadSource(hlsUrl);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.ERROR, (_event, data: ErrorData) => {
-          if (!data.fatal) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            // Most often a transient segment 404 because ffmpeg hasn't written
-            // it yet. hls.js retries internally on non-fatal; on fatal network
-            // we give it one explicit kick.
-            hls?.startLoad();
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls?.recoverMediaError();
+      void import("hls.js")
+        .then(({ default: Hls }) => {
+          if (cancelled) return;
+          if (Hls.isSupported()) {
+            hls = new Hls({
+              xhrSetup: (xhr) => {
+                if (apiKey) xhr.setRequestHeader("X-API-KEY", apiKey);
+              },
+              // Generous back-buffer so seek-back within the recently played window
+              // is instant (no segment refetch).
+              backBufferLength: 90,
+              maxBufferLength: 30,
+            });
+            hls.loadSource(hlsUrl);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.ERROR, (_event, data: ErrorData) => {
+              if (!data.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                // Most often a transient segment 404 because ffmpeg hasn't written
+                // it yet. hls.js retries internally on non-fatal; on fatal network
+                // we give it one explicit kick.
+                hls?.startLoad();
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls?.recoverMediaError();
+              } else {
+                setVideoError(true);
+              }
+            });
+          } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+            // Safari / iOS native HLS: can't inject custom headers on segment
+            // fetches, so the playlist URL carries a media-scoped stream token
+            // instead of the API key. The source goes on the air only once a
+            // token minted for this exact media, track and instance is at hand.
+            isNativeRef.current = true;
+            hlsUrlRef.current = hlsUrl;
+            scopeRef.current = {
+              mediaType: mediaType as string,
+              mediaId: mediaId as number,
+              arrInstanceId: arrInstanceId ?? null,
+              audioTrack: hlsSessionRef.current.audioTrack,
+            };
+            nativeSourceForSession();
           } else {
             setVideoError(true);
           }
+        })
+        .catch(() => {
+          if (!cancelled) setVideoError(true);
         });
-      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        // Safari / iOS native HLS: can't inject custom headers on segment
-        // fetches, so the playlist URL carries a media-scoped stream token
-        // instead of the API key. The source goes on the air only once a
-        // token minted for this exact media, track and instance is at hand.
-        isNativeRef.current = true;
-        hlsUrlRef.current = hlsUrl;
-        scopeRef.current = {
-          mediaType: mediaType as string,
-          mediaId: mediaId as number,
-          arrInstanceId: arrInstanceId ?? null,
-          audioTrack: hlsSessionRef.current.audioTrack,
-        };
-        nativeSourceForSession();
-      } else {
-        setVideoError(true);
-      }
 
       return () => {
+        cancelled = true;
         hls?.destroy();
         if (video) {
           video.removeAttribute("src");

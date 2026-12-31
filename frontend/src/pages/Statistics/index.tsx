@@ -38,6 +38,10 @@ const StatisticsView: FunctionComponent = () => {
 
   useDocumentTitle(`Statistics - ${useAppTitle()} (System)`);
 
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(
+    () => new Set([tab]),
+  );
+
   // Hide the distribution tab while the endpoint is off: compat_usage is only
   // written when it is serving, so the chart would be a flat zero line that
   // reads as "usage stopped" rather than "never started".
@@ -48,8 +52,14 @@ const StatisticsView: FunctionComponent = () => {
       <Stack gap="md">
         <Tabs
           value={tab}
-          onChange={(v) => v && setTab(v as TabKey)}
-          keepMounted={false}
+          onChange={(v) => {
+            if (!v) return;
+            const next = v as TabKey;
+            setTab(next);
+            setVisitedTabs((prev) =>
+              prev.has(next) ? prev : new Set(prev).add(next),
+            );
+          }}
         >
           <Tabs.List>
             <Tabs.Tab
@@ -95,21 +105,31 @@ const StatisticsView: FunctionComponent = () => {
           )}
 
           <Tabs.Panel value="activity" pt="md">
-            <ActivityPanel filters={filters} />
+            {(visitedTabs.has("activity") || tab === "activity") && (
+              <ActivityPanel filters={filters} />
+            )}
           </Tabs.Panel>
           <Tabs.Panel value="providers" pt="md">
-            <ProvidersPanel filters={filters} />
+            {(visitedTabs.has("providers") || tab === "providers") && (
+              <ProvidersPanel filters={filters} />
+            )}
           </Tabs.Panel>
           <Tabs.Panel value="quality" pt="md">
-            <QualityPanel filters={filters} />
+            {(visitedTabs.has("quality") || tab === "quality") && (
+              <QualityPanel filters={filters} />
+            )}
           </Tabs.Panel>
           {showDistribution && (
             <Tabs.Panel value="distribution" pt="md">
-              <DistributionHubOverview />
+              {(visitedTabs.has("distribution") || tab === "distribution") && (
+                <DistributionHubOverview />
+              )}
             </Tabs.Panel>
           )}
           <Tabs.Panel value="translator" pt="md">
-            <TranslatorPanel />
+            {(visitedTabs.has("translator") || tab === "translator") && (
+              <TranslatorPanel />
+            )}
           </Tabs.Panel>
         </Tabs>
       </Stack>

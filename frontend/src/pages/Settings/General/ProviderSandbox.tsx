@@ -33,8 +33,29 @@ const ProviderSandboxSetting: FunctionComponent = () => {
   // answers, this page asks again until it has, as System > Status does.
   useEffect(() => {
     if (!pending) return;
-    const timer = setInterval(() => void refetch(), 3000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      if (timer !== undefined) return;
+      timer = setInterval(() => void refetch(), 3000);
+    };
+    const stop = () => {
+      if (timer === undefined) return;
+      clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else {
+        void refetch();
+        start();
+      }
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [pending, refetch]);
 
   const bannerTitle = partial

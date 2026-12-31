@@ -447,12 +447,15 @@ export default function QCPanel({
     [onPresetChange],
   );
 
-  // Compute warning summary
+  // Compute warning summary only while panel is open
   const warningSummary = useMemo(() => {
     let red = 0;
     let orange = 0;
     let yellow = 0;
     const warningMap = new Map<number, CueWarning>();
+    if (!open) {
+      return { red, orange, yellow, warningMap };
+    }
     cues.forEach((cue, i) => {
       const w = computeCueWarnings(
         cue,
@@ -469,7 +472,7 @@ export default function QCPanel({
       }
     });
     return { red, orange, yellow, warningMap };
-  }, [cues, preset, combined]);
+  }, [open, cues, preset, combined]);
 
   // Navigate to first warning of a given level
   const navigateToLevel = useCallback(
@@ -484,9 +487,20 @@ export default function QCPanel({
     [warningSummary.warningMap, onNavigate],
   );
 
-  // Fix counts
-  const counts = useMemo(
-    () => ({
+  // Fix counts only while panel is open
+  const counts = useMemo(() => {
+    if (!open) {
+      return {
+        hi: 0,
+        whitespace: 0,
+        overlaps: 0,
+        shortGaps: 0,
+        empty: 0,
+        ellipsis: 0,
+        longLines: 0,
+      };
+    }
+    return {
       hi: countHI(cues),
       whitespace: countWhitespace(cues),
       // Combined outputs stack languages at the same timestamp; their overlaps
@@ -496,9 +510,8 @@ export default function QCPanel({
       empty: countEmpty(cues),
       ellipsis: countEllipsis(cues),
       longLines: countLongLines(cues, preset.maxCharsPerLine),
-    }),
-    [cues, preset, combined],
-  );
+    };
+  }, [open, cues, preset, combined]);
 
   const applyFix = useCallback(
     (fixId: string) => {
