@@ -65,9 +65,29 @@ def history_log(
     subtitles_path = result.subs_path
     matched = result.matched
     not_matched = result.not_matched
+    from subtitles.translation_origin import (
+        is_third_party_ai_translated_row,
+        is_third_party_machine_translated_row,
+    )
+
+    is_provider_action = action in (1, 2, 3)
     ai_translated = (
-        (getattr(result, "ai_translated", False) is True)
-        if action in (1, 2, 3)
+        is_third_party_ai_translated_row(
+            action=action,
+            provider=provider,
+            ai_translated=getattr(result, "ai_translated", False),
+            machine_translated=getattr(result, "machine_translated", False),
+        )
+        if is_provider_action
+        else None
+    )
+    machine_translated = (
+        is_third_party_machine_translated_row(
+            action=action,
+            provider=provider,
+            machine_translated=getattr(result, "machine_translated", False),
+        )
+        if is_provider_action
         else None
     )
 
@@ -81,9 +101,14 @@ def history_log(
         language=language,
         provider=provider,
         ai_translated=ai_translated,
+        machine_translated=machine_translated,
         score=score,
         score_out_of=MAX_SCORES["episode"]
-        if score or (score == 0 and (ai_translated is True or action == 6))
+        if score
+        or (
+            score == 0
+            and (ai_translated is True or machine_translated is True or action == 6)
+        )
         else None,
         subs_id=subs_id,
         subtitles_path=subtitles_path,

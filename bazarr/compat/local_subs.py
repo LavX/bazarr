@@ -656,6 +656,62 @@ except Exception:
 _UNRESOLVED_SPORTS = object()
 
 
+def _local_mt_paths(media_type: str, media_id: int, path_replace) -> set[str]:
+    """Return realpaths of local sidecars whose latest file-replacing history row is third-party MT."""
+    if database is None:
+        return set()
+    try:
+        from app.database import TableHistory, TableHistoryMovie, select
+        from subtitles.translation_origin import (
+            FILE_REPLACING_HISTORY_ACTIONS,
+            is_third_party_machine_translated_row,
+        )
+
+        if media_type == "episode":
+            table = TableHistory
+            owner_col = TableHistory.sonarrEpisodeId
+        else:
+            table = TableHistoryMovie
+            owner_col = TableHistoryMovie.radarrId
+        rows = database.execute(
+            select(
+                table.subtitles_path,
+                table.action,
+                table.provider,
+                table.machine_translated,
+            )
+            .where(
+                owner_col == media_id,
+                table.action.in_(FILE_REPLACING_HISTORY_ACTIONS),
+                table.subtitles_path.is_not(None),
+            )
+            .order_by(table.timestamp.desc(), table.id.desc())
+        ).all()
+    except Exception:
+        return set()
+
+    seen: set[str] = set()
+    mt_paths: set[str] = set()
+    for row in rows:
+        raw_sub_path = getattr(row, "subtitles_path", None)
+        if not isinstance(raw_sub_path, str) or not raw_sub_path:
+            continue
+        try:
+            real = os.path.realpath(path_replace(raw_sub_path))
+        except (OSError, ValueError):
+            continue
+        if real in seen:
+            continue
+        seen.add(real)
+        if is_third_party_machine_translated_row(
+            action=getattr(row, "action", None),
+            provider=getattr(row, "provider", None),
+            machine_translated=getattr(row, "machine_translated", None),
+        ):
+            mt_paths.add(real)
+    return mt_paths
+
+
 def search_local(
     imdb_id: str | None,
     season: int | None,
@@ -739,6 +795,12 @@ def search_local(
         )
         if not candidates:
             return []
+
+        mt_paths = _local_mt_paths(media_type_resolved, media_id, path_replace)
+        if mt_paths:
+            candidates = [c for c in candidates if c["path"] not in mt_paths]
+            if not candidates:
+                return []
 
         # The same roots list the selector used to validate paths; carry
         # it into each minted file_id so serve_local can re-validate at

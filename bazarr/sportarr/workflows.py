@@ -31,6 +31,7 @@ from sportarr.pagination import validate_page
 from sportarr.sync.leagues import require_sportarr
 from sportarr.errors import SportsNotFound
 from subtitles.score_override import MANUAL_SCORE_ACTION, newer_sports_file_history
+from subtitles.translation_origin import is_user_owned_translation
 from subtitles.wanted.utils import evaluate_translation_gate
 
 
@@ -479,7 +480,13 @@ def upgradable_history_ids(session, history_ids):
             or (row.score is None and row.action != 6)
             or (
                 (row.score or 0) >= (row.score_out_of or 180) - 3
-                and not (allow_high_score_ai and row.ai_translated is True)
+                and not (
+                    allow_high_score_ai
+                    and not is_user_owned_translation(
+                        action=row.action, provider=row.provider
+                    )
+                    and (row.ai_translated is True or row.machine_translated is True)
+                )
             )
             or not row.artifact
         ):
@@ -556,7 +563,13 @@ def upgrade_rows(
             or (row.score is None and row.action != 6)
             or (
                 (row.score or 0) >= (row.score_out_of or 180) - 3
-                and not (allow_high_score_ai and row.ai_translated is True)
+                and not (
+                    allow_high_score_ai
+                    and not is_user_owned_translation(
+                        action=row.action, provider=row.provider
+                    )
+                    and (row.ai_translated is True or row.machine_translated is True)
+                )
             )
             or not row.artifact
         ):

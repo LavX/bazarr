@@ -30,12 +30,16 @@ from .language_profiles import profile_item_language_code
 from .tools.combine.main import try_combine_for_video
 from .tools.subsync_engines import regular_subtitle_version, subtitle_write_locks
 from .tools.translate.availability import translation_available
+from .translation_origin import (
+    is_third_party_ai_translated,
+    is_third_party_machine_translated,
+)
 
 
 class ProcessSubtitlesResult:
     def __init__(self, message, reversed_path, downloaded_language_code2, downloaded_provider, score, forced,
                  subtitle_id, reversed_subtitles_path, hearing_impaired, matched=None, not_matched=None,
-                 ai_translated=None, *, source_indexed=False, published_file_version=None):
+                 ai_translated=None, machine_translated=None, *, source_indexed=False, published_file_version=None):
         self.message = message
         self.path = reversed_path
         self.provider = downloaded_provider
@@ -45,6 +49,7 @@ class ProcessSubtitlesResult:
         self.matched = matched
         self.not_matched = not_matched
         self.ai_translated = ai_translated if type(ai_translated) is bool else None
+        self.machine_translated = machine_translated if type(machine_translated) is bool else None
         self.source_indexed = source_indexed
         self.published_file_version = published_file_version
 
@@ -343,15 +348,23 @@ def describe_subtitle_download(subtitle, media_type, video_path, subtitles_path,
         action = "downloaded"
 
     percent_score = round(subtitle.score * 100 / max_score, 2)
-    ai_label = " AI-translated" if getattr(subtitle, "ai_translated", False) is True else ""
-    message = (f"{downloaded_language}{modifier_string}{ai_label} subtitles {action} from {subtitle.provider_name} "
+    is_mt = is_third_party_machine_translated(subtitle)
+    is_ai = is_third_party_ai_translated(subtitle)
+    if is_mt:
+        origin_label = " machine-translated"
+    elif is_ai:
+        origin_label = " AI-translated"
+    else:
+        origin_label = ""
+    message = (f"{downloaded_language}{modifier_string}{origin_label} subtitles {action} from {subtitle.provider_name} "
                f"with a score of {percent_score}%.")
     return ProcessSubtitlesResult(
         message=message, reversed_path=video_path, downloaded_language_code2=alpha2_from_alpha3(language_code3),
         downloaded_provider=subtitle.provider_name, score=subtitle.score, forced=subtitle.language.forced,
         subtitle_id=subtitle.id, reversed_subtitles_path=subtitles_path, hearing_impaired=subtitle.language.hi,
         matched=list(subtitle.matches or []), not_matched=_get_not_matched(subtitle, media_type),
-        ai_translated=getattr(subtitle, 'ai_translated', False) is True, source_indexed=source_indexed,
+        ai_translated=getattr(subtitle, "ai_translated", False) is True,
+        machine_translated=is_mt, source_indexed=source_indexed,
         published_file_version=published_file_version)
 
 
@@ -643,7 +656,11 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
         # turns it off, so the new file is not turned into translations of other languages.
         from provider_hub.traits import is_skip_auto_translate_provider
 
-        if auto_translate and not is_skip_auto_translate_provider(downloaded_provider):
+        if (
+            auto_translate
+            and not is_skip_auto_translate_provider(downloaded_provider)
+            and not is_third_party_machine_translated(subtitle)
+        ):
             _trigger_auto_translation(
                 downloaded_lang=downloaded_language_code2,
                 subtitle_path=downloaded_path,

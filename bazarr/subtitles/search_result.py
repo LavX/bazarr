@@ -11,10 +11,12 @@ JSON boolean from one route and as ``"False"`` from another.
 from flask_restx import fields, marshal
 
 SEARCH_RESULT_FIELDS = {
+    "ai_translated": fields.Boolean(default=False),
     "dont_matches": fields.List(fields.String),
     "forced": fields.String(),
     "hearing_impaired": fields.String(),
     "language": fields.String(),
+    "machine_translated": fields.Boolean(default=False),
     "matches": fields.List(fields.String),
     "original_format": fields.String(),
     "orig_score": fields.Integer(),

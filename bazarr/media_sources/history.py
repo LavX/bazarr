@@ -211,6 +211,8 @@ def _source_upgrade_query():
         .exists()
     )
 
+    from subtitles.translation_origin import GENERATED_SUBTITLE_PROVIDERS
+
     max_score = sa.case(
         (items.kind == "episode", MAX_SCORES["episode"]), else_=MAX_SCORES["movie"]
     )
@@ -219,7 +221,18 @@ def _source_upgrade_query():
         history.score < sa.func.coalesce(history.score_out_of, max_score) - 3,
     ]
     if _ai_translated_subtitles_are_upgrade_candidates():
-        low_score.append(history.ai_translated == 1)
+        low_score.append(
+            sa.and_(
+                history.action != 6,
+                sa.or_(
+                    history.provider.is_(None),
+                    sa.func.lower(history.provider).notin_(
+                        GENERATED_SUBTITLE_PROVIDERS
+                    ),
+                ),
+                sa.or_(history.ai_translated == 1, history.machine_translated == 1),
+            )
+        )
 
     return (
         automatic_items(
@@ -417,16 +430,44 @@ def history_log_source(
     target=None,
 ):
     """Record what happened to a source item. ``result`` is a ``ProcessSubtitlesResult``."""
+    from subtitles.translation_origin import (
+        is_third_party_ai_translated_row,
+        is_third_party_machine_translated_row,
+    )
+
     provider = fake_provider or result.provider
     score = fake_score or result.score
+    is_provider_action = action in (1, 2, 3)
     ai_translated = (
-        (1 if getattr(result, "ai_translated", False) is True else 0)
-        if action in (1, 2, 3)
+        (
+            1
+            if is_third_party_ai_translated_row(
+                action=action,
+                provider=provider,
+                ai_translated=getattr(result, "ai_translated", False),
+                machine_translated=getattr(result, "machine_translated", False),
+            )
+            else 0
+        )
+        if is_provider_action
+        else None
+    )
+    machine_translated = (
+        (
+            1
+            if is_third_party_machine_translated_row(
+                action=action,
+                provider=provider,
+                machine_translated=getattr(result, "machine_translated", False),
+            )
+            else 0
+        )
+        if is_provider_action
         else None
     )
     version = getattr(result, "published_file_version", None)
     published_file_version = (
-        list(version) if action in (1, 2, 3) and isinstance(version, tuple) else None
+        list(version) if is_provider_action and isinstance(version, tuple) else None
     )
     full = MAX_SCORES["episode" if context.kind == "episode" else "movie"]
     item, source = _owners(context, target, lock=target is not None)
@@ -442,9 +483,14 @@ def history_log_source(
         language=result.language_code,
         provider=provider,
         ai_translated=ai_translated,
+        machine_translated=machine_translated,
         score=score,
         score_out_of=full
-        if score or (score == 0 and (ai_translated == 1 or action == 6))
+        if score
+        or (
+            score == 0
+            and (ai_translated == 1 or machine_translated == 1 or action == 6)
+        )
         else None,
         subs_id=str(result.subs_id) if result.subs_id is not None else None,
         subtitles_path=result.subs_path,

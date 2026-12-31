@@ -365,7 +365,32 @@ def sports_modification_guard(
 def sports_history(
     session, context, result, action=2, upgraded_from_id=None, artifact=None
 ):
+    from subtitles.translation_origin import (
+        is_third_party_ai_translated_row,
+        is_third_party_machine_translated_row,
+    )
+
     validate_context(context, session)
+    is_provider_action = action in (1, 2, 3)
+    ai_translated = (
+        is_third_party_ai_translated_row(
+            action=action,
+            provider=result.provider,
+            ai_translated=getattr(result, "ai_translated", False),
+            machine_translated=getattr(result, "machine_translated", False),
+        )
+        if is_provider_action
+        else None
+    )
+    machine_translated = (
+        is_third_party_machine_translated_row(
+            action=action,
+            provider=result.provider,
+            machine_translated=getattr(result, "machine_translated", False),
+        )
+        if is_provider_action
+        else None
+    )
     row = TableHistorySports(
         event_id=context.event_id,
         league_id=context.league_id,
@@ -376,9 +401,8 @@ def sports_history(
         video_path=result.path,
         language=result.language_code,
         provider=result.provider,
-        ai_translated=(getattr(result, "ai_translated", False) is True)
-        if action in (1, 2, 3)
-        else None,
+        ai_translated=ai_translated,
+        machine_translated=machine_translated,
         score=result.score,
         score_out_of=MAX_SCORES["movie"],
         subs_id=result.subs_id,
@@ -768,6 +792,8 @@ def save_sports_subtitle(
                 subtitle_source_version(context.mapped_path)
             ),
         )
+        from subtitles.translation_origin import is_third_party_machine_translated
+
         trigger_saved(
             profile_operation,
             saved[0].storage_path,
@@ -775,6 +801,7 @@ def save_sports_subtitle(
             result.score * 100 / MAX_SCORES["movie"],
             subtitle.language.forced,
             cancel,
+            allow_auto_translate=not is_third_party_machine_translated(subtitle),
         )
     except Exception:
         state["failed_phase"] = "profile processing"

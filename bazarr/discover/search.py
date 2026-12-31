@@ -746,6 +746,11 @@ def _result(
         "-".join(str(part) for part in (language.country, language.script) if part)
         or None
     )
+    from subtitles.translation_origin import (
+        is_third_party_ai_translated,
+        is_third_party_machine_translated,
+    )
+
     return {
         "id": result_id,
         "search_id": search_id,
@@ -754,6 +759,8 @@ def _result(
         "language_variant": variant,
         "release": getattr(sub, "release_info", None) or None,
         "uploader": getattr(sub, "uploader", None),
+        "ai_translated": is_third_party_ai_translated(sub),
+        "machine_translated": is_third_party_machine_translated(sub),
         "scope": "forced"
         if forced is True
         else "full"

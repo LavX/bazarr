@@ -667,6 +667,7 @@ class TableHistory(Base):
     language = mapped_column(Text)
     provider = mapped_column(Text)
     ai_translated = mapped_column(Boolean, nullable=True)
+    machine_translated = mapped_column(Boolean, nullable=True)
     score = mapped_column(Integer)
     score_out_of = mapped_column(Integer, nullable=True)
     # Indexed via the composite ix_history_instance_upstream_* above (matching
@@ -715,6 +716,7 @@ class TableHistoryMovie(Base):
     language = mapped_column(Text)
     provider = mapped_column(Text)
     ai_translated = mapped_column(Boolean, nullable=True)
+    machine_translated = mapped_column(Boolean, nullable=True)
     # Indexed via the composite ix_history_movie_instance_upstream above.
     radarrId = mapped_column(Integer)
     score = mapped_column(Integer)
@@ -1201,6 +1203,7 @@ class TableHistorySports(Base):
     language = mapped_column(Text)
     provider = mapped_column(Text)
     ai_translated = mapped_column(Boolean, nullable=True)
+    machine_translated = mapped_column(Boolean, nullable=True)
     subs_id = mapped_column(Text)
     timestamp = mapped_column(DateTime, default=datetime.now)
     action = mapped_column(Integer)
@@ -1609,6 +1612,10 @@ class TableSourceHistory(Base):
         CheckConstraint(
             "ai_translated IN (0, 1)", name="ck_table_source_history_ai_translated"
         ),
+        CheckConstraint(
+            "machine_translated IN (0, 1)",
+            name="ck_table_source_history_machine_translated",
+        ),
         Index(
             "ix_table_source_history_video_path_language_timestamp",
             "video_path",
@@ -1643,6 +1650,7 @@ class TableSourceHistory(Base):
     language = mapped_column(Text)
     provider = mapped_column(Text)
     ai_translated = mapped_column(Integer)
+    machine_translated = mapped_column(Integer)
     score = mapped_column(Integer)
     score_out_of = mapped_column(Integer)
     subs_id = mapped_column(Text)

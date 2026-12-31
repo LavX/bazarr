@@ -750,10 +750,24 @@ def get_upgradable_episode_subtitles(history_id_list=None):
                                       (TableHistory.timestamp > minimum_timestamp),
                                       ~newer_embedded_source(TableHistory),
                                       ]
+    from .translation_origin import GENERATED_SUBTITLE_PROVIDERS
+
     episode_score_conditions = [and_(TableHistory.score.is_(None), TableHistory.action == 6),
                                 (TableHistory.score < TableHistory.score_out_of - 3)]
     if _ai_translated_subtitles_are_upgrade_candidates():
-        episode_score_conditions.append(TableHistory.ai_translated.is_(True))
+        episode_score_conditions.append(
+            and_(
+                TableHistory.action != 6,
+                or_(
+                    TableHistory.provider.is_(None),
+                    func.lower(TableHistory.provider).notin_(GENERATED_SUBTITLE_PROVIDERS),
+                ),
+                or_(
+                    TableHistory.ai_translated.is_(True),
+                    TableHistory.machine_translated.is_(True),
+                ),
+            )
+        )
     upgradable_episodes_conditions.append(or_(*episode_score_conditions))
     upgradable_episodes_conditions += get_exclusion_clause('series')
     subtitles_to_upgrade = database.execute(
@@ -855,10 +869,24 @@ def get_upgradable_movies_subtitles(history_id_list=None):
                                     (TableHistoryMovie.timestamp > minimum_timestamp),
                                     ~newer_embedded_source(TableHistoryMovie),
                                     ]
+    from .translation_origin import GENERATED_SUBTITLE_PROVIDERS
+
     movie_score_conditions = [and_(TableHistoryMovie.score.is_(None), TableHistoryMovie.action == 6),
                               (TableHistoryMovie.score < TableHistoryMovie.score_out_of - 3)]
     if _ai_translated_subtitles_are_upgrade_candidates():
-        movie_score_conditions.append(TableHistoryMovie.ai_translated.is_(True))
+        movie_score_conditions.append(
+            and_(
+                TableHistoryMovie.action != 6,
+                or_(
+                    TableHistoryMovie.provider.is_(None),
+                    func.lower(TableHistoryMovie.provider).notin_(GENERATED_SUBTITLE_PROVIDERS),
+                ),
+                or_(
+                    TableHistoryMovie.ai_translated.is_(True),
+                    TableHistoryMovie.machine_translated.is_(True),
+                ),
+            )
+        )
     upgradable_movies_conditions.append(or_(*movie_score_conditions))
     upgradable_movies_conditions += get_exclusion_clause('movie')
     subtitles_to_upgrade = database.execute(

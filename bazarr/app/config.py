@@ -104,6 +104,25 @@ def migrate_upgrade_subtitle_toggles(settings, existing_config) -> bool:
     return True
 
 
+def migrate_block_provider_machine_translated_default(
+    settings, existing_config
+) -> bool:
+    """Default existing installs to blocking provider MT unless OS.com MT was enabled.
+
+    Fresh installs default to True via validator defaults. Existing configs also
+    default to True unless ``opensubtitlescom.include_machine_translated`` was
+    explicitly enabled before the host gate existed.
+    """
+    if not existing_config:
+        return False
+    if settings.get("general.block_provider_machine_translated") is not None:
+        return False
+    if settings.get("opensubtitlescom.include_machine_translated") is True:
+        settings["general.block_provider_machine_translated"] = False
+        return True
+    return False
+
+
 # Discover's search deadline. The default rose from 20 to 40 seconds, but every install
 # that ran before that has the old default saved, because startup writes every default
 # into config.yaml.
@@ -555,6 +574,12 @@ validators = [
         is_type_of=int,
         gte=0,
         lte=100,
+    ),
+    Validator(
+        "general.block_provider_machine_translated",
+        must_exist=True,
+        default=True,
+        is_type_of=bool,
     ),
     Validator(
         "general.use_provider_priority", must_exist=True, default=True, is_type_of=bool
@@ -1931,6 +1956,7 @@ settings.validators.register(*validators)
 
 if os.path.getsize(config_yaml_file) > 0:
     migrate_upgrade_subtitle_toggles(settings, existing_config=True)
+    migrate_block_provider_machine_translated_default(settings, existing_config=True)
     migrate_search_timeout_default(settings)
     # Before the validation loop below, which would reset a stored score above 100 to the default instead.
     clamp_translated_subtitle_score(settings)
@@ -4822,6 +4848,7 @@ def _save_settings(
         if key in (
             "settings-general-provider_score_modifiers",
             "settings-general-ai_translated_score_penalty",
+            "settings-general-block_provider_machine_translated",
         ):
             # A cached compat envelope carries the projected scores in it, so
             # an edited modifier would leave external clients on the old

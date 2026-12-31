@@ -31,6 +31,7 @@ REMOVAL_KEYS = "2a7e4c8f109b"
 PUBLISHED_FILE_VERSION = "81f9c46a2b73"
 WHISPER_FALLBACK = "d8f1b3c4e509"
 ORIGINAL_TITLES = "b8e3f1a4c920"
+MACHINE_TRANSLATED = "c9d4e8a2f153"
 
 
 def _migration(revision=REVISION):
@@ -177,6 +178,7 @@ def test_the_migration_builds_what_the_models_build(backend, tmp_path):
         _run(migrated_engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(migrated_engine, _migration(WHISPER_FALLBACK).upgrade)
         _run(migrated_engine, _migration(ORIGINAL_TITLES).upgrade)
+        _run(migrated_engine, _migration(MACHINE_TRANSLATED).upgrade)
         built, migrated = _shape(model_engine), _shape(migrated_engine)
         for name in SOURCE_TABLES:
             for part in ("columns", "indexes", "foreign_keys", "checks", "primary"):
@@ -200,7 +202,9 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(engine, _migration(WHISPER_FALLBACK).upgrade)
         _run(engine, _migration(ORIGINAL_TITLES).upgrade)
+        _run(engine, _migration(MACHINE_TRANSLATED).upgrade)
         assert _shape(engine) == before
+        _run(engine, _migration(MACHINE_TRANSLATED).downgrade)
         _run(engine, _migration(ORIGINAL_TITLES).downgrade)
         assert "original_title" not in _shape(engine)["table_source_items"]["columns"]
         assert (
@@ -211,6 +215,7 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
             "alternative_titles" not in _shape(engine)["table_source_groups"]["columns"]
         )
         _run(engine, _migration(WHISPER_FALLBACK).downgrade)
+        _run(engine, _migration(MACHINE_TRANSLATED).downgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).downgrade)
         _run(engine, _migration(REMOVAL_KEYS).downgrade)
         _run(engine, _migration(POSTERS).downgrade)
@@ -227,6 +232,7 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
         _run(engine, _migration(WHISPER_FALLBACK).upgrade)
         _run(engine, _migration(ORIGINAL_TITLES).upgrade)
+        _run(engine, _migration(MACHINE_TRANSLATED).upgrade)
         assert _shape(engine) == before
     finally:
         cleanup()
@@ -352,6 +358,7 @@ def test_history_file_version_keeps_legacy_rows_unproven_and_round_trips_exactly
             )
 
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
+        _run(engine, _migration(MACHINE_TRANSLATED).upgrade)
         current = db.TableSourceHistory.__table__
         version = [
             int(BIG),
@@ -371,7 +378,7 @@ def test_history_file_version_keeps_legacy_rows_unproven_and_round_trips_exactly
                 {
                     key: value
                     for key, value in row.items()
-                    if key != "published_file_version"
+                    if key not in {"published_file_version", "machine_translated"}
                 }
                 for row in rows
             ] == before
@@ -420,6 +427,7 @@ def test_history_file_version_keeps_legacy_rows_unproven_and_round_trips_exactly
                 sa.delete(current).where(current.c.id.in_((published_id, unproven_id)))
             )
 
+        _run(engine, _migration(MACHINE_TRANSLATED).downgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).downgrade)
         with engine.connect() as connection:
             assert (
@@ -613,6 +621,7 @@ REQUIRED_COLUMNS = {
         "language",
         "provider",
         "ai_translated",
+        "machine_translated",
         "score",
         "score_out_of",
         "subs_id",

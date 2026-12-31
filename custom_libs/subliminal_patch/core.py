@@ -817,9 +817,34 @@ def bump_provider_generation(name):
 
 
 class SZProviderPool(ProviderPool):
+    block_machine_translated = staticmethod(lambda: False)
+    generated_providers = frozenset({"whisperai", "autotranslate"})
+
     @staticmethod
     def _dedupe_provider_names(providers):
         return list(dict.fromkeys(providers or []))
+
+    def _should_block_machine_translated(self, subtitle):
+        """Drop third-party provider machine translations when host blocking is on.
+
+        User-owned generators/translators (whisperai, autotranslate) are always
+        exempt so blocking third-party MT never affects Bazarr+ Translation.
+        """
+        if self.block_machine_translated is None:
+            return False
+        try:
+            if self.block_machine_translated() is not True:
+                return False
+        except Exception:
+            logger.exception("Machine-translated subtitle block hook failed")
+            return False
+        provider_name = getattr(subtitle, "provider_name", None)
+        normalized = (
+            provider_name.strip().lower() if isinstance(provider_name, str) else ""
+        )
+        if normalized in (self.generated_providers or ()):
+            return False
+        return getattr(subtitle, "machine_translated", False) is True
 
     def __init__(self, providers=None, provider_configs=None, blacklist=None, ban_list=None, throttle_callback=None,
                  pre_download_hook=None, post_download_hook=None, language_hook=None, language_equals=None,
@@ -1681,6 +1706,12 @@ class SZProviderPool(ProviderPool):
                     logger.warning('Provider %s returned invalid subtitle object (type: %s): %r',
                                    name, type(subtitle).__name__, subtitle)
                     continue
+                if not exhaustive and self._should_block_machine_translated(subtitle):
+                    logger.debug(
+                        '%r: Dropping third-party machine-translated subtitle in automatic search',
+                        subtitle,
+                    )
+                    continue
                 valid_subtitles.append(subtitle)
             
             if not valid_subtitles:
@@ -2050,8 +2081,11 @@ class SZProviderPool(ProviderPool):
         max_score = MAX_SCORES['episode' if is_episode else 'movie']
 
         rejected_wrong_episode = []
+        filtered_subtitles = [
+            s for s in subtitles if not self._should_block_machine_translated(s)
+        ]
         scored_subtitles = self._score_subtitles(
-            subtitles,
+            filtered_subtitles,
             video,
             languages,
             hearing_impaired,
@@ -2230,7 +2264,12 @@ class SZProviderPool(ProviderPool):
         if 'whisperai' not in self.providers:
             return []
 
-        whisper_subtitles = [s for s in subtitles if s.provider_name == 'whisperai']
+        whisper_subtitles = [
+            s
+            for s in subtitles
+            if s.provider_name == 'whisperai'
+            and not self._should_block_machine_translated(s)
+        ]
         for subtitle, score, _score_without_hash, matches, orig_matches in self._score_subtitles(
                 whisper_subtitles, video, languages, hearing_impaired):
             if _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
