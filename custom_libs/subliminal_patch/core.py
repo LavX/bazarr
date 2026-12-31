@@ -29,6 +29,7 @@ from guessit.jsonutils import GuessitEncoder
 from subliminal import refiner_manager
 from concurrent.futures import as_completed
 
+from .episode_gate import episode_mismatch_reason
 from .extensions import provider_registry
 from .exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, MustGetBlacklisted,
                          SearchLimitReached, SubtitleCandidateRejected, TooManyRequests)
@@ -1687,6 +1688,14 @@ class SZProviderPool(ProviderPool):
 
             # Check which requested languages are satisfied by this provider's results
             for subtitle in valid_subtitles:
+                mismatch_reason = episode_mismatch_reason(subtitle, video)
+                if mismatch_reason:
+                    logger.debug(
+                        "%r: Skipping wrong-episode candidate before scoring (%s)",
+                        subtitle,
+                        mismatch_reason,
+                    )
+                    continue
                 try:
                     matches = subtitle.get_matches(video)
                 except AttributeError:
@@ -1943,7 +1952,7 @@ class SZProviderPool(ProviderPool):
         return result
 
     @classmethod
-    def _score_subtitles(cls, subtitles, video, languages, hearing_impaired):
+    def _score_subtitles(cls, subtitles, video, languages, hearing_impaired, *, rejected_sink=None):
         """(subtitle, score, score_without_hash, matches, orig_matches) tuples, best first."""
         use_hearing_impaired = hearing_impaired in ("prefer", "force HI")
         unsorted_subtitles = []
@@ -1952,6 +1961,17 @@ class SZProviderPool(ProviderPool):
             # get the matches
             if not _subtitle_matches_requested_languages(s, languages):
                 logger.debug("%r: Skipping, language not searched for", s)
+                continue
+
+            mismatch_reason = episode_mismatch_reason(s, video)
+            if mismatch_reason:
+                logger.debug(
+                    "%r: Skipping wrong-episode candidate before scoring (%s)",
+                    s,
+                    mismatch_reason,
+                )
+                if rejected_sink is not None:
+                    rejected_sink.append((s, mismatch_reason))
                 continue
 
             try:
@@ -2029,7 +2049,14 @@ class SZProviderPool(ProviderPool):
         is_episode = isinstance(video, Episode)
         max_score = MAX_SCORES['episode' if is_episode else 'movie']
 
-        scored_subtitles = self._score_subtitles(subtitles, video, languages, hearing_impaired)
+        rejected_wrong_episode = []
+        scored_subtitles = self._score_subtitles(
+            subtitles,
+            video,
+            languages,
+            hearing_impaired,
+            rejected_sink=rejected_wrong_episode,
+        )
 
         # download best subtitles, falling back on the next on error
         downloaded_subtitles = []
@@ -2173,6 +2200,16 @@ class SZProviderPool(ProviderPool):
                     # what this subtitle would score under other circumstances
                     # cannot tell that from the pre-score matches.
                     'scored_matches': sorted(matches or ()),
+                })
+            for subtitle, _reason in rejected_wrong_episode:
+                candidate_sink.append({
+                    'provider_name': subtitle.provider_name,
+                    'release_info': getattr(subtitle, 'release_info', None),
+                    'score': 0,
+                    'downloaded': False,
+                    'matches': [],
+                    'scored_matches': [],
+                    'rejected_reason': 'wrong_episode',
                 })
 
         return downloaded_subtitles
