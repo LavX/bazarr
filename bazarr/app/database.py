@@ -862,6 +862,51 @@ class TableSubsyncEngineFailure(Base):
     updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
+class TableSubtitleTrash(Base):
+    """Archived subtitle sidecar moved into Trash on delete or upgrade replacement.
+
+    Allows restoring a deleted or superseded sidecar back to its authorized
+    library path until it expires or is manually purged.
+    """
+
+    __tablename__ = "table_subtitle_trash"
+    __table_args__ = (
+        Index(
+            "ix_subtitle_trash_active_expires",
+            "purged_at",
+            "restored_at",
+            "expires_at",
+        ),
+        Index(
+            "ix_subtitle_trash_owner",
+            "media_type",
+            "deleted_at",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trash_filename = mapped_column(Text, nullable=False, unique=True)
+    original_path = mapped_column(Text, nullable=False)
+    media_path = mapped_column(Text, nullable=False)
+    media_type = mapped_column(Text, nullable=False)
+    arr_instance_id = mapped_column(Integer, nullable=True)
+    sonarr_series_id = mapped_column(Integer, nullable=True)
+    sonarr_episode_id = mapped_column(Integer, nullable=True)
+    radarr_id = mapped_column(Integer, nullable=True)
+    sports_event_id = mapped_column(Integer, nullable=True)
+    source_item_id = mapped_column(Integer, nullable=True)
+    language = mapped_column(Text, nullable=False)
+    forced = mapped_column(Boolean, nullable=False, default=False)
+    hi = mapped_column(Boolean, nullable=False, default=False)
+    action_type = mapped_column(Text, nullable=False)
+    size_bytes = mapped_column(Integer, nullable=False)
+    sha256 = mapped_column(Text, nullable=False)
+    deleted_at = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = mapped_column(DateTime, nullable=False)
+    restored_at = mapped_column(DateTime, nullable=True)
+    purged_at = mapped_column(DateTime, nullable=True)
+
+
 class TableReleaseTypeMismatch(Base):
     """One recorded release-type mismatch: the item's own release type had no
     acceptable subtitle while another release type did.

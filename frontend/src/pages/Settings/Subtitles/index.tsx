@@ -844,6 +844,51 @@ const SettingsSubtitlesView: FunctionComponent = () => {
           </Table>
         </CollapseBox>
       </Section>
+      <Section header="Subtitle Trash">
+        <Check
+          label="Move Deleted and Replaced Subtitles to Trash"
+          settingKey="settings-general-subtitle_trash_enabled"
+        ></Check>
+        <Message>
+          Keep deleted and upgrade-replaced subtitle sidecars in a restorable
+          Trash folder instead of removing them permanently. View or restore
+          archived files in <Link to="/history/trash">History / Trash</Link>.
+        </Message>
+        <CollapseBox
+          indent
+          settingKey="settings-general-subtitle_trash_enabled"
+        >
+          <Text
+            label="Trash Directory"
+            placeholder="Default: {config}/trash/subtitles"
+            settingKey="settings-general-subtitle_trash_dir"
+          ></Text>
+          <Message>
+            Leave empty to store trashed subtitles inside the Bazarr+ config
+            folder.
+          </Message>
+          <Number
+            label="Retention Window (Days)"
+            min={1}
+            max={365}
+            settingKey="settings-general-subtitle_trash_retention_days"
+          ></Number>
+          <Message>
+            Trashed subtitles older than this many days are purged automatically
+            by the daily cleanup task.
+          </Message>
+          <Number
+            label="Maximum Trash Size (MiB)"
+            min={10}
+            max={10240}
+            settingKey="settings-general-subtitle_trash_max_size_mb"
+          ></Number>
+          <Message>
+            When total Trash usage exceeds this limit, the oldest entries are
+            evicted first.
+          </Message>
+        </CollapseBox>
+      </Section>
       <Section header="Translating">
         <Message>
           Translator configuration has moved to its own page.{" "}

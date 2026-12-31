@@ -64,6 +64,7 @@ const Episodes = lazyRoute(() => import("@/pages/Episodes"));
 const MoviesHistoryView = lazyRoute(() => import("@/pages/History/Movies"));
 const SeriesHistoryView = lazyRoute(() => import("@/pages/History/Series"));
 const SportsHistoryView = lazyRoute(() => import("@/pages/History/Sports"));
+const SubtitleTrashView = lazyRoute(() => import("@/pages/History/Trash"));
 const MovieView = lazyRoute(() => import("@/pages/Movies"));
 const MovieDetailView = lazyRoute(() => import("@/pages/Movies/Details"));
 const PluginHubView = lazyRoute(() => import("@/pages/PluginHub"));
@@ -293,6 +294,10 @@ const STATIC_ROUTES: CustomRouteObject[] = [
           {
             path: "movies",
             element: <MoviesHistoryRoute />,
+          },
+          {
+            path: "trash",
+            element: <SubtitleTrashView />,
           },
           {
             path: "stats",
@@ -689,6 +694,11 @@ export function useRoutes(): CustomRouteObject[] {
                 name: "Movies",
                 hidden: !movieActivity,
                 element: <MoviesHistoryRoute />,
+              },
+              {
+                path: "trash",
+                name: "Trash",
+                element: <SubtitleTrashView />,
               },
               {
                 // Statistics lived here through 2.6, so old bookmarks point at it.

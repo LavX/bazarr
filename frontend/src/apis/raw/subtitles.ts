@@ -92,6 +92,58 @@ export interface BatchOptions {
   engineId?: number;
 }
 
+export interface SubtitleTrashEntry {
+  id: number;
+  original_path: string;
+  filename: string;
+  media_path: string;
+  media_type:
+    | "series"
+    | "movie"
+    | "sports"
+    | "source_series"
+    | "source_movie"
+    | "source_sports";
+  arr_instance_id: number | null;
+  sonarr_series_id: number | null;
+  sonarr_episode_id: number | null;
+  radarr_id: number | null;
+  sports_event_id: number | null;
+  source_item_id: number | null;
+  language: string;
+  forced: boolean;
+  hi: boolean;
+  action_type:
+    | "manual_delete"
+    | "blacklist_delete"
+    | "upgrade_replace"
+    | "undo_replace"
+    | "cleanup";
+  size_bytes: number;
+  deleted_at: string | null;
+  expires_at: string | null;
+}
+
+export interface SubtitleTrashPage {
+  data: SubtitleTrashEntry[];
+  total: number;
+  total_size_bytes: number;
+}
+
+export interface SubtitleTrashRestoreResult {
+  restored: boolean;
+  id: number;
+  path: string;
+  original_path: string;
+  media_type: string;
+  language: string;
+}
+
+export interface SubtitleTrashPurgeResult {
+  purged: number;
+  freed_bytes: number;
+}
+
 /* eslint-disable camelcase -- backend API contract */
 interface BatchPayload {
   max_offset_seconds?: number;
@@ -593,6 +645,50 @@ class SubtitlesApi extends BaseApi {
       "/contents",
       {
         subtitlePath,
+      },
+    );
+    return response.data;
+  }
+
+  async listTrash(params?: {
+    start?: number;
+    length?: number;
+    media_type?: string;
+    action_type?: string;
+    search?: string;
+  }): Promise<SubtitleTrashPage> {
+    return this.get<SubtitleTrashPage>("/trash", params);
+  }
+
+  async restoreTrash(
+    trashId: number,
+    overwrite = false,
+  ): Promise<SubtitleTrashRestoreResult> {
+    const response = await this.postRaw<SubtitleTrashRestoreResult>(
+      `/trash/${trashId}/restore`,
+      { overwrite },
+    );
+    return response.data;
+  }
+
+  async deleteTrash(
+    trashId: number,
+  ): Promise<{ deleted: boolean; id: number; freed_bytes: number }> {
+    const response = await this.delete<{
+      deleted: boolean;
+      id: number;
+      freed_bytes: number;
+    }>(`/trash/${trashId}`);
+    return response.data;
+  }
+
+  async purgeTrash(
+    mode: "expired" | "all" = "expired",
+  ): Promise<SubtitleTrashPurgeResult> {
+    const response = await this.postRaw<SubtitleTrashPurgeResult>(
+      "/trash/purge",
+      {
+        mode,
       },
     );
     return response.data;

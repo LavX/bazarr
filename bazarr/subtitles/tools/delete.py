@@ -34,6 +34,7 @@ def _delete_subtitle_file(
     revalidate=None,
     after_delete=None,
     ownership_index=None,
+    trash_meta=None,
 ):
     with subtitle_write_locks(media_path, subtitle_path):
         # Under the directory locks, which is where a caller's ownership check
@@ -44,9 +45,18 @@ def _delete_subtitle_file(
         if revalidate is not None:
             revalidate()
         state = subtitle_write_lock(media_path, os.path.dirname(subtitle_path))
+        trash_id = None
+        if trash_meta is not None:
+            from subtitles.tools.trash import archive_subtitle_to_trash
+
+            trash_id = archive_subtitle_to_trash(subtitle_path, **trash_meta)
         try:
             os.remove(subtitle_path)
         except OSError as exc:
+            if trash_id is not None:
+                from subtitles.tools.trash import discard_archived_entry
+
+                discard_archived_entry(trash_id)
             if isinstance(exc, FileNotFoundError):
                 state.changed(subtitle_path)
             logging.exception("BAZARR cannot delete subtitles file: %s", subtitle_path)
@@ -181,6 +191,17 @@ def delete_subtitles(
             publication_callback(media_type, media_path, "delete", arr_instance_id),
             revalidate=revalidate,
             after_delete=after_delete,
+            trash_meta={
+                "media_path": prr(media_path),
+                "original_path": prr(subtitles_path),
+                "media_type": "sports",
+                "language": language_log,
+                "forced": forced in [True, "true", "True"],
+                "hi": hi in [True, "true", "True"],
+                "action_type": "blacklist_delete" if after_delete else "manual_delete",
+                "arr_instance_id": arr_instance_id,
+                "sports_event_id": sports_event_id,
+            },
         )
         if not removed:
             store_subtitles_sports(sports_event_id, arr_instance_id)
@@ -212,6 +233,18 @@ def delete_subtitles(
             publication_callback(media_type, media_path, "delete", arr_instance_id),
             revalidate=revalidate,
             after_delete=after_delete,
+            trash_meta={
+                "media_path": prr(media_path),
+                "original_path": prr(subtitles_path),
+                "media_type": "series",
+                "language": language_log,
+                "forced": forced in [True, "true", "True"],
+                "hi": hi in [True, "true", "True"],
+                "action_type": "blacklist_delete" if after_delete else "manual_delete",
+                "arr_instance_id": arr_instance_id,
+                "sonarr_series_id": sonarr_series_id,
+                "sonarr_episode_id": sonarr_episode_id,
+            },
         )
         store_subtitles(prr(media_path), media_path, arr_instance_id=arr_instance_id)
         if not removed:
@@ -250,6 +283,17 @@ def delete_subtitles(
             publication_callback(media_type, media_path, "delete", arr_instance_id),
             revalidate=revalidate,
             after_delete=after_delete,
+            trash_meta={
+                "media_path": prr(media_path),
+                "original_path": prr(subtitles_path),
+                "media_type": "movie",
+                "language": language_log,
+                "forced": forced in [True, "true", "True"],
+                "hi": hi in [True, "true", "True"],
+                "action_type": "blacklist_delete" if after_delete else "manual_delete",
+                "arr_instance_id": arr_instance_id,
+                "radarr_id": radarr_id,
+            },
         )
         store_subtitles_movie(
             prr(media_path), media_path, arr_instance_id=arr_instance_id
@@ -354,14 +398,39 @@ def _delete_source_subtitle(
                         "The subtitle changed before it could be deleted.", 409
                     )
 
+                source_trash_media_type = (
+                    "source_sports"
+                    if current is not None and current.kind == "sports_event"
+                    else f"source_{current.media_type}"
+                    if current is not None
+                    else "source_movie"
+                )
                 removed = _delete_subtitle_file(
-                    current.path,
+                    current.path if current is not None else source.path,
                     subtitle_path,
                     publication_callback(
                         current.publication_type, current.path, "delete", source=current
                     ),
                     revalidate=revalidate,
                     ownership_index=ownership_index,
+                    trash_meta={
+                        "media_path": current.path
+                        if current is not None
+                        else source.path,
+                        "original_path": subtitle_path,
+                        "media_type": source_trash_media_type,
+                        "language": language_code,
+                        "forced": ":forced" in language_code,
+                        "hi": ":hi" in language_code,
+                        "action_type": (
+                            "blacklist_delete"
+                            if blacklist is not None
+                            else "manual_delete"
+                        ),
+                        "source_item_id": current.item_id
+                        if current is not None
+                        else source.item_id,
+                    },
                 )
                 if removed:
                     result = ProcessSubtitlesResult(
