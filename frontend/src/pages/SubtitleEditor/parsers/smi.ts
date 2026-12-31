@@ -1,4 +1,5 @@
 import type { ParseResult } from "@/pages/SubtitleEditor/types";
+import { createSamiParserHtml } from "@/utilities/trustedTypes";
 import type { SubtitleParser } from "./index";
 import { cueId } from "./uuid";
 
@@ -10,7 +11,10 @@ function stripHtml(html: string): string {
   // parser cannot be tricked. The result is only used for display text
   // and character counts, never reinjected as HTML.
   const withBreaks = html.replace(/<br\s*\/?>/gi, "\n");
-  const doc = new DOMParser().parseFromString(withBreaks, "text/html");
+  const doc = new DOMParser().parseFromString(
+    createSamiParserHtml(withBreaks),
+    "text/html",
+  );
   return (doc.body.textContent ?? "").replace(/\u00a0/g, " ").trim();
 }
 

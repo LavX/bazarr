@@ -1,5 +1,3 @@
-import { renderSubtitleHtml } from "@/utilities/subtitleText";
-export { renderSubtitleHtml } from "@/utilities/subtitleText";
 import {
   type CSSProperties,
   forwardRef,
@@ -20,6 +18,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import Hls, { type ErrorData } from "hls.js";
+import SubtitleCueText from "@/components/SubtitleCueText";
 import { Environment } from "@/utilities/env";
 import { appendArrInstanceParam } from "./editorScope";
 
@@ -1720,10 +1719,9 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
                     }
                   : subtitleOverlayStyle
               }
-              dangerouslySetInnerHTML={{
-                __html: renderSubtitleHtml(currentSubtitleText),
-              }}
-            />
+            >
+              <SubtitleCueText text={currentSubtitleText} />
+            </div>
           )}
         </div>
 

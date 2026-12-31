@@ -1,15 +1,13 @@
 import React from "react";
-import { act } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import SubtitleCueText from "@/components/SubtitleCueText";
 import {
   findActiveCueIndex,
   getActiveCueText,
 } from "@/pages/SubtitleEditor/EditorPage";
-import {
-  formatTime,
-  renderSubtitleHtml,
-} from "@/pages/SubtitleEditor/VideoPreview";
+import { formatTime } from "@/pages/SubtitleEditor/VideoPreview";
 import WaveformTimeline, {
   cueColor,
   formatMs,
@@ -143,76 +141,65 @@ describe("formatTime", () => {
 });
 
 // ---------------------------------------------------------------------------
-// VideoPreview: renderSubtitleHtml
+// VideoPreview: SubtitleCueText safe React rendering (no dangerouslySetInnerHTML)
 // ---------------------------------------------------------------------------
-describe("renderSubtitleHtml", () => {
-  it("returns empty string for empty input", () => {
-    expect(renderSubtitleHtml("")).toBe("");
-  });
-
-  it("passes through plain text unchanged", () => {
-    expect(renderSubtitleHtml("Hello world")).toBe("Hello world");
-  });
-
-  it("converts newlines to <br>", () => {
-    expect(renderSubtitleHtml("Line one\nLine two")).toBe(
-      "Line one<br>Line two",
+describe("VideoPreview subtitle cue rendering", () => {
+  it("renders empty text cleanly", () => {
+    const { container } = render(
+      React.createElement(SubtitleCueText, { text: "" }),
     );
+    expect(container.textContent).toBe("");
   });
 
-  it("preserves <i>, <b>, <u>, <s> tags", () => {
-    expect(renderSubtitleHtml("<i>italic</i>")).toBe("<i>italic</i>");
-    expect(renderSubtitleHtml("<b>bold</b>")).toBe("<b>bold</b>");
-    expect(renderSubtitleHtml("<u>underline</u>")).toBe("<u>underline</u>");
-    expect(renderSubtitleHtml("<s>strike</s>")).toBe("<s>strike</s>");
-  });
-
-  it("handles case-insensitive formatting tags", () => {
-    expect(renderSubtitleHtml("<I>italic</I>")).toBe("<i>italic</i>");
-    expect(renderSubtitleHtml("<B>bold</B>")).toBe("<b>bold</b>");
-  });
-
-  it("escapes other HTML tags", () => {
-    // eslint-disable-next-line testing-library/render-result-naming-convention
-    const result = renderSubtitleHtml("<script>alert('xss')</script>");
-    expect(result).not.toContain("<script>");
-    expect(result).toContain("&lt;script&gt;");
-  });
-
-  it("strips ASS override tags", () => {
-    expect(renderSubtitleHtml("{\\i1}Hello{\\i0}")).toBe("Hello");
-    expect(renderSubtitleHtml("{\\b1}Bold text{\\b0}")).toBe("Bold text");
-    expect(renderSubtitleHtml("{\\an8}Top aligned")).toBe("Top aligned");
-    expect(renderSubtitleHtml("{\\pos(320,50)}Positioned")).toBe("Positioned");
-  });
-
-  it("strips complex ASS tags with multiple overrides", () => {
-    expect(renderSubtitleHtml("{\\i1\\b1}Both{\\i0\\b0}")).toBe("Both");
-  });
-
-  it("strips font tags completely", () => {
-    expect(renderSubtitleHtml('<font color="#FF0000">Red text</font>')).toBe(
-      "Red text",
+  it("renders plain text and preserves newlines and <br> breaks", () => {
+    const { container } = render(
+      React.createElement(SubtitleCueText, {
+        text: "Line one\nLine two<br>Line three",
+      }),
     );
+    expect(container.textContent).toBe("Line one\nLine two\nLine three");
   });
 
-  it("escapes ampersands", () => {
-    expect(renderSubtitleHtml("AT&T")).toBe("AT&amp;T");
+  it("preserves <i>, <b>, <u>, <s> and case-insensitive formatting tags as React elements", () => {
+    render(
+      React.createElement(SubtitleCueText, {
+        text: "<I>italic</I> <B>bold</B> <u>underline</u> <s>strike</s>",
+      }),
+    );
+    expect(screen.getByText("italic").tagName).toBe("I");
+    expect(screen.getByText("bold").tagName).toBe("B");
+    expect(screen.getByText("underline").tagName).toBe("U");
+    expect(screen.getByText("strike").tagName).toBe("S");
   });
 
-  it("handles a complex real-world subtitle line", () => {
-    const input = '{\\an8}<i>Whispering</i>\n<font color="#FFFF00">Hey!</font>';
-    // eslint-disable-next-line testing-library/render-result-naming-convention
-    const result = renderSubtitleHtml(input);
-    expect(result).toBe("<i>Whispering</i><br>Hey!");
-    expect(result).not.toContain("{\\an8}");
-    expect(result).not.toContain("font");
+  it("strips ASS override tags and renders nested tags safely", () => {
+    render(
+      React.createElement(SubtitleCueText, {
+        text: "{\\an8}{\\pos(320,50)}<b><i>bold italic</i></b>",
+      }),
+    );
+    const italic = screen.getByText("bold italic");
+    expect(italic.tagName).toBe("I");
+    expect(italic.parentElement?.tagName).toBe("B");
   });
 
-  it("handles nested formatting tags", () => {
-    // eslint-disable-next-line testing-library/render-result-naming-convention
-    const result = renderSubtitleHtml("<b><i>bold italic</i></b>");
-    expect(result).toBe("<b><i>bold italic</i></b>");
+  it("neutralizes XSS payloads and unclosed tags without creating executable elements", () => {
+    const payload =
+      '<img src=x onerror="window.__xss=1"><script>alert("xss")</script><i>safe</i><u>unclosed';
+    const { container } = render(
+      React.createElement(SubtitleCueText, { text: payload }),
+    );
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(container.innerHTML).not.toMatch(/onerror|<script|<img/i);
+    expect(screen.getByText("safe").tagName).toBe("I");
+    expect(screen.getByText("unclosed").tagName).toBe("U");
+  });
+
+  it("preserves ampersands and comparison operators as text", () => {
+    const { container } = render(
+      React.createElement(SubtitleCueText, { text: "AT&T and x < y" }),
+    );
+    expect(container.textContent).toBe("AT&T and x < y");
   });
 });
 

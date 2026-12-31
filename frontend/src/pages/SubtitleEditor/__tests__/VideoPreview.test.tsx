@@ -2320,4 +2320,18 @@ describe("media errors", () => {
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(view.video.currentTime).toBe(0);
   });
+
+  it("renders subtitle overlay safely via React nodes without executing malicious payloads", async () => {
+    const payload =
+      '<img src=x onerror="window.__xss=1"><script>alert("xss")</script><i>safe</i> <b>bold</b> <u>unclosed';
+    const view = await mounted();
+    view.rerender(
+      <VideoPreview {...BASE_PROPS} currentSubtitleText={payload} />,
+    );
+    expect(screen.queryByRole("img", { name: "" })).toBeNull();
+    expect(view.container.innerHTML).not.toMatch(/onerror|<script|<img/i);
+    expect(screen.getByText("safe").tagName).toBe("I");
+    expect(screen.getByText("bold").tagName).toBe("B");
+    expect(screen.getByText("unclosed").tagName).toBe("U");
+  });
 });

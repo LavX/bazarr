@@ -439,6 +439,10 @@ def create_app():
     def _db_connect():
         database.begin()
 
+    @app.after_request
+    def _apply_trusted_types_csp(response):
+        return apply_trusted_types_csp(response, request.path)
+
     # This hook ensures that the thread-local scoped session is removed when
     # we've finished processing the request.
     @app.teardown_request
@@ -451,6 +455,48 @@ def create_app():
             )
 
     return app
+
+
+def apply_trusted_types_csp(response, path: str):
+    """Enforce Trusted Types on SPA HTML responses without clobbering Swagger UI or sandboxed plugin frames."""
+    if response.mimetype != "text/html":
+        return response
+    if _is_swagger_doc_path(path):
+        return response
+    existing = response.headers.get("Content-Security-Policy")
+    if existing and _has_csp_directive(existing, "sandbox"):
+        return response
+    response.headers["Content-Security-Policy"] = _with_trusted_types_csp(existing)
+    return response
+
+
+def _has_csp_directive(csp: str, name: str) -> bool:
+    target = name.lower()
+    for part in csp.split(";"):
+        stripped = part.strip()
+        if not stripped:
+            continue
+        if stripped.lower().split(None, 1)[0] == target:
+            return True
+    return False
+
+
+def _is_swagger_doc_path(path: str) -> bool:
+    prefix = f"{base_url.rstrip('/')}/api"
+    return (
+        path == prefix or path == f"{prefix}/" or path.startswith(f"{prefix}/swaggerui")
+    )
+
+
+def _with_trusted_types_csp(csp: str | None) -> str:
+    """Append Trusted Types enforcement directives to an HTML CSP header."""
+    directives = [part.strip() for part in (csp or "").split(";") if part.strip()]
+    existing_names = {d.lower().split(None, 1)[0] for d in directives}
+    if "require-trusted-types-for" not in existing_names:
+        directives.append("require-trusted-types-for 'script'")
+    if "trusted-types" not in existing_names:
+        directives.append("trusted-types default bazarr-sami-parser")
+    return "; ".join(directives)
 
 
 def _raw_host_shim(wsgi_app):
