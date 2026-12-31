@@ -109,6 +109,7 @@ def store_subtitles_movie(
                         TableMovies.movie_file_id,
                         TableMovies.file_size,
                         TableMovies.subtitles,
+                        TableMovies.profileId,
                     ).where(TableMovies.path == original_path),
                     TableMovies.arr_instance_id,
                     owner_instance_id,
@@ -119,6 +120,17 @@ def store_subtitles_movie(
                     f"BAZARR error when trying to select this movie from database: {reversed_path}"  # noqa: G004
                 )
             else:
+                ignore_signs_only = False
+                try:
+                    from app.database import get_profiles_list
+                    from subtitles.language_profiles import extract_profile_anime_prefs
+
+                    if item.profileId is not None:
+                        ignore_signs_only = extract_profile_anime_prefs(
+                            get_profiles_list(item.profileId)
+                        )["ignore_signs_only_tracks"]
+                except Exception:
+                    ignore_signs_only = False
                 # Tracks the user hid on this movie are skipped, so they neither
                 # list nor satisfy their language, which makes it wanted again.
                 hidden = hidden_languages(
@@ -173,6 +185,39 @@ def store_subtitles_movie(
                                         codec,
                                     )
                                 continue
+
+                            if (
+                                ignore_signs_only
+                                and not subtitle_forced
+                                and subtitle_title
+                            ):
+                                from subtitles.anime_tracks import (
+                                    classify_track_metadata,
+                                )
+
+                                if classify_track_metadata(
+                                    title=subtitle_title,
+                                    forced=False,
+                                )["is_signs_only"]:
+                                    logging.debug(
+                                        "BAZARR skipping signs/songs-only embedded track (%s) for language: %s",
+                                        subtitle_title,
+                                        alpha2_from_alpha3(subtitle_language),
+                                    )
+                                    if (
+                                        alpha2_from_alpha3(subtitle_language)
+                                        is not None
+                                    ):
+                                        note_uncounted_track(
+                                            uncounted_embedded,
+                                            normalize_subtitle_language_variant(
+                                                alpha2_from_alpha3(subtitle_language),
+                                                forced=subtitle_forced,
+                                                hi=subtitle_hi,
+                                            ),
+                                            codec,
+                                        )
+                                    continue
 
                             if alpha2_from_alpha3(subtitle_language) is not None:
                                 lang = normalize_subtitle_language_variant(

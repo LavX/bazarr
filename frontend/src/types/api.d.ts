@@ -56,6 +56,9 @@ declare namespace Language {
     tag: string | undefined;
     combine?: CombineRule | null;
     plugin_options?: Record<string, string> | null;
+    prefer_ass?: boolean;
+    ignore_signs_only_tracks?: boolean;
+    avoid_dubtitles?: boolean;
   }
 }
 

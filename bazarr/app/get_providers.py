@@ -533,8 +533,31 @@ def get_block_provider_machine_translated():
     return value is True
 
 
+def get_anime_format_score_modifier(subtitle):
+    """Apply opt-in per-profile ASS-first / signs-only / dubtitle score adjustment."""
+    try:
+        from provider_hub.capabilities import current_search_context
+        from subtitles.anime_tracks import compute_anime_score_modifier
+    except Exception:
+        return 0
+    ctx = current_search_context()
+    if not ctx:
+        return 0
+    anime_prefs = ctx.get("profile_anime_prefs")
+    if not anime_prefs:
+        return 0
+    target_lang = ctx.get("target_language")
+    target_forced = bool(getattr(target_lang, "forced", False))
+    return compute_anime_score_modifier(
+        subtitle,
+        anime_prefs,
+        target_forced=target_forced,
+    )
+
+
 ComputeScore.modifier = staticmethod(get_provider_score_modifier)
 ComputeScore.ai_translated_penalty = staticmethod(get_ai_translated_score_penalty)
+ComputeScore.format_preference = staticmethod(get_anime_format_score_modifier)
 subliminal_patch.core.SZProviderPool.block_machine_translated = staticmethod(
     get_block_provider_machine_translated
 )

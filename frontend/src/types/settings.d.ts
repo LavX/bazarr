@@ -68,6 +68,7 @@ declare namespace Settings {
     disabled_providers: string[];
     ignore_pgs_subs: boolean;
     ignore_vobsub_subs: boolean;
+    ignore_ass_subs?: boolean;
     instance_name: string;
     ip: string;
     trusted_proxy: string;

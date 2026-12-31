@@ -2544,53 +2544,52 @@ def describe_exclusion_reasons(exclusion_type, row):
 
 
 def _parse_profile_plugin_options(raw):
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}
-    if not isinstance(parsed, dict):
-        return {}
-    return {
-        slot: value
-        for slot, value in parsed.items()
-        if isinstance(slot, str) and isinstance(value, str) and slot and value
-    }
+    from subtitles.language_profiles import split_stored_profile_options
+
+    plugin_opts, _ = split_stored_profile_options(raw)
+    return plugin_opts
 
 
 @region.cache_on_arguments()
 def update_profile_id_list():
-    return [
-        {
-            "profileId": x.profileId,
-            "name": x.name,
-            "cutoff": x.cutoff,
-            "items": normalize_profile_items(json.loads(x.items)),
-            "mustContain": ast.literal_eval(x.mustContain) if x.mustContain else [],
-            "mustNotContain": ast.literal_eval(x.mustNotContain)
-            if x.mustNotContain
-            else [],
-            "originalFormat": x.originalFormat,
-            "tag": x.tag,
-            "combine": json.loads(x.combine) if x.combine else None,
-            "plugin_options": _parse_profile_plugin_options(x.plugin_options),
-        }
-        for x in database.execute(
-            select(
-                TableLanguagesProfiles.profileId,
-                TableLanguagesProfiles.name,
-                TableLanguagesProfiles.cutoff,
-                TableLanguagesProfiles.items,
-                TableLanguagesProfiles.mustContain,
-                TableLanguagesProfiles.mustNotContain,
-                TableLanguagesProfiles.originalFormat,
-                TableLanguagesProfiles.tag,
-                TableLanguagesProfiles.combine,
-                TableLanguagesProfiles.plugin_options,
-            )
-        ).all()
-    ]
+    from subtitles.language_profiles import split_stored_profile_options
+
+    profiles = []
+    for x in database.execute(
+        select(
+            TableLanguagesProfiles.profileId,
+            TableLanguagesProfiles.name,
+            TableLanguagesProfiles.cutoff,
+            TableLanguagesProfiles.items,
+            TableLanguagesProfiles.mustContain,
+            TableLanguagesProfiles.mustNotContain,
+            TableLanguagesProfiles.originalFormat,
+            TableLanguagesProfiles.tag,
+            TableLanguagesProfiles.combine,
+            TableLanguagesProfiles.plugin_options,
+        )
+    ).all():
+        plugin_opts, anime_prefs = split_stored_profile_options(x.plugin_options)
+        profiles.append(
+            {
+                "profileId": x.profileId,
+                "name": x.name,
+                "cutoff": x.cutoff,
+                "items": normalize_profile_items(json.loads(x.items)),
+                "mustContain": ast.literal_eval(x.mustContain) if x.mustContain else [],
+                "mustNotContain": ast.literal_eval(x.mustNotContain)
+                if x.mustNotContain
+                else [],
+                "originalFormat": x.originalFormat,
+                "tag": x.tag,
+                "combine": json.loads(x.combine) if x.combine else None,
+                "plugin_options": plugin_opts,
+                "prefer_ass": anime_prefs["prefer_ass"],
+                "ignore_signs_only_tracks": anime_prefs["ignore_signs_only_tracks"],
+                "avoid_dubtitles": anime_prefs["avoid_dubtitles"],
+            }
+        )
+    return profiles
 
 
 def get_profiles_list(profile_id=None):

@@ -3,6 +3,7 @@
 from __future__ import absolute_import
 import logging
 import math
+from typing import Any
 
 from subliminal.video import Episode, Movie
 from subliminal.score import get_scores
@@ -105,8 +106,9 @@ class ComputeScore:
     None and nothing changes.
     """
 
-    modifier = None
-    ai_translated_penalty = None
+    modifier: Any = None
+    ai_translated_penalty: Any = None
+    format_preference: Any = None
     generated_providers = frozenset({"whisperai", "autotranslate"})
 
     def __init__(self, scores=None):
@@ -251,7 +253,17 @@ class ComputeScore:
                     or not math.isfinite(penalty):
                 penalty = 0
             penalty = max(0, min(100, penalty))
-        return max(-100, min(100, modifier - penalty))
+        format_delta = 0
+        if self.format_preference is not None:
+            try:
+                format_delta = self.format_preference(subtitle) or 0
+            except Exception:
+                logger.exception("Format preference modifier failed for %r", subtitle)
+            if isinstance(format_delta, bool) or not isinstance(format_delta, (int, float)) \
+                    or not math.isfinite(format_delta):
+                logger.warning("Ignoring unusable format preference modifier %r", format_delta)
+                format_delta = 0
+        return max(-100, min(100, modifier - penalty + format_delta))
 
 
 def _episode_checks(video, eq_matches, matches):

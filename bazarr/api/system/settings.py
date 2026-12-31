@@ -37,6 +37,9 @@ from subtitles.language_profiles import (
     validate_combine_rule,
     CombineRuleError,
     validate_profile_plugin_options,
+    validate_profile_anime_prefs,
+    split_stored_profile_options,
+    encode_profile_storage_options,
     ProfilePluginOptionError,
 )
 from subtitles.tools.translate.failure_record import clear_failed_translations
@@ -133,15 +136,33 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
             combine_rule = item.get("combine")
             combine_value = json.dumps(combine_rule) if combine_rule else None
             has_plugin_options = "plugin_options" in item
+            present_anime_keys, validated_anime_prefs = validate_profile_anime_prefs(
+                item
+            )
+            has_storage_update = has_plugin_options or bool(present_anime_keys)
             plugin_options_value = None
-            if has_plugin_options:
-                plugin_options = validate_profile_plugin_options(
-                    item.get("plugin_options")
+            if has_storage_update:
+                prior_plugin_opts = {}
+                prior_anime_prefs = {}
+                if item["profileId"] in existing:
+                    prior_row = database.execute(
+                        select(TableLanguagesProfiles.plugin_options).where(
+                            TableLanguagesProfiles.profileId == item["profileId"]
+                        )
+                    ).first()
+                    if prior_row and prior_row.plugin_options:
+                        prior_plugin_opts, prior_anime_prefs = (
+                            split_stored_profile_options(prior_row.plugin_options)
+                        )
+                merged_plugin_opts = (
+                    validate_profile_plugin_options(item.get("plugin_options"))
+                    if has_plugin_options
+                    else prior_plugin_opts
                 )
-                plugin_options_value = (
-                    json.dumps(plugin_options, sort_keys=True)
-                    if plugin_options
-                    else None
+                merged_anime_prefs = dict(prior_anime_prefs)
+                merged_anime_prefs.update(validated_anime_prefs)
+                plugin_options_value = encode_profile_storage_options(
+                    merged_plugin_opts, merged_anime_prefs
                 )
             # A client may omit the optional per-language keys, and the
             # migration that adds them runs at startup only. Storing the
@@ -162,7 +183,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                     tag=item["tag"] if "tag" in item else None,
                     combine=combine_value,
                 )
-                if has_plugin_options:
+                if has_storage_update:
                     update_values["plugin_options"] = plugin_options_value
                 database.execute(
                     update(TableLanguagesProfiles)
@@ -339,6 +360,13 @@ class SystemSettings(Resource):
                         f"Invalid combine rule for profile '{item.get('name')}': {error}",
                         400,
                     )
+            try:
+                validate_profile_anime_prefs(item)
+            except ProfilePluginOptionError as error:
+                return (
+                    f"Invalid anime preferences for profile '{item.get('name')}': {error}",
+                    400,
+                )
             if "plugin_options" in item:
                 try:
                     normalized_options = validate_profile_plugin_options(
@@ -357,12 +385,9 @@ class SystemSettings(Resource):
                     ).first()
                     prior_options: dict[str, str] = {}
                     if prior_row and prior_row.plugin_options:
-                        try:
-                            loaded = json.loads(prior_row.plugin_options)
-                            if isinstance(loaded, dict):
-                                prior_options = loaded
-                        except ValueError:
-                            prior_options = {}
+                        prior_options, _ = split_stored_profile_options(
+                            prior_row.plugin_options
+                        )
                     from provider_hub.contributions import resolve_selectable_option
 
                     for slot, value in normalized_options.items():

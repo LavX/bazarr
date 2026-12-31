@@ -115,6 +115,7 @@ def store_subtitles(
                         TableEpisodes.episode_file_id,
                         TableEpisodes.file_size,
                         TableEpisodes.subtitles,
+                        TableEpisodes.sonarrSeriesId,
                     ).where(TableEpisodes.path == original_path),
                     TableEpisodes.arr_instance_id,
                     owner_instance_id,
@@ -126,6 +127,26 @@ def store_subtitles(
                     f"BAZARR error when trying to select this episode from database: {reversed_path}"  # noqa: G004
                 )
             else:
+                ignore_signs_only = False
+                try:
+                    from app.database import get_profiles_list
+                    from subtitles.language_profiles import extract_profile_anime_prefs
+
+                    show_profile_row = database.execute(
+                        scoped(
+                            select(TableShows.profileId).where(
+                                TableShows.sonarrSeriesId == item.sonarrSeriesId
+                            ),
+                            TableShows.arr_instance_id,
+                            owner_instance_id,
+                        )
+                    ).first()
+                    if show_profile_row and show_profile_row.profileId is not None:
+                        ignore_signs_only = extract_profile_anime_prefs(
+                            get_profiles_list(show_profile_row.profileId)
+                        )["ignore_signs_only_tracks"]
+                except Exception:
+                    ignore_signs_only = False
                 # A track hidden on any row sharing the file is skipped for the file.
                 hidden = hidden_languages(
                     database,
@@ -187,6 +208,39 @@ def store_subtitles(
                                         codec,
                                     )
                                 continue
+
+                            if (
+                                ignore_signs_only
+                                and not subtitle_forced
+                                and subtitle_title
+                            ):
+                                from subtitles.anime_tracks import (
+                                    classify_track_metadata,
+                                )
+
+                                if classify_track_metadata(
+                                    title=subtitle_title,
+                                    forced=False,
+                                )["is_signs_only"]:
+                                    logging.debug(
+                                        "BAZARR skipping signs/songs-only embedded track (%s) for language: %s",
+                                        subtitle_title,
+                                        alpha2_from_alpha3(subtitle_language),
+                                    )
+                                    if (
+                                        alpha2_from_alpha3(subtitle_language)
+                                        is not None
+                                    ):
+                                        note_uncounted_track(
+                                            uncounted_embedded,
+                                            normalize_subtitle_language_variant(
+                                                alpha2_from_alpha3(subtitle_language),
+                                                forced=subtitle_forced,
+                                                hi=subtitle_hi,
+                                            ),
+                                            codec,
+                                        )
+                                    continue
 
                             if alpha2_from_alpha3(subtitle_language) is not None:
                                 lang = normalize_subtitle_language_variant(

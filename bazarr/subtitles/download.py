@@ -141,9 +141,13 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                 host_search_context,
                 was_transcriber_attempted,
             )
-            from subtitles.language_profiles import get_profile_plugin_options
+            from subtitles.language_profiles import (
+                extract_profile_anime_prefs,
+                get_profile_plugin_options,
+            )
 
             profile_options = get_profile_plugin_options(profile)
+            profile_anime_prefs = extract_profile_anime_prefs(profile)
             attempted_transcriber_keys: set[tuple[str, str]] = set()
             for language in language_set:
                 hi_required = "force HI" if language.hi else "don't prefer"
@@ -173,6 +177,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 attempted_transcriber_keys=attempted_transcriber_keys,
                                 profile_id=profile_id,
                                 profile_options=profile_options,
+                                profile_anime_prefs=profile_anime_prefs,
                                 target_language=language,
                             ):
                                 downloaded_subtitles = download_best_subtitles(videos={video},
@@ -266,6 +271,42 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                             )
                         except Exception:
                             logging.debug("BAZARR Could not emit subtitle_missing event", exc_info=True)
+
+                if downloaded_subtitles:
+                    if any(profile_anime_prefs.values()):
+                        from subtitles.anime_tracks import check_anime_candidate_guard
+
+                        from datetime import timedelta as _timedelta
+
+                        raw_duration = getattr(video, "duration", None)
+                        dur_seconds = (
+                            raw_duration.total_seconds()
+                            if isinstance(raw_duration, _timedelta)
+                            else (float(raw_duration) if isinstance(raw_duration, (int, float)) else None)
+                        )
+                        filtered_downloads = {}
+                        for v_key, subs in downloaded_subtitles.items():
+                            kept_subs = []
+                            for s in subs or []:
+                                guard_reason = check_anime_candidate_guard(
+                                    s,
+                                    profile_anime_prefs,
+                                    is_upgrade=bool(is_upgrade),
+                                    existing_subtitle_path=previous_subtitles_to_delete,
+                                    target_forced=bool(getattr(language, "forced", False)),
+                                    duration_seconds=dur_seconds,
+                                )
+                                if guard_reason:
+                                    logging.info(
+                                        "BAZARR skipping subtitle candidate (%s) due to profile preference (%s)",
+                                        getattr(s, "provider_name", "unknown"),
+                                        guard_reason,
+                                    )
+                                    continue
+                                kept_subs.append(s)
+                            if kept_subs:
+                                filtered_downloads[v_key] = kept_subs
+                        downloaded_subtitles = filtered_downloads
 
                 if downloaded_subtitles:
                     for video, subtitles in downloaded_subtitles.items():

@@ -86,6 +86,104 @@ _OPTION_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 _OPTION_QUALIFIED_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_.-]{0,63}\Z")
 _RESERVED_OPTION_SLOTS = frozenset({"constructor", "__proto__", "prototype"})
 
+ANIME_PREF_KEYS = (
+    "prefer_ass",
+    "ignore_signs_only_tracks",
+    "avoid_dubtitles",
+)
+ANIME_PREF_STORAGE_MAP = {key: f"_{key}" for key in ANIME_PREF_KEYS}
+ANIME_PREF_STORAGE_KEYS = frozenset(ANIME_PREF_STORAGE_MAP.values())
+
+
+def split_stored_profile_options(raw):
+    """Split raw DB ``plugin_options`` JSON into ``(plugin_options, anime_prefs)``.
+
+    Core opt-in anime preferences are persisted under ``_``-prefixed keys inside
+    ``TableLanguagesProfiles.plugin_options`` (zero Alembic migrations) and never
+    leak into the public ``plugin_options`` slot dictionary.
+    """
+    anime_prefs = {key: False for key in ANIME_PREF_KEYS}
+    if not raw:
+        return {}, anime_prefs
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = _json.loads(raw)
+        except (TypeError, ValueError):
+            return {}, anime_prefs
+    if not isinstance(parsed, dict):
+        return {}, anime_prefs
+
+    for key, storage_key in ANIME_PREF_STORAGE_MAP.items():
+        if storage_key in parsed:
+            anime_prefs[key] = parsed[storage_key] is True
+    plugin_opts = {
+        slot: value
+        for slot, value in parsed.items()
+        if (
+            isinstance(slot, str)
+            and slot not in ANIME_PREF_STORAGE_KEYS
+            and not slot.startswith("_")
+            and isinstance(value, str)
+            and slot
+            and value
+        )
+    }
+    return plugin_opts, anime_prefs
+
+
+def validate_profile_anime_prefs(item):
+    """Validate optional boolean anime preference fields on a profile payload.
+
+    Returns ``(present_keys, validated_bools)`` where ``present_keys`` lists which
+    of ``ANIME_PREF_KEYS`` were explicitly supplied in *item*.
+    """
+    present = set()
+    values = {}
+    if not isinstance(item, dict):
+        return present, values
+    for key in ANIME_PREF_KEYS:
+        if key not in item:
+            continue
+        present.add(key)
+        raw_val = item[key]
+        if raw_val is None:
+            values[key] = False
+        elif isinstance(raw_val, bool):
+            values[key] = raw_val
+        else:
+            raise ProfilePluginOptionError(f"{key} must be a boolean or null")
+    return present, values
+
+
+def encode_profile_storage_options(plugin_options, anime_prefs):
+    """Encode validated plugin_options and opt-in anime_prefs for DB storage."""
+    payload = dict(plugin_options or {})
+    for key, storage_key in ANIME_PREF_STORAGE_MAP.items():
+        if bool((anime_prefs or {}).get(key)):
+            payload[storage_key] = True
+    return _json.dumps(payload, sort_keys=True) if payload else None
+
+
+def extract_profile_anime_prefs(profile):
+    """Return ``{prefer_ass, ignore_signs_only_tracks, avoid_dubtitles}`` for *profile*."""
+    defaults = {key: False for key in ANIME_PREF_KEYS}
+    if not profile:
+        return defaults
+    if isinstance(profile, dict):
+        _, from_storage = split_stored_profile_options(profile.get("plugin_options"))
+        return {
+            key: bool(profile[key]) if key in profile else from_storage[key]
+            for key in ANIME_PREF_KEYS
+        }
+    _, from_storage = split_stored_profile_options(
+        getattr(profile, "plugin_options", None)
+    )
+    return {
+        key: bool(getattr(profile, key)) if hasattr(profile, key) else from_storage[key]
+        for key in ANIME_PREF_KEYS
+    }
+
 
 def validate_profile_plugin_options(options):
     """Validate optional per-slot Language Profile plugin options.
