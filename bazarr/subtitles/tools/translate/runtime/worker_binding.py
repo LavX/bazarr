@@ -33,6 +33,8 @@ import os
 import re
 import shutil
 import threading
+import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -130,6 +132,163 @@ class TranslatorWorkers:
         self._sdk_root = sdk_root
         self._require_sandbox = require_sandbox
         self._probe = probe
+        self._token_lock = threading.Lock()
+        self._resident_tokens: dict[str, list[tuple[Any, str]]] = {}
+
+    def _local_targets_from_origins(
+        self, origins: Iterable[str]
+    ) -> tuple[set[int], list[tuple[str, int]]]:
+        from provider_hub.egress_router import _is_local_hostname
+
+        local_ports: set[int] = set()
+        leased_targets: list[tuple[str, int]] = []
+        seen: set[tuple[str, int]] = set()
+        for origin in origins:
+            try:
+                parts = urlsplit(str(origin))
+                scheme = parts.scheme.lower()
+                port = parts.port or _DEFAULT_PORT_OF.get(scheme)
+                host = (parts.hostname or "").strip().lower().strip("[]").rstrip(".")
+            except ValueError:
+                continue
+            if (
+                scheme in _DEFAULT_PORT_OF
+                and host
+                and port
+                and 1 <= port <= 65535
+                and _is_local_hostname(host)
+            ):
+                local_ports.add(int(port))
+                pair = (host, int(port))
+                if pair not in seen:
+                    seen.add(pair)
+                    leased_targets.append(pair)
+        return local_ports, leased_targets
+
+    def _local_endpoints_for(
+        self,
+        plugin_id: str,
+        ports: Iterable[int],
+        *,
+        draft_params: Mapping[str, Any] | None = None,
+    ) -> tuple[frozenset[int], tuple[tuple[str, int], ...]]:
+        """Collect authorized local/loopback translator endpoints and AI harness front ports."""
+        from . import ai_harness
+        from .destinations import (
+            effective_destinations,
+            schema_for_backend,
+            schema_for_engine,
+        )
+
+        port_set = frozenset(int(p) for p in ports)
+        origins: list[str] = []
+        has_harness = False
+        manifest = self._manifest(plugin_id)
+        if manifest is not None:
+            if draft_params is not None:
+                config = (
+                    draft_params.get("config")
+                    if isinstance(draft_params, Mapping)
+                    else None
+                )
+                if isinstance(config, Mapping):
+                    settings = config.get("settings")
+                    if isinstance(settings, Mapping):
+                        origins.extend(
+                            effective_destinations(
+                                schema_for_engine(manifest), settings
+                            )
+                        )
+                    connection = config.get("connection")
+                    if isinstance(connection, Mapping) and isinstance(
+                        connection.get("type"), str
+                    ):
+                        values = connection.get("settings")
+                        schema = schema_for_backend(manifest, connection["type"])
+                        draft_dests = list(
+                            effective_destinations(
+                                schema, values if isinstance(values, Mapping) else {}
+                            )
+                        )
+                        origins.extend(draft_dests)
+                        if connection[
+                            "type"
+                        ] in ai_harness.HARNESS_BACKEND_TYPES or any(
+                            _is_harness_url(dest) for dest in draft_dests
+                        ):
+                            has_harness = True
+            else:
+                try:
+                    store = self._store_factory()
+                    instances = list(store.list_instances())
+                except Exception:
+                    instances = []
+                    store = None
+                for instance in instances:
+                    if store is None or not instance.enabled:
+                        continue
+                    if instance.plugin_id == plugin_id:
+                        origins.extend(
+                            effective_destinations(
+                                schema_for_engine(manifest),
+                                store.settings_of(instance),
+                            )
+                        )
+                    for connection in store.list_connections(instance.id):
+                        if (
+                            not connection.enabled
+                            or (connection.plugin_id or instance.plugin_id) != plugin_id
+                        ):
+                            continue
+                        schema = schema_for_backend(manifest, connection.backend_type)
+                        conn_dests = list(
+                            effective_destinations(
+                                schema, store.settings_of(connection)
+                            )
+                        )
+                        origins.extend(conn_dests)
+                        if (
+                            connection.backend_type in ai_harness.HARNESS_BACKEND_TYPES
+                            or any(_is_harness_url(dest) for dest in conn_dests)
+                        ):
+                            has_harness = True
+
+        local_ports, leased = self._local_targets_from_origins(origins)
+        harness_ports = set(ai_harness.harness_ports())
+        if has_harness or (harness_ports & port_set):
+            for hp in sorted(harness_ports & port_set):
+                local_ports.add(int(hp))
+                if ("127.0.0.1", int(hp)) not in leased:
+                    leased.append(("127.0.0.1", int(hp)))
+        # Only keep local ports that are also admitted in the worker's port_set and not reserved.
+        reserved = set(self._reserved_ports())
+        admitted_local = frozenset((local_ports & port_set) - reserved)
+        admitted_leased = tuple(pair for pair in leased if pair[1] in admitted_local)
+        return admitted_local, admitted_leased
+
+    def _prune_resident_tokens(self, plugin_id: str, *, force: bool = False) -> None:
+        from provider_hub.kinds.egress_proxy import release_worker_egress_binding
+
+        to_release: list[str] = []
+        with self._token_lock:
+            entries = self._resident_tokens.get(plugin_id, [])
+            kept: list[tuple[Any, str]] = []
+            for proc_ref, token_id in entries:
+                proc = (
+                    proc_ref()
+                    if isinstance(proc_ref, weakref.ReferenceType)
+                    else proc_ref
+                )
+                if force or proc is None or proc.poll() is not None:
+                    to_release.append(token_id)
+                else:
+                    kept.append((proc_ref, token_id))
+            if kept:
+                self._resident_tokens[plugin_id] = kept
+            else:
+                self._resident_tokens.pop(plugin_id, None)
+        for token_id in to_release:
+            release_worker_egress_binding(token_id)
 
     # ------------------------------------------------------------------------------------------ what is installed
     def resolve(self, plugin_id: str) -> Resolved | None:
@@ -280,6 +439,7 @@ class TranslatorWorkers:
         key: str | None = None,
         call_id: str | None = None,
         cap_key: str | None = None,
+        draft_params: Mapping[str, Any] | None = None,
     ):
         """The pool definition of the plugin's worker, or None when nothing can be run for it now.
 
@@ -288,6 +448,7 @@ class TranslatorWorkers:
         folder of one short call instead of the plugin's own. ``cap_key`` is the name the pool counts workers that
         were ended without whole-tree proof under, so the cap is the plugin's however many keys its workers have.
         """
+        from provider_hub.kinds.egress_proxy import release_worker_egress_binding
         from provider_hub.runtime.pool import (
             FolderBudget,
             WorkerDefinition,
@@ -301,15 +462,44 @@ class TranslatorWorkers:
             return None
         data, temp = self._folders(plugin_id, call_id, data_key=resolved.data_key)
         wanted_ports = ports or (lambda: self.ports_for(plugin_id))
+
+        def _spawn_with_token():
+            token_id = (
+                f"translator-{plugin_id}-call-{call_id}"
+                if call_id is not None
+                else f"translator-{plugin_id}-{uuid.uuid4().hex[:12]}"
+            )
+            if call_id is None:
+                self._prune_resident_tokens(plugin_id)
+            raw_spawn = launcher_spawn(
+                lambda: self._spec(
+                    plugin_id,
+                    wanted_ports(),
+                    call_id,
+                    worker_token_id=token_id,
+                    draft_params=draft_params,
+                ),
+                probe=self._probe,
+                require_sandbox=self._require_sandbox,
+            )
+            try:
+                process = raw_spawn()
+            except Exception:
+                release_worker_egress_binding(token_id)
+                raise
+            if call_id is None:
+                weakref.finalize(process, release_worker_egress_binding, token_id)
+                with self._token_lock:
+                    self._resident_tokens.setdefault(plugin_id, []).append(
+                        (weakref.ref(process), token_id)
+                    )
+            return process
+
         return WorkerDefinition(
             key or plugin_id,
             kind=KIND,
             cap_key=cap_key,
-            spawn=launcher_spawn(
-                lambda: self._spec(plugin_id, wanted_ports(), call_id),
-                probe=self._probe,
-                require_sandbox=self._require_sandbox,
-            ),
+            spawn=_spawn_with_token,
             host_calls=host_calls(),
             budgets=(
                 FolderBudget(str(data), DATA_BUDGET_BYTES, "the plugin's data folder"),
@@ -330,6 +520,7 @@ class TranslatorWorkers:
             key=f"{plugin_id}{workers.ONE_CALL_SUFFIX}:{call_id}",
             call_id=call_id,
             cap_key=plugin_id + workers.ONE_CALL_SUFFIX,
+            draft_params=params,
         )
 
     def one_call_done(self, plugin_id: str, call_id: str) -> None:
@@ -337,6 +528,9 @@ class TranslatorWorkers:
         it is removed as a link, never followed."""
         if not _CALL_ID.match(call_id) or not _PLUGIN_ID.match(plugin_id):
             return
+        from provider_hub.kinds.egress_proxy import release_worker_egress_binding
+
+        release_worker_egress_binding(f"translator-{plugin_id}-call-{call_id}")
         shutil.rmtree(self._folders(plugin_id, call_id)[0].parent, ignore_errors=True)
 
     def installed(self, plugin_id: str) -> bool:
@@ -345,8 +539,9 @@ class TranslatorWorkers:
         return plugin_id in self._known_ids()
 
     def plugin_removed(self, plugin_id: str) -> None:
-        """Remove the plugin's writable folders. The caller has made sure nothing of the plugin is running."""
+        """Remove the writable folders. The caller has made sure nothing of the plugin is running."""
         if _PLUGIN_ID.match(plugin_id):
+            self._prune_resident_tokens(plugin_id, force=True)
             shutil.rmtree(Path(self._hub_dir()) / "run" / plugin_id, ignore_errors=True)
 
     def sweep_orphans(self, plugin_id: str | None = None) -> list[str]:
@@ -400,7 +595,15 @@ class TranslatorWorkers:
             return data, base / "tmp"
         return base / "data", base / "tmp"
 
-    def _spec(self, plugin_id: str, ports: Iterable[int], call_id: str | None = None):
+    def _spec(
+        self,
+        plugin_id: str,
+        ports: Iterable[int],
+        call_id: str | None = None,
+        *,
+        worker_token_id: str | None = None,
+        draft_params: Mapping[str, Any] | None = None,
+    ):
         """One start's launch specification, built from what is installed at this moment."""
         from provider_hub.sandbox.policy import PolicyError
 
@@ -408,9 +611,41 @@ class TranslatorWorkers:
         if resolved is None:
             raise PolicyError("translator %s has no release that can run" % plugin_id)
         data, temp = self._folders(plugin_id, call_id, data_key=resolved.data_key)
-        return self._worker_spec(resolved, data, temp, ports)
+        from provider_hub.kinds.egress_proxy import _get_egress_router
 
-    def _worker_spec(self, resolved, data, temp, ports):
+        router = _get_egress_router()
+        if router is not None and router.is_routing_active():
+            local_ports, leased_targets = self._local_endpoints_for(
+                plugin_id, ports, draft_params=draft_params
+            )
+        else:
+            local_ports, leased_targets = frozenset(), ()
+        token_id = worker_token_id or (
+            f"translator-{plugin_id}-call-{call_id}"
+            if call_id is not None
+            else f"translator-{plugin_id}-{uuid.uuid4().hex[:12]}"
+        )
+        return self._worker_spec(
+            resolved,
+            data,
+            temp,
+            ports,
+            worker_token_id=token_id,
+            local_ports=local_ports,
+            leased_targets=leased_targets,
+        )
+
+    def _worker_spec(
+        self,
+        resolved,
+        data,
+        temp,
+        ports,
+        *,
+        worker_token_id: str | None = None,
+        local_ports: Iterable[int] = (),
+        leased_targets: Iterable[tuple[str, int]] = (),
+    ):
         from provider_hub.kinds.egress_proxy import worker_egress_binding
         from provider_hub.runtime.environment import worker_environment
         from provider_hub.sandbox.policy import RuntimeSpec, SandboxPolicy
@@ -425,15 +660,30 @@ class TranslatorWorkers:
         include_dns_tcp = True
         effective_ports: frozenset[int] = port_set
         if port_set:
+            from . import ai_harness
+
+            preserved_local = {int(p) for p in local_ports if p}
+            harness_in_ports = set(ai_harness.harness_ports()) & port_set
+            preserved_local |= harness_in_ports
+            preserved_local -= reserved
+            all_leased = list(leased_targets)
+            for hp in sorted(harness_in_ports):
+                if ("127.0.0.1", int(hp)) not in all_leased:
+                    all_leased.append(("127.0.0.1", int(hp)))
+            token_id = (
+                worker_token_id
+                or f"translator-{resolved.plugin_id}-{uuid.uuid4().hex[:12]}"
+            )
             proxy_url, router_port, kill_switch = worker_egress_binding(
-                f"translator:{resolved.plugin_id}",
+                token_id,
                 kind=KIND,
+                leased_targets=all_leased,
             )
             if proxy_url and router_port is not None:
                 egress_proxy_url = proxy_url
                 reserved.discard(int(router_port))
                 if kill_switch:
-                    effective_ports = frozenset({int(router_port)})
+                    effective_ports = frozenset({int(router_port), *preserved_local})
                     include_dns_tcp = False
                 else:
                     effective_ports = frozenset(port_set | {int(router_port)})
@@ -489,15 +739,26 @@ class TranslatorWorkers:
         from provider_hub.runtime.pool import WorkerPool, launcher_spawn
         from provider_hub.runtime.session import SessionLimits, WorkerSession
 
+        from provider_hub.kinds.egress_proxy import release_worker_egress_binding
+
         manifest = validated.raw
         entry = f"{manifest['entry_module']}:{manifest['entry_class']}"
         resolved = Resolved(validated.provider_id, interpreter, bundle, entry, manifest)
         ports = self._fixed_ports(manifest) - set(self._reserved_ports())
         temporary = Path(mkdtemp(prefix=".smoke-", dir=data.parent))
+        smoke_token_id = (
+            f"translator-{validated.provider_id}-smoke-{uuid.uuid4().hex[:12]}"
+        )
         session = None
         try:
             spawn = launcher_spawn(
-                lambda: self._worker_spec(resolved, data, temporary, ports),
+                lambda: self._worker_spec(
+                    resolved,
+                    data,
+                    temporary,
+                    ports,
+                    worker_token_id=smoke_token_id,
+                ),
                 probe=self._probe,
                 require_sandbox=self._require_sandbox,
             )
@@ -511,6 +772,7 @@ class TranslatorWorkers:
             )
             session.start()
         finally:
+            release_worker_egress_binding(smoke_token_id)
             try:
                 if session is not None:
                     session.close()

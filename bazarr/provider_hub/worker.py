@@ -991,10 +991,19 @@ class ProviderWorkerClient:
                 raise WorkerError(
                     f"the sandbox could not be prepared, so the provider was not started: {error}"
                 ) from error
-        from .kinds.egress_proxy import worker_egress_binding
+        from .kinds.egress_proxy import (
+            release_worker_egress_binding,
+            worker_egress_binding,
+        )
         from .sandbox.spawn import OWNER_VARIABLE, _start_plain, owner_marker
 
-        worker_id = f"provider:{self.provider_id or id(self)}"
+        prev_wid = getattr(self, "_egress_worker_id", None)
+        if prev_wid:
+            self._egress_worker_id = None
+            release_worker_egress_binding(prev_wid)
+        worker_id = (
+            f"provider-{self.provider_id or 'anon'}-{id(self)}-{uuid.uuid4().hex[:8]}"
+        )
         egress_proxy_url, _, _ = worker_egress_binding(
             worker_id, kind="subtitle_provider"
         )
@@ -1085,11 +1094,17 @@ class ProviderWorkerClient:
 
         def start():
             options: dict[str, Any] = {}
-            from .kinds.egress_proxy import _get_egress_router
+            from .kinds.egress_proxy import (
+                _get_egress_router,
+                release_worker_egress_binding,
+            )
 
             router = _get_egress_router()
             if router is not None and router.is_routing_active():
-                worker_id = f"provider:{layout.key}:{id(self)}"
+                prev_wid = getattr(self, "_egress_worker_id", None)
+                if prev_wid:
+                    release_worker_egress_binding(prev_wid)
+                worker_id = f"provider-{layout.key}-{id(self)}-{uuid.uuid4().hex[:8]}"
                 self._egress_worker_id = worker_id
                 options["egress_worker_id"] = worker_id
             if source_media is not None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Iterable, Mapping
 
 from . import EGRESS_PROXY, kind_of, register_kind
@@ -24,6 +25,13 @@ from .live import LiveWorkerKind
 logger = logging.getLogger(__name__)
 
 EGRESS_PROXY_KIND_API = "bazarr.egress_proxy.v1"
+_UNSAFE_TOKEN_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_worker_token_id(worker_id: str) -> str:
+    """Return a colon-free Basic-auth-safe worker token identifier."""
+    cleaned = _UNSAFE_TOKEN_CHARS.sub("_", str(worker_id or "").strip()).strip("_")
+    return cleaned or "worker"
 
 
 def _get_egress_router():
@@ -66,7 +74,7 @@ def worker_egress_binding(
     if port is None:
         return None, None, False
     proxy_url = active_router.issue_worker_token(
-        worker_id, leased_targets=leased_targets
+        _safe_worker_token_id(worker_id), leased_targets=leased_targets
     )
     return proxy_url, int(port), bool(active_router.kill_switch)
 
@@ -77,7 +85,7 @@ def release_worker_egress_binding(worker_id: str, *, router: Any = None) -> None
     if active_router is None:
         return
     try:
-        active_router.revoke_worker_token(worker_id)
+        active_router.revoke_worker_token(_safe_worker_token_id(worker_id))
     except Exception:
         logger.debug("Could not revoke egress worker token", exc_info=True)
 
@@ -107,7 +115,9 @@ def restart_network_workers_after_drain() -> dict[str, int]:
     try:
         import sys
 
-        wb = sys.modules.get("subtitles.tools.translate.runtime.worker_binding")
+        wb = sys.modules.get(
+            "subtitles.tools.translate.runtime.worker_binding"
+        ) or sys.modules.get("bazarr.subtitles.tools.translate.runtime.worker_binding")
         if wb is not None and hasattr(wb, "restart_all_after_drain"):
             restarted["translators"] = int(wb.restart_all_after_drain())
     except Exception:
@@ -249,11 +259,24 @@ class EgressProxyKind(LiveWorkerKind):
         grace: float | None = None,
         release_key: str | None = None,
     ):
+        # Preserve the active route when draining only a replaced release during a
+        # live upgrade (withdraw=False with an explicit previous release_key).
         router = _get_egress_router()
-        if router is not None and router.route.plugin_id == plugin_id:
-            prev_ks = worker_kill_switch_enforced(router)
+        if (
+            (withdraw or release_key is None)
+            and router is not None
+            and router.route.plugin_id == plugin_id
+        ):
+            prev_state = (
+                router.is_routing_active(),
+                worker_kill_switch_enforced(router),
+            )
             router.disable()
-            if prev_ks != worker_kill_switch_enforced(router):
+            next_state = (
+                router.is_routing_active(),
+                worker_kill_switch_enforced(router),
+            )
+            if next_state != prev_state:
                 restart_network_workers_after_drain()
         return super().detach(
             plugin_id,

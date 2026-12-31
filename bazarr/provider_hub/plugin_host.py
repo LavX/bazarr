@@ -1857,29 +1857,35 @@ def call_plugin(
         if len(ports) > 0:
             from urllib.parse import urlsplit as _urlsplit
 
+            from .egress_router import _is_local_hostname
             from .kinds.egress_proxy import worker_egress_binding
 
             leased_targets: list[tuple[str, int]] = []
             if endpoint_hint and isinstance(endpoint_hint, str):
                 try:
                     parsed_hint = _urlsplit(endpoint_hint.strip())
-                    hint_host = (parsed_hint.hostname or "").lower()
-                    hint_port = parsed_hint.port
-                    if hint_host in ("127.0.0.1", "localhost", "::1") and hint_port:
+                    hint_host = (parsed_hint.hostname or "").lower().strip("[]")
+                    hint_port = parsed_hint.port or (
+                        443
+                        if parsed_hint.scheme.lower() == "https"
+                        else (80 if parsed_hint.scheme.lower() == "http" else None)
+                    )
+                    if hint_host and hint_port and _is_local_hostname(hint_host):
                         leased_targets.append((hint_host, int(hint_port)))
                         leased_ports = (int(hint_port),)
                 except ValueError:
                     pass
 
+            candidate_wid = f"plugin-{resolved.plugin_id}-{uuid.uuid4().hex[:12]}"
             egress_proxy_url, egress_router_port, egress_kill_switch = (
                 worker_egress_binding(
-                    session_key,
+                    candidate_wid,
                     kind=resolved.kind,
                     leased_targets=leased_targets,
                 )
             )
             if egress_proxy_url is not None:
-                egress_worker_id = session_key
+                egress_worker_id = candidate_wid
 
         probe, require_sandbox = _sandbox_spawn_options()
         spawn = launcher_spawn(
@@ -2026,10 +2032,11 @@ def call_plugin(
     finally:
         if call_cancel_event is not None:
             call_cancel_event.set()
-        if locals().get("egress_worker_id"):
+        egress_wid = locals().get("egress_worker_id")
+        if egress_wid:
             from .kinds.egress_proxy import release_worker_egress_binding
 
-            release_worker_egress_binding(session_key)
+            release_worker_egress_binding(egress_wid)
         with _POOL_LOCK:
             _ACTIVE_SESSIONS.pop(session_key, None)
         if session is not None:

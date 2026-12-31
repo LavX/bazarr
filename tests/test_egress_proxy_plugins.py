@@ -478,3 +478,221 @@ def test_host_egress_probe_through_proxy_end_to_end():
         router.shutdown()
         upstream.shutdown()
         upstream.server_close()
+
+
+def test_worker_egress_binding_sanitizes_colons_and_authenticates_live():
+    import base64
+    import socket
+    from urllib.parse import urlsplit
+
+    egress_router_mod = pytest.importorskip("provider_hub.egress_router")
+
+    class _MockUpstream(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"ok-worker"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockUpstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    router = egress_router_mod.EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            egress_router_mod.EgressRoute(
+                plugin_id="vpn_a",
+                mode="external_proxy",
+                upstream_proxy_url=f"http://127.0.0.1:{upstream.server_address[1]}",
+                kill_switch=True,
+            )
+        )
+        proxy_url, port, ks = egress_kind_mod.worker_egress_binding(
+            "provider:demo:123", kind="subtitle_provider", router=router
+        )
+        assert proxy_url is not None and port == router.port and ks is True
+        parsed = urlsplit(proxy_url)
+        assert parsed.username is not None and ":" not in parsed.username
+        auth = base64.b64encode(
+            f"{parsed.username}:{parsed.password}".encode("utf-8")
+        ).decode("ascii")
+        with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+            s.sendall(
+                (
+                    f"GET http://1.1.1.1/ping HTTP/1.1\r\n"
+                    f"Host: 1.1.1.1\r\n"
+                    f"Proxy-Authorization: Basic {auth}\r\n\r\n"
+                ).encode("latin-1")
+            )
+            resp = s.recv(4096)
+        assert b" 200 " in resp.split(b"\r\n", 1)[0]
+    finally:
+        router.shutdown()
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_overlapping_plain_provider_clients_keep_distinct_tokens_and_survive_deregister():
+    import base64
+    from urllib.parse import urlsplit
+
+    from provider_hub import worker as hub_worker
+
+    egress_router_mod = pytest.importorskip("provider_hub.egress_router")
+    router = egress_router_mod.EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            egress_router_mod.EgressRoute(
+                plugin_id="vpn_a",
+                mode="external_proxy",
+                upstream_proxy_url="http://127.0.0.1:8888",
+                kill_switch=True,
+            )
+        )
+        c1 = hub_worker.ProviderWorkerClient(
+            ["python3", "-c", "pass"], provider_id="demo_prov"
+        )
+        c2 = hub_worker.ProviderWorkerClient(
+            ["python3", "-c", "pass"], provider_id="demo_prov"
+        )
+        captured_envs: list[dict[str, str]] = []
+
+        def fake_popen(_cmd, **kwargs):
+            captured_envs.append(dict(kwargs["env"]))
+            proc = mock.MagicMock()
+            proc.poll.return_value = None
+            return proc
+
+        with (
+            mock.patch.object(
+                egress_router_mod, "get_egress_router", return_value=router
+            ),
+            mock.patch.object(c1, "_sandbox_profile", return_value=None),
+            mock.patch.object(c2, "_sandbox_profile", return_value=None),
+            mock.patch("subprocess.Popen", side_effect=fake_popen),
+        ):
+            c1.process = c1._spawn({})
+            c2.process = c2._spawn({})
+            assert c1._egress_worker_id is not None
+            assert c2._egress_worker_id is not None
+            assert c1._egress_worker_id != c2._egress_worker_id
+            assert ":" not in c1._egress_worker_id
+            assert ":" not in c2._egress_worker_id
+
+            # Deregister c1 (e.g. finished draining) -> c2's token must remain valid
+            c1._deregister()
+            p2 = urlsplit(captured_envs[1]["HTTP_PROXY"])
+            auth2 = "Basic " + base64.b64encode(
+                f"{p2.username}:{p2.password}".encode("utf-8")
+            ).decode("ascii")
+            assert router._authenticate(auth2) is not None
+            p1 = urlsplit(captured_envs[0]["HTTP_PROXY"])
+            auth1 = "Basic " + base64.b64encode(
+                f"{p1.username}:{p1.password}".encode("utf-8")
+            ).decode("ascii")
+            assert router._authenticate(auth1) is None
+            c2._deregister()
+    finally:
+        router.shutdown()
+
+
+def test_detach_replaced_release_preserves_active_egress_route():
+    egress_router_mod = pytest.importorskip("provider_hub.egress_router")
+    router = egress_router_mod.EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            egress_router_mod.EgressRoute(
+                plugin_id="vpn_a",
+                mode="external_proxy",
+                upstream_proxy_url="http://127.0.0.1:8888",
+                kill_switch=True,
+            )
+        )
+        with (
+            mock.patch.object(
+                egress_router_mod, "get_egress_router", return_value=router
+            ),
+            mock.patch(
+                "provider_hub.kinds.live.LiveWorkerKind.detach", return_value=[]
+            ),
+            mock.patch.object(
+                egress_kind_mod, "restart_network_workers_after_drain"
+            ) as restart_mock,
+        ):
+            # Draining an old release key during live upgrade must NOT disable the route
+            egress_kind_mod.EGRESS_PROXY_KIND.detach(
+                "vpn_a", withdraw=False, release_key="rel-v1"
+            )
+            assert router.is_routing_active() is True
+            assert restart_mock.call_count == 0
+
+            # Disabling / withdrawing DOES disable the route and rebind workers
+            egress_kind_mod.EGRESS_PROXY_KIND.detach("vpn_a", withdraw=True)
+            assert router.is_routing_active() is False
+            assert restart_mock.call_count == 1
+    finally:
+        router.shutdown()
+
+
+def test_apply_route_rebinds_workers_when_activating_or_disabling_without_kill_switch():
+    egress_router_mod = pytest.importorskip("provider_hub.egress_router")
+    router = egress_router_mod.EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        with (
+            mock.patch.object(
+                egress_router_mod, "get_egress_router", return_value=router
+            ),
+            mock.patch(
+                "provider_hub.capabilities.live_row",
+                return_value=_egress_installation("vpn_a"),
+            ),
+            mock.patch("provider_hub.capabilities.live_active", return_value=True),
+            mock.patch.object(
+                egress_kind_mod, "restart_network_workers_after_drain"
+            ) as restart_mock,
+        ):
+            # OFF -> ON with kill_switch=False must still rebind existing resident workers
+            host_ops.host_egress_call(
+                {
+                    "op": "apply_route",
+                    "route": {
+                        "mode": "external_proxy",
+                        "proxy_url": "http://127.0.0.1:8888",
+                        "kill_switch": False,
+                    },
+                },
+                10.0,
+                caller_id="vpn_a",
+            )
+            assert restart_mock.call_count == 1
+
+            # Swapping upstream server while active + kill_switch=False triggers ZERO restarts
+            host_ops.host_egress_call(
+                {
+                    "op": "apply_route",
+                    "route": {
+                        "mode": "external_proxy",
+                        "proxy_url": "http://127.0.0.1:8889",
+                        "kill_switch": False,
+                    },
+                },
+                10.0,
+                caller_id="vpn_a",
+            )
+            assert restart_mock.call_count == 1
+
+            # ON (kill_switch=False) -> OFF rebinds workers back to direct
+            host_ops.host_egress_call(
+                {
+                    "op": "apply_route",
+                    "route": {"mode": "disabled", "kill_switch": False},
+                },
+                10.0,
+                caller_id="vpn_a",
+            )
+            assert restart_mock.call_count == 2
+    finally:
+        router.shutdown()

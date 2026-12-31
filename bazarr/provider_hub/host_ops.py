@@ -3980,7 +3980,7 @@ def host_egress_call(
         manifest = raw_manifest if isinstance(raw_manifest, Mapping) else {}
         plugin_name = str(route_data.get("label") or manifest.get("name") or caller_id)
 
-        prev_ks = worker_kill_switch_enforced(router)
+        prev_state = (router.is_routing_active(), worker_kill_switch_enforced(router))
         try:
             snapshot = router.apply_route(
                 EgressRoute(
@@ -4002,7 +4002,8 @@ def host_egress_call(
         except ValueError as exc:
             raise _err("invalid", str(exc)) from None
 
-        if worker_kill_switch_enforced(router) != prev_ks:
+        next_state = (router.is_routing_active(), worker_kill_switch_enforced(router))
+        if next_state != prev_state:
             restart_network_workers_after_drain()
         return snapshot
 
