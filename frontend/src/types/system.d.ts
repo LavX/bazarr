@@ -182,6 +182,8 @@ declare namespace System {
       target: string;
       reason: string;
     };
+    /** Generic host egress proxy router status (managed by an optional egress_proxy plugin). */
+    egress_proxy?: System.EgressProxyStatus;
     /**
      * What confines plugin workers on this host. Absent on responses from
      * before the field existed, so every reader must tolerate undefined.
@@ -193,6 +195,15 @@ declare namespace System {
      * absent on responses from before the field existed.
      */
     dev_plugin_source?: string | null;
+  }
+
+  interface EgressProxyStatus {
+    active: boolean;
+    plugin_id: string | null;
+    plugin_name: string | null;
+    mode: string;
+    state: string;
+    kill_switch: boolean;
   }
 
   interface SandboxStatus {

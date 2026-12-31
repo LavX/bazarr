@@ -1,5 +1,6 @@
 import { FunctionComponent, useState } from "react";
 import {
+  Alert,
   Box,
   Divider,
   Group as MantineGroup,
@@ -61,6 +62,29 @@ import RunSetupAgain from "./RunSetupAgain";
 //   staged change is taken back out, so the form is as if the field was
 //   never touched: no unsaved-changes prompt, and a save sends nothing for
 //   this key and so asks for no password confirmation.
+export const EgressProxyNotice: FunctionComponent<{
+  egressProxy?: System.EgressProxyStatus;
+}> = ({ egressProxy }) => {
+  if (!egressProxy?.active) {
+    return null;
+  }
+  const manager =
+    egressProxy.plugin_name ||
+    egressProxy.plugin_id ||
+    "an active egress proxy plugin";
+  return (
+    <Alert
+      color="blue"
+      variant="light"
+      mb="sm"
+      data-testid="egress-proxy-active-notice"
+    >
+      Outbound traffic routed via {manager}. Manual proxy settings below are
+      overridden while it is active.
+    </Alert>
+  );
+};
+
 export const AuthPasswordInput: FunctionComponent = () => {
   const { update } = useBaseInput<{ settingKey: string }, string>({
     settingKey: "settings-auth-password",
@@ -395,6 +419,7 @@ const SettingsGeneralView: FunctionComponent = () => {
         </Message>
       </Section>
       <Section header="Proxy">
+        <EgressProxyNotice egressProxy={status?.egress_proxy} />
         <Selector
           clearable
           settingKey="settings-proxy-type"

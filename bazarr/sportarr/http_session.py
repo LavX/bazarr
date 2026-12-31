@@ -26,6 +26,12 @@ class _SportarrSession(requests.Session):
     def request(self, method, url, **kwargs):
         # requests can forward X-Api-Key to another origin on redirects.
         kwargs["allow_redirects"] = False
+        if "proxies" not in kwargs or kwargs["proxies"] is None:
+            from provider_hub.egress_router import session_proxies_for
+
+            proxies = session_proxies_for(url)
+            if proxies:
+                kwargs["proxies"] = proxies
         return super().request(method, url, **kwargs)
 
 

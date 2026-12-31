@@ -229,11 +229,16 @@ def _post_negotiate(negotiate_url, headers, proxies, ssl_context):
     verify_ssl = (
         True if ssl_context is None else ssl_context.verify_mode != ssl.CERT_NONE
     )
+    resolved_proxies = proxies
+    if not resolved_proxies:
+        from provider_hub.egress_router import session_proxies_for
+
+        resolved_proxies = session_proxies_for(negotiate_url) or None
     try:
         return requests.post(
             negotiate_url,
             headers=headers,
-            proxies=proxies or None,
+            proxies=resolved_proxies or None,
             verify=verify_ssl,
             timeout=NEGOTIATE_TIMEOUT,
         )
@@ -371,6 +376,7 @@ def patch_signalrcore_stop():
 
 
 def build_signalr_connection(url, headers):
+    from provider_hub.egress_router import session_proxies_for
     from signalrcore.hub_connection_builder import HubConnectionBuilder
     from signalrcore.protocol.json_hub_protocol import JsonHubProtocol
 
@@ -382,6 +388,9 @@ def build_signalr_connection(url, headers):
             {"type": "raw", "keep_alive_interval": 5, "max_attempts": None}
         )
     )
+    proxies = session_proxies_for(url)
+    if proxies:
+        builder.proxies = proxies
     # The stock raw handler waits one fixed interval between attempts, which
     # left the feed down for minutes after the arr was back.
     builder.reconnection_handler = _make_reconnection_handler()

@@ -66,6 +66,12 @@ class OwnedHTTPTransport:
         timer.start()
         try:
             command = {"url": url, "streaming": streaming, "timeout": timeout, **kwargs}
+            if "proxies" not in command or command["proxies"] is None:
+                from provider_hub.egress_router import session_proxies_for
+
+                proxies = session_proxies_for(url)
+                if proxies:
+                    command["proxies"] = proxies
             if first:
                 command["sys_path"] = [str(path) for path in sys.path]
             encoded = json.dumps(command).encode("utf-8") + b"\n"

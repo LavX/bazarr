@@ -18,7 +18,6 @@ import configparser
 import yaml
 import platform
 
-from urllib.parse import quote_plus
 from .host_policy import normalize_trusted_proxy
 from provider_hub.endpoints import (
     AI_HARNESS_SETTING_PATH,
@@ -5318,20 +5317,9 @@ def configure_captcha_func():
 
 
 def configure_proxy_func():
-    if settings.proxy.type:
-        if settings.proxy.username != "" and settings.proxy.password != "":
-            proxy = (
-                f"{settings.proxy.type}://{quote_plus(settings.proxy.username)}:"
-                f"{quote_plus(settings.proxy.password)}@{settings.proxy.url}:{settings.proxy.port}"
-            )
-        else:
-            proxy = (
-                f"{settings.proxy.type}://{settings.proxy.url}:{settings.proxy.port}"
-            )
-        os.environ["HTTP_PROXY"] = str(proxy)
-        os.environ["HTTPS_PROXY"] = str(proxy)
-        exclude = ",".join(settings.proxy.exclude)
-        os.environ["NO_PROXY"] = exclude
+    from provider_hub.egress_router import apply_proxy_environment
+
+    apply_proxy_environment(settings)
 
 
 _SSL_VERIFY_SERVICES = frozenset({"sonarr", "radarr", "plex"})
