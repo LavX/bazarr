@@ -84,6 +84,7 @@ const NotificationForm: FunctionComponent<Props> = ({
     >
       <Stack>
         <Selector
+          label="Notification service"
           searchable
           disabled={payload !== null}
           {...options}
@@ -95,6 +96,7 @@ const NotificationForm: FunctionComponent<Props> = ({
         ></Selector>
         <div hidden={form.values.selection === null}>
           <Textarea
+            label="Notification URL"
             minRows={4}
             placeholder="URL"
             {...form.getInputProps("url")}

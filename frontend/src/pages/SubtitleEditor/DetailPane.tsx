@@ -72,7 +72,6 @@ const timeInputStyle: React.CSSProperties = {
   borderRadius: "var(--bz-radius-xs)",
   padding: "8px 10px",
   color: "var(--bz-stat-processing)",
-  outline: "none",
   width: "100%",
   boxSizing: "border-box",
 };
@@ -228,6 +227,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
 
     const handleTextKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter" && !e.ctrlKey && !e.shiftKey && !e.altKey) {
           // Plain Enter: commit and advance to next cue
           e.preventDefault();
@@ -336,6 +336,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
               type="text"
               value={formatTimestamp(currentTimeMs)}
               readOnly
+              aria-label="Start time (no cue selected)"
               title="Start time (no cue selected)"
               style={{
                 ...timeInputStyle,
@@ -352,6 +353,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
               type="text"
               value={formatTimestamp(currentTimeMs + 3000)}
               readOnly
+              aria-label="End time (no cue selected)"
               title="End time (no cue selected)"
               style={{
                 ...timeInputStyle,
@@ -385,8 +387,11 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
           </div>
           {/* Empty text area */}
           <div style={{ minWidth: 0 }}>
-            <div style={labelStyle}>No Cue Selected</div>
+            <label htmlFor="subtitle-cue-empty-text" style={labelStyle}>
+              No Cue Selected
+            </label>
             <textarea
+              id="subtitle-cue-empty-text"
               value=""
               readOnly
               placeholder="No cue at current position. Press Ctrl+Shift+Enter to create one."
@@ -403,7 +408,6 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
                 resize: "vertical",
                 width: "100%",
                 boxSizing: "border-box",
-                outline: "none",
                 opacity: 0.6,
               }}
             />
@@ -547,6 +551,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
             onChange={(e) => setStartDraft(e.target.value)}
             onBlur={handleStartBlur}
             onWheel={handleWheel("start")}
+            aria-label="Start time"
             title="Start time"
             style={{
               ...timeInputStyle,
@@ -565,6 +570,7 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
             onChange={(e) => setEndDraft(e.target.value)}
             onBlur={handleEndBlur}
             onWheel={handleWheel("end")}
+            aria-label="End time"
             title="End time"
             style={{
               ...timeInputStyle,
@@ -597,8 +603,11 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
         </div>
         {/* Text area */}
         <div style={{ minWidth: 0 }}>
-          <div style={labelStyle}>Cue #{cueIndex + 1} Text</div>
+          <label htmlFor="subtitle-cue-text" style={labelStyle}>
+            Cue #{cueIndex + 1} Text
+          </label>
           <textarea
+            id="subtitle-cue-text"
             ref={textareaRef}
             value={textDraft}
             onChange={(e) => {
@@ -622,7 +631,6 @@ const DetailPane = forwardRef<DetailPaneHandle, DetailPaneProps>(
               resize: "vertical",
               width: "100%",
               boxSizing: "border-box",
-              outline: "none",
             }}
             onClick={updateCursorPos}
             onKeyUp={updateCursorPos}

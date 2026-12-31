@@ -1,4 +1,4 @@
-import { FunctionComponent, useEffect, useMemo, useState } from "react";
+import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Badge,
@@ -215,8 +215,11 @@ const InstanceFormModal: FunctionComponent<Props> = ({
     testById.reset();
   };
 
+  const formRef = useRef<HTMLFormElement>(null);
+
   const form = useForm<FormValues>({
     initialValues: initialValues(kind, instance),
+    validateInputOnBlur: true,
     validate: {
       pathMappings: (value, values) =>
         values.kind === "sportarr" &&
@@ -372,104 +375,114 @@ const InstanceFormModal: FunctionComponent<Props> = ({
 
   const saving = create.isPending || update.isPending;
 
-  const submit = form.onSubmit((values) => {
-    const perform = () => {
-      const common = {
-        name: values.name.trim(),
-        ip: values.ip.trim(),
-        port: Number(values.port),
-        base_url: normalizeBaseUrl(values.baseUrl),
-        ssl: values.ssl,
-        verify_ssl: values.verifySsl,
-        http_timeout: Number(values.httpTimeout),
-        enabled: values.enabled,
-      };
-      const typed = values.apiKey.trim();
-      if (instance) {
-        const body: ArrInstanceUpdate = {
-          ...common,
-          is_default: values.isDefault,
-          // Always sent so clearing every override (an empty object) removes the
-          // stored block server-side; an absent key would instead preserve it.
-          subtitle_settings: values.subtitleSettings,
-          media_defaults: values.mediaDefaults,
-          // Always sent for a Sportarr, for the same reason subtitle_settings
-          // above is: the blob is the complete set of overrides, so omitting it
-          // when empty made clearing the last one impossible.
-          ...(values.kind === "sportarr"
-            ? { sports_settings: values.sportsSettings }
-            : {}),
+  const submit = form.onSubmit(
+    (values) => {
+      const perform = () => {
+        const common = {
+          name: values.name.trim(),
+          ip: values.ip.trim(),
+          port: Number(values.port),
+          base_url: normalizeBaseUrl(values.baseUrl),
+          ssl: values.ssl,
+          verify_ssl: values.verifySsl,
+          http_timeout: Number(values.httpTimeout),
+          enabled: values.enabled,
         };
-        if (
-          values.kind === "sportarr" &&
-          JSON.stringify(values.pathMappings) !==
-            JSON.stringify(instance.path_mappings ?? [])
-        ) {
-          body["path_mappings"] = values.pathMappings;
-        }
-        if (hasStoredKey) {
-          if (keyMode === "replace" && typed.length) {
+        const typed = values.apiKey.trim();
+        if (instance) {
+          const body: ArrInstanceUpdate = {
+            ...common,
+            is_default: values.isDefault,
+            // Always sent so clearing every override (an empty object) removes the
+            // stored block server-side; an absent key would instead preserve it.
+            subtitle_settings: values.subtitleSettings,
+            media_defaults: values.mediaDefaults,
+            // Always sent for a Sportarr, for the same reason subtitle_settings
+            // above is: the blob is the complete set of overrides, so omitting it
+            // when empty made clearing the last one impossible.
+            ...(values.kind === "sportarr"
+              ? { sports_settings: values.sportsSettings }
+              : {}),
+          };
+          if (
+            values.kind === "sportarr" &&
+            JSON.stringify(values.pathMappings) !==
+              JSON.stringify(instance.path_mappings ?? [])
+          ) {
+            body["path_mappings"] = values.pathMappings;
+          }
+          if (hasStoredKey) {
+            if (keyMode === "replace" && typed.length) {
+              body.api_key = typed;
+            }
+            if (keyMode === "clear") {
+              body.clear_api_key = true;
+            }
+          } else if (typed.length) {
             body.api_key = typed;
           }
-          if (keyMode === "clear") {
-            body.clear_api_key = true;
-          }
-        } else if (typed.length) {
-          body.api_key = typed;
-        }
-        update.mutate(
-          { id: instance.id, body },
-          {
+          update.mutate(
+            { id: instance.id, body },
+            {
+              onSuccess: () => {
+                showNotification({
+                  color: "green",
+                  message: `Instance "${common.name}" updated`,
+                });
+                onClose();
+              },
+            },
+          );
+        } else {
+          const body = buildArrInstanceCreateBody(values.kind, {
+            name: common.name,
+            ip: common.ip,
+            port: common.port,
+            base_url: common.base_url,
+            ssl: common.ssl,
+            verify_ssl: common.verify_ssl,
+            http_timeout: common.http_timeout,
+            enabled: common.enabled,
+            isDefault: values.isDefault,
+            apiKey: typed.length ? typed : undefined,
+            subtitleSettings: values.subtitleSettings,
+            mediaDefaults: values.mediaDefaults,
+          });
+          if (values.kind === "sportarr")
+            body["sports_settings"] = values.sportsSettings;
+          if (values.kind === "sportarr" && values.pathMappings.length)
+            body["path_mappings"] = values.pathMappings;
+          create.mutate(body, {
             onSuccess: () => {
               showNotification({
                 color: "green",
-                message: `Instance "${common.name}" updated`,
+                message: `Instance "${common.name}" added`,
               });
               onClose();
             },
-          },
-        );
+          });
+        }
+      };
+      if (
+        postprocessingOverrideChanges(
+          values.subtitleSettings,
+          instance?.subtitle_settings,
+        )
+      ) {
+        void runGated(perform, "save these instance settings");
       } else {
-        const body = buildArrInstanceCreateBody(values.kind, {
-          name: common.name,
-          ip: common.ip,
-          port: common.port,
-          base_url: common.base_url,
-          ssl: common.ssl,
-          verify_ssl: common.verify_ssl,
-          http_timeout: common.http_timeout,
-          enabled: common.enabled,
-          isDefault: values.isDefault,
-          apiKey: typed.length ? typed : undefined,
-          subtitleSettings: values.subtitleSettings,
-          mediaDefaults: values.mediaDefaults,
-        });
-        if (values.kind === "sportarr")
-          body["sports_settings"] = values.sportsSettings;
-        if (values.kind === "sportarr" && values.pathMappings.length)
-          body["path_mappings"] = values.pathMappings;
-        create.mutate(body, {
-          onSuccess: () => {
-            showNotification({
-              color: "green",
-              message: `Instance "${common.name}" added`,
-            });
-            onClose();
-          },
-        });
+        perform();
       }
-    };
-    if (
-      postprocessingOverrideChanges(
-        values.subtitleSettings,
-        instance?.subtitle_settings,
-      )
-    ) {
-      void runGated(perform, "save these instance settings");
-    } else {
-      perform();
-    }
-  });
+    },
+    () => {
+      window.requestAnimationFrame(() => {
+        const invalid = formRef.current?.querySelector<HTMLElement>(
+          '[aria-invalid="true"], [data-error="true"]',
+        );
+        invalid?.focus();
+      });
+    },
+  );
 
   return (
     <Modal
@@ -483,7 +496,7 @@ const InstanceFormModal: FunctionComponent<Props> = ({
       size="lg"
       centered
     >
-      <form onSubmit={submit}>
+      <form ref={formRef} onSubmit={submit}>
         <Stack gap="md">
           {!instance && (
             <SegmentedControl
@@ -661,12 +674,27 @@ const InstanceFormModal: FunctionComponent<Props> = ({
           {form.values.kind === "sportarr" && (
             <>
               <Divider label="Path mappings" labelPosition="left" />
-              <SportsPaths
-                value={form.values.pathMappings}
-                onChange={(value) => form.setFieldValue("pathMappings", value)}
-              />
+              <div
+                aria-describedby={
+                  form.errors.pathMappings
+                    ? "sportarr-path-mappings-error"
+                    : undefined
+                }
+              >
+                <SportsPaths
+                  value={form.values.pathMappings}
+                  onChange={(value) =>
+                    form.setFieldValue("pathMappings", value)
+                  }
+                />
+              </div>
               {form.errors.pathMappings && (
-                <Text c="red" size="sm">
+                <Text
+                  id="sportarr-path-mappings-error"
+                  role="alert"
+                  c="red"
+                  size="sm"
+                >
                   {form.errors.pathMappings}
                 </Text>
               )}

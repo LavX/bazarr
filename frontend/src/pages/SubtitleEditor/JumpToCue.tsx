@@ -40,7 +40,6 @@ const inputStyle: React.CSSProperties = {
   color: "var(--bz-text-primary)",
   borderRadius: 4,
   padding: "6px 8px",
-  outline: "none",
   width: 80,
 };
 
@@ -70,6 +69,7 @@ export default function JumpToCue({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -92,10 +92,15 @@ export default function JumpToCue({
 
   return (
     <div style={containerStyle}>
-      <span style={labelStyle}>Go to cue #</span>
+      <label htmlFor="jump-to-cue-input" style={labelStyle}>
+        Go to cue #
+      </label>
       <input
+        id="jump-to-cue-input"
         ref={inputRef}
         type="number"
+        inputMode="numeric"
+        enterKeyHint="go"
         min={1}
         max={cueCount}
         value={value}

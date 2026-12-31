@@ -649,6 +649,7 @@ export default function EditableCueTable({
                 onClick={(e) => handleRowClick(e, cueIndex)}
                 onDoubleClick={(e) => handleRowDoubleClick(e, cueIndex)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter") {
                     e.preventDefault();

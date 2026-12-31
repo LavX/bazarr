@@ -1,4 +1,4 @@
-import { FunctionComponent, ReactNode } from "react";
+import { FunctionComponent, ReactNode, useId } from "react";
 import {
   Input,
   NumberInput,
@@ -139,17 +139,22 @@ type SliderProps = BaseInput<number> &
 export const Slider: FunctionComponent<SliderProps> = (props) => {
   const { value, update, rest } = useBaseInput(props);
   const { label, ...sliderProps } = rest;
+  const labelId = useId();
 
   const { min = 0, max = 100 } = props;
 
   const marks = useSliderMarks([min, max]);
 
   return (
-    <Input.Wrapper label={label}>
+    <Input.Wrapper label={label} labelProps={{ id: labelId }}>
       <MantineSlider
         {...sliderProps}
         marks={marks}
         labelAlwaysOn
+        thumbProps={{
+          ...sliderProps.thumbProps,
+          "aria-labelledby": label ? labelId : undefined,
+        }}
         onChange={update}
         value={value ?? 0}
       ></MantineSlider>

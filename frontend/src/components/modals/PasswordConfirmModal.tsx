@@ -66,15 +66,20 @@ export const PasswordConfirmView: FunctionComponent<
   };
 
   return (
-    <form onSubmit={submit}>
+    <form noValidate onSubmit={submit}>
       <Stack gap="sm">
         <Text size="sm" c="var(--bz-text-secondary)">
           Confirm your password to {action}. The confirmation is remembered for
           ten minutes.
         </Text>
         <PasswordInput
+          name="password"
           label="Password"
           placeholder="Your password"
+          autoComplete="current-password"
+          enterKeyHint="done"
+          required
+          withAsterisk={false}
           value={password}
           onChange={(event) => setPassword(event.currentTarget.value)}
           error={error}
