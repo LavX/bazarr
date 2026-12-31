@@ -277,11 +277,7 @@ export const WhatsNewView: FunctionComponent<WhatsNewViewProps> = ({
               event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            const supportsNativeClosedBy =
-              typeof HTMLDialogElement !== "undefined" &&
-              "closedBy" in HTMLDialogElement.prototype;
             if (
-              !supportsNativeClosedBy &&
               backdropPointerDownRef.current &&
               event.target === event.currentTarget
             ) {

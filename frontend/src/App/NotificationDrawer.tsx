@@ -254,28 +254,32 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                       <Stack key={status} mt="md">
                         <Group justify="space-between" wrap="nowrap">
                           <Group gap="xs">
-                            <UnstyledButton
-                              type="button"
-                              aria-expanded={!collapsedSections[status]}
-                              aria-label={`${collapsedSections[status] ? "Expand" : "Collapse"} ${startCase(status)} jobs`}
-                              onClick={() => toggleSection(status)}
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 8,
-                              }}
-                            >
-                              <FontAwesomeIcon
-                                icon={
-                                  collapsedSections[status]
-                                    ? faChevronDown
-                                    : faChevronUp
-                                }
-                                size="sm"
-                                style={{ opacity: 0.5 }}
-                              />
-                              <Title order={3}>{startCase(status)}</Title>
-                            </UnstyledButton>
+                            <Title order={3}>
+                              <UnstyledButton
+                                type="button"
+                                aria-expanded={!collapsedSections[status]}
+                                aria-label={`${collapsedSections[status] ? "Expand" : "Collapse"} ${startCase(status)} jobs`}
+                                onClick={() => toggleSection(status)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  font: "inherit",
+                                  color: "inherit",
+                                }}
+                              >
+                                <FontAwesomeIcon
+                                  icon={
+                                    collapsedSections[status]
+                                      ? faChevronDown
+                                      : faChevronUp
+                                  }
+                                  size="sm"
+                                  style={{ opacity: 0.5 }}
+                                />
+                                <span>{startCase(status)}</span>
+                              </UnstyledButton>
+                            </Title>
                             {status !== "running" && (
                               <Menu
                                 position="bottom-end"
