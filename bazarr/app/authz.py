@@ -418,6 +418,8 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "translation/history/<int:history_id>": {"GET": _TRANSLATE},
     "translation/jobs/<int:job_id>/cancel": {"POST": _TRANSLATE},
     "translation/jobs/<int:job_id>/retry": {"POST": _TRANSLATE},
+    "translation/jobs/bulk/cancel": {"POST": _TRANSLATE},
+    "translation/jobs/bulk/retry": {"POST": _TRANSLATE},
     "translation/queue": {"GET": _TRANSLATE},
     "translation/stats": {"GET": _TRANSLATE},
     "translation/summary": {"GET": _TRANSLATE},
