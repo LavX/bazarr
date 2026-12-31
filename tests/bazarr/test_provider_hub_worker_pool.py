@@ -34,6 +34,7 @@ from provider_hub.runtime.pool import (
     FolderBudget,
     MemorySample,
     PoolClosed,
+    PoolCodes,
     PoolHostCall,
     PoolLimits,
     PoolUnavailable,
@@ -6323,3 +6324,127 @@ def test_every_pool_side_teardown_marks_the_worker_as_ending_before_it_signals(
         call(slot)
     assert seen and all(ending for _what, ending in seen)
     assert {what for what, _ending in seen} == {"stop", "close"}
+
+
+# ------------------------------- synchronous borrow() kill translation and policy-kill logging
+
+
+def test_borrow_translates_pool_memory_kill_into_worker_killed_and_logs_warning(
+    make_pool, caplog
+):
+    used = {"bytes": 10 * MIB}
+    pool = make_pool(
+        memory_reader=lambda pid: MemorySample(used["bytes"], used["bytes"], 1, "test")
+    )
+    pool.register(
+        definition(
+            memory_limit_bytes=100 * MIB,
+            runtime=lambda *_: StubProcessRuntime(),
+        )
+    )
+    cause = RuntimeError("worker closed stdout")
+    with caplog.at_level(logging.WARNING, logger="provider_hub.runtime.pool"):
+        with pytest.raises(WorkerKilled) as exc_info:
+            with pool.borrow("tr"):
+                used["bytes"] = 150 * MIB
+                pool.sweep()
+                raise cause
+    assert exc_info.value.code == PoolCodes.MEMORY_LIMIT
+    assert "over its 100 MiB limit" in str(exc_info.value)
+    assert exc_info.value.__cause__ is cause
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "stopping worker" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "tr: stopping worker:" in warnings[0]
+    assert "over its 100 MiB limit" in warnings[0]
+
+
+def test_borrow_preserves_non_pool_error_when_stopped_without_kill_reason(make_pool):
+    pool = make_pool()
+    pool.register(definition(runtime=lambda *_: StubProcessRuntime()))
+    original = RuntimeError("worker closed stdout")
+    with pytest.raises(RuntimeError) as exc_info:
+        with pool.borrow("tr"):
+            pool.unregister("tr")
+            raise original
+    assert exc_info.value is original
+
+
+def test_borrow_preserves_preflight_worker_killed_before_send(make_pool):
+    pool = make_pool(
+        memory_reader=lambda pid: MemorySample(150 * MIB, 150 * MIB, 1, "test")
+    )
+    pool.register(
+        definition(
+            memory_limit_bytes=100 * MIB,
+            runtime=lambda *_: StubProcessRuntime(),
+        )
+    )
+    with pytest.raises(WorkerKilled) as exc_info:
+        with pool.borrow("tr"):
+            raise AssertionError("body must not run after preflight kill")
+    assert exc_info.value.code == PoolCodes.MEMORY_LIMIT
+    assert exc_info.value.before_send is True
+
+
+def test_hub_proxy_provider_surfaces_pool_memory_kill_as_worker_error_not_interrupted(
+    make_pool, monkeypatch
+):
+    from provider_hub import resident
+    from provider_hub.registry import HubProxyProvider
+    from provider_hub.worker import WorkerCancelled, WorkerError
+    from subliminal_patch.core import ProviderCallInterruptedError
+
+    used = {"bytes": 10 * MIB}
+    pool = make_pool(
+        memory_reader=lambda pid: MemorySample(used["bytes"], used["bytes"], 1, "test")
+    )
+    monkeypatch.setattr(resident, "provider_worker_pool", lambda: pool)
+
+    class FakeClient:
+        def __init__(self):
+            self._lock = threading.Lock()
+            self._closed = False
+            self.process = StubProcess()
+            self.resident_pool_managed = False
+            self.cancelled = threading.Event()
+
+        def _has_exited(self, process):
+            return process.returncode is not None
+
+        def cancel(self):
+            self._closed = True
+            self.process.returncode = -9
+            self.cancelled.set()
+
+        def stop(self, grace_seconds=5.0):
+            self.cancel()
+
+    class Proxy(HubProxyProvider):
+        provider_name = "whisperai"
+        pooled_worker = True
+
+        def _new_worker(self):
+            return FakeClient()
+
+    proxy = Proxy()
+    with pytest.raises(WorkerError) as exc_info:
+        with proxy._operation():
+            used["bytes"] = 650 * MIB
+            pool.sweep()
+            assert proxy._worker().cancelled.wait(5.0)
+            raise WorkerCancelled("worker closed stdout")
+    assert not isinstance(exc_info.value, WorkerCancelled)
+    assert "over its 512 MiB limit" in str(exc_info.value)
+
+    # Intentional removal (no kill_reason) must still surface as ProviderCallInterruptedError.
+    used["bytes"] = 10 * MIB
+    proxy_detach = Proxy()
+    with pytest.raises(ProviderCallInterruptedError):
+        with proxy_detach._operation():
+            _pool, key = proxy_detach._worker_slot
+            _pool.unregister(key)
+            raise WorkerCancelled("worker closed stdout")
