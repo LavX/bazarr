@@ -405,10 +405,6 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     },
     "system/jobs/result": {"GET": _LIB_READ},
     # --- Translation jobs & status (translate) vs config (admin) ---
-    "translator/jobs": {"GET": _TRANSLATE},
-    "translator/jobs/<job_id>": {"GET": _TRANSLATE, "DELETE": _TRANSLATE},
-    "translator/status": {"GET": _TRANSLATE},
-    "translator/models": {"GET": _TRANSLATE},
     "translator/editor": {
         "GET": _TRANSLATE,
         "POST": _TRANSLATE,
@@ -423,8 +419,6 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "translation/queue": {"GET": _TRANSLATE},
     "translation/stats": {"GET": _TRANSLATE},
     "translation/summary": {"GET": _TRANSLATE},
-    "translator/config": {"GET": _ADMIN},
-    "translator/test": {"POST": _ADMIN},
     "translation/state": {"GET": _ADMIN},
     "translation/limits": {"PUT": _ADMIN},
     "translation/pointers": {"PUT": _ADMIN},
