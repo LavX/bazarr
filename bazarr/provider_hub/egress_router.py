@@ -37,7 +37,7 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ PROXY_ENV_KEYS: tuple[str, ...] = (
     "no_proxy",
 )
 
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))  # 100.64.0.0/10 RFC 6598 CGNAT
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan")
 _MAX_HEADER_BYTES = 65536
 _CONNECT_TIMEOUT = 15.0
@@ -393,8 +393,16 @@ def _parse_upstream(
     port = parsed.port or (443 if scheme == "https" else 80)
     if not (1 <= port <= 65535):
         raise ValueError("Upstream egress proxy port out of range")
-    user = username if username is not None else parsed.username
-    pwd = password if password is not None else parsed.password
+    user = (
+        username
+        if username is not None
+        else (unquote(parsed.username) if parsed.username is not None else None)
+    )
+    pwd = (
+        password
+        if password is not None
+        else (unquote(parsed.password) if parsed.password is not None else None)
+    )
     if (user and _has_ctl(user)) or (pwd and _has_ctl(pwd)):
         raise ValueError("Upstream egress proxy credentials contain control characters")
     auth_header: str | None = None
@@ -490,7 +498,7 @@ def _relay_bidirectional(
         return
 
     sockets = [client_sock, upstream_sock]
-    while len(sockets) == 2:
+    while sockets:
         try:
             readable, _, exceptional = select.select(
                 sockets, [], sockets, _RELAY_IDLE_TIMEOUT
@@ -499,7 +507,7 @@ def _relay_bidirectional(
             break
         if exceptional or not readable:
             break
-        for src in readable:
+        for src in list(readable):
             dst = upstream_sock if src is client_sock else client_sock
             try:
                 data = src.recv(_RELAY_CHUNK_BYTES)
@@ -511,11 +519,76 @@ def _relay_bidirectional(
                 except OSError:
                     pass
                 sockets.remove(src)
-                break
+                continue
             try:
                 dst.sendall(data)
             except OSError:
                 return
+
+
+def _read_chunk_line(src: socket.socket, buf: bytearray) -> bytes | None:
+    """Read a CRLF-terminated line from ``buf`` + ``src`` (bounded to ``_MAX_HEADER_BYTES``)."""
+    while True:
+        idx = buf.find(b"\r\n")
+        if idx >= 0:
+            end = idx + 2
+            line = bytes(buf[:end])
+            del buf[:end]
+            return line
+        if len(buf) >= _MAX_HEADER_BYTES:
+            return None
+        chunk = src.recv(_RELAY_CHUNK_BYTES)
+        if not chunk:
+            return None
+        buf.extend(chunk)
+
+
+def _forward_exact(
+    src: socket.socket, dst: socket.socket, buf: bytearray, count: int
+) -> bool:
+    """Forward exactly ``count`` bytes from ``buf`` + ``src`` to ``dst``."""
+    remaining = count
+    if buf:
+        take = min(len(buf), remaining)
+        dst.sendall(bytes(buf[:take]))
+        del buf[:take]
+        remaining -= take
+    while remaining > 0:
+        chunk = src.recv(min(_RELAY_CHUNK_BYTES, remaining))
+        if not chunk:
+            return False
+        dst.sendall(chunk)
+        remaining -= len(chunk)
+    return True
+
+
+def _drain_chunked(src: socket.socket, dst: socket.socket, remainder: bytes) -> None:
+    """Stream an RFC 9112 chunked HTTP body by parsing exact hex chunk sizes and trailers."""
+    buf = bytearray(remainder)
+    while True:
+        size_line = _read_chunk_line(src, buf)
+        if size_line is None:
+            return
+        dst.sendall(size_line)
+        size_token = size_line[:-2].split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(size_token, 16)
+        except ValueError:
+            return
+        if chunk_size < 0:
+            return
+        if chunk_size == 0:
+            # Forward optional trailer headers until terminating empty CRLF line.
+            while True:
+                trailer = _read_chunk_line(src, buf)
+                if trailer is None:
+                    return
+                dst.sendall(trailer)
+                if trailer == b"\r\n":
+                    return
+        # Forward exact chunk payload + trailing CRLF without scanning body bytes.
+        if not _forward_exact(src, dst, buf, chunk_size + 2):
+            return
 
 
 def _drain_remaining(
@@ -538,16 +611,7 @@ def _drain_remaining(
             is_chunked = True
 
     if is_chunked:
-        if remainder:
-            dst.sendall(remainder)
-        buf = remainder
-        # Forward until terminating 0-length chunk is seen or EOF.
-        while b"\r\n0\r\n\r\n" not in buf and not buf.startswith(b"0\r\n\r\n"):
-            chunk = src.recv(_RELAY_CHUNK_BYTES)
-            if not chunk:
-                break
-            dst.sendall(chunk)
-            buf = buf[-16:] + chunk
+        _drain_chunked(src, dst, remainder)
         return
 
     if content_length is not None and content_length > 0:
@@ -562,6 +626,23 @@ def _drain_remaining(
                 break
             dst.sendall(chunk)
             sent += len(chunk)
+
+
+def _worker_target_resolves_private(host: str, port: int) -> bool:
+    """Check whether an unleased worker target resolves to a private/local IP."""
+    bare = host.strip().strip("[]").rstrip(".")
+    ip = _normalize_ip(bare)
+    if ip is not None:
+        return is_private_or_local_ip(ip)
+    try:
+        infos = socket.getaddrinfo(bare, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        resolved = _normalize_ip(str(sockaddr[0]))
+        if resolved is not None and is_private_or_local_ip(resolved):
+            return True
+    return False
 
 
 def _forward_response(upstream_sock: socket.socket, client_sock: socket.socket) -> None:
@@ -723,7 +804,20 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
             )
             return
 
-        # Upstream proxy tunnel (strict DNS-at-proxy: never resolve target host locally).
+        # Unleased worker anti-SSRF: reject hostnames resolving to private/local IPs
+        # before forwarding to the upstream proxy (core stays strictly DNS-at-proxy).
+        if role == "worker" and _worker_target_resolves_private(host, port):
+            router._inc("blocked")
+            _send_simple_response(
+                sock,
+                403,
+                "Forbidden",
+                "Target blocked by egress policy",
+                extra_headers={"X-Bazarr-Egress": "blocked_ssrf"},
+            )
+            return
+
+        # Upstream proxy tunnel (core keeps strict DNS-at-proxy).
         upstream, kill_switch, timeout = router._upstream_snapshot()
         if upstream is None:
             if kill_switch:
@@ -918,6 +1012,19 @@ class _ProxyRequestHandler(socketserver.BaseRequestHandler):
                     role == "worker"
                     and (host.lower().strip("[]"), port) not in leased_targets
                 ),
+            )
+            return
+
+        # Unleased worker anti-SSRF: reject hostnames resolving to private/local IPs
+        # before forwarding to the upstream proxy (core stays strictly DNS-at-proxy).
+        if role == "worker" and _worker_target_resolves_private(host, port):
+            router._inc("blocked")
+            _send_simple_response(
+                sock,
+                403,
+                "Forbidden",
+                "Target blocked by egress policy",
+                extra_headers={"X-Bazarr-Egress": "blocked_ssrf"},
             )
             return
 

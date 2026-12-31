@@ -10,7 +10,9 @@ import socketserver
 import threading
 import types
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
+import pytest
 import requests
 
 from provider_hub import egress_router
@@ -771,3 +773,163 @@ def test_http_ctl_rejection_and_connection_nominated_hop_by_hop_stripping():
         router.shutdown()
         upstream.shutdown()
         upstream.server_close()
+
+
+def test_worker_upstream_blocks_hostname_resolving_to_private_ip():
+    upstream = _MockUpstreamProxy(echo_body=b"should-not-reach")
+    router = EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            EgressRoute(
+                plugin_id="sample_vpn",
+                mode=MODE_EXTERNAL_PROXY,
+                upstream_proxy_url=f"http://127.0.0.1:{upstream.port}",
+                kill_switch=True,
+            )
+        )
+        assert router.port is not None
+        worker_url = router.issue_worker_token("w-ssrf")
+        parsed_w = urlsplit(worker_url)
+        w_auth = _basic_auth(parsed_w.username or "", parsed_w.password or "")
+
+        real_getaddrinfo = socket.getaddrinfo
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            if str(host) == "rebind.public.example":
+                return [
+                    (
+                        socket.AF_INET,
+                        socket.SOCK_STREAM,
+                        socket.IPPROTO_TCP,
+                        "",
+                        ("127.0.0.1", int(port or 80)),
+                    )
+                ]
+            return real_getaddrinfo(host, port, *args, **kwargs)
+
+        with patch.object(socket, "getaddrinfo", side_effect=fake_getaddrinfo):
+            resp_http = _send_raw_proxy_request(
+                router.port,
+                (
+                    f"GET http://rebind.public.example/secret HTTP/1.1\r\n"
+                    f"Host: rebind.public.example\r\n"
+                    f"Proxy-Authorization: {w_auth}\r\n\r\n"
+                ).encode("latin-1"),
+            )
+            resp_connect = _send_raw_proxy_request(
+                router.port,
+                (
+                    f"CONNECT rebind.public.example:443 HTTP/1.1\r\n"
+                    f"Host: rebind.public.example:443\r\n"
+                    f"Proxy-Authorization: {w_auth}\r\n\r\n"
+                ).encode("latin-1"),
+            )
+        assert resp_http.startswith(b"HTTP/1.1 403")
+        assert b"X-Bazarr-Egress: blocked_ssrf" in resp_http
+        assert resp_connect.startswith(b"HTTP/1.1 403")
+        assert b"X-Bazarr-Egress: blocked_ssrf" in resp_connect
+        assert upstream.recorded == []
+    finally:
+        router.shutdown()
+        upstream.close_server()
+
+
+def test_parse_upstream_unquotes_url_credentials_only():
+    spec = egress_router._parse_upstream("http://user%3A1:p%40ss%2F2@127.0.0.1:8888")
+    assert spec is not None
+    assert spec.auth_header == _basic_auth("user:1", "p@ss/2")
+
+    # Explicit username/password kwargs stay verbatim (not percent-decoded)
+    spec_kw = egress_router._parse_upstream(
+        "http://127.0.0.1:8888", username="u%401", password="p%402"
+    )
+    assert spec_kw is not None
+    assert spec_kw.auth_header == _basic_auth("u%401", "p%402")
+
+    # Percent-encoded CRLF inside URL credentials is rejected after decoding
+    with pytest.raises(ValueError, match="control characters"):
+        egress_router._parse_upstream("http://u:bad%0d%0a@127.0.0.1:8888")
+
+
+def test_relay_bidirectional_preserves_response_after_half_close():
+    c_app, c_proxy = socket.socketpair()
+    u_proxy, u_app = socket.socketpair()
+    try:
+        relay_thread = threading.Thread(
+            target=egress_router._relay_bidirectional,
+            args=(c_proxy, u_proxy),
+            daemon=True,
+        )
+        relay_thread.start()
+
+        # Client sends payload and immediately half-closes write side
+        c_app.sendall(b"request-bytes")
+        c_app.shutdown(socket.SHUT_WR)
+
+        # Upstream reads until client EOF, then replies and closes
+        received = bytearray()
+        while True:
+            chunk = u_app.recv(1024)
+            if not chunk:
+                break
+            received.extend(chunk)
+        assert bytes(received) == b"request-bytes"
+
+        u_app.sendall(b"full-response-after-half-close")
+        u_app.close()
+
+        reply = bytearray()
+        while True:
+            chunk = c_app.recv(1024)
+            if not chunk:
+                break
+            reply.extend(chunk)
+        assert bytes(reply) == b"full-response-after-half-close"
+        relay_thread.join(timeout=5.0)
+        assert not relay_thread.is_alive()
+    finally:
+        for s in (c_app, c_proxy, u_proxy, u_app):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def test_drain_remaining_chunked_handles_embedded_terminator_bytes():
+    src_w, src_r = socket.socketpair()
+    dst_r, dst_w = socket.socketpair()
+    try:
+        chunk1 = b"before\r\n0\r\n\r\nafter"
+        chunk2 = b"tail-data"
+        wire = (
+            f"{len(chunk1):x}\r\n".encode("ascii")
+            + chunk1
+            + b"\r\n"
+            + f"{len(chunk2):x}\r\n".encode("ascii")
+            + chunk2
+            + b"\r\n"
+            + b"0\r\nX-Trailer: done\r\n\r\n"
+        )
+        # Split remainder mid-chunk so both remainder and socket recv paths are exercised
+        remainder = wire[:12]
+        src_w.sendall(wire[12:])
+        src_w.close()
+
+        egress_router._drain_remaining(
+            src_r, dst_w, remainder, [("Transfer-Encoding", "chunked")]
+        )
+        dst_w.close()
+
+        forwarded = bytearray()
+        while True:
+            part = dst_r.recv(4096)
+            if not part:
+                break
+            forwarded.extend(part)
+        assert bytes(forwarded) == wire
+    finally:
+        for s in (src_w, src_r, dst_r, dst_w):
+            try:
+                s.close()
+            except OSError:
+                pass
