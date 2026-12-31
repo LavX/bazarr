@@ -45,7 +45,7 @@ def _exercise(connection):
     context = MigrationContext.configure(connection, opts={"render_as_batch": True})
     migration = _migration()
     assert migration.revision == REVISION
-    assert migration.down_revision == "b8e3f1a4c920"
+    assert migration.down_revision == "d4f9a2c7e813"
 
     with Operations.context(context):
         migration.upgrade()
