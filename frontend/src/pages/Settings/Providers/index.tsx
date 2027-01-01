@@ -1,10 +1,12 @@
 import { FunctionComponent, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   Accordion,
+  Alert,
   Anchor,
   Box,
   Button,
+  Group,
   Stack,
   Tabs,
   Text as MantineText,
@@ -38,6 +40,7 @@ import {
   UpdatesPanel,
 } from "@/pages/Settings/Providers/hub";
 import { antiCaptchaOption } from "@/pages/Settings/Providers/options";
+import { useFormActions } from "@/pages/Settings/utilities/FormValues";
 import { useSettingValue } from "@/pages/Settings/utilities/hooks";
 import { ProviderView } from "./components";
 import FlareSolverrIntegration, {
@@ -225,32 +228,126 @@ const EnabledProvidersSection: FunctionComponent<{
   );
 };
 
-const SearchBehaviorSection: FunctionComponent = () => (
-  <Stack gap="md">
-    <Stack gap="xs">
-      <Check
-        label="Provider Priority"
-        settingKey="settings-general-use_provider_priority"
+const MT_NOTICE_DISMISSED_KEY = "bazarr.subtitle_hub.mt_notice_dismissed";
+
+const SearchBehaviorSection: FunctionComponent = () => {
+  const enabledProviders =
+    useSettingValue<string[]>("settings-general-enabled_providers") ?? [];
+  const blockProviderMt = useSettingValue<boolean>(
+    "settings-general-block_provider_machine_translated",
+  );
+  const { setValue } = useFormActions();
+  const [noticeDismissed, setNoticeDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MT_NOTICE_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const hasSubtitleCat = enabledProviders.some(
+    (p) => p.toLowerCase() === "subtitlecat",
+  );
+  const showMtNotice = !noticeDismissed && hasSubtitleCat;
+
+  const dismissNotice = () => {
+    setNoticeDismissed(true);
+    try {
+      localStorage.setItem(MT_NOTICE_DISMISSED_KEY, "1");
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  };
+
+  return (
+    <Stack gap="md">
+      {showMtNotice && (
+        <Alert
+          color="orange"
+          variant="light"
+          withCloseButton
+          onClose={dismissNotice}
+          title="Third-party machine-translated subtitles"
+        >
+          <Stack gap="xs">
+            <MantineText size="xs">
+              SubtitleCat is enabled and can supply machine-translated
+              subtitles. You can review or bulk-clean existing third-party
+              machine-translated files in Subtitles without affecting subtitles
+              created by Bazarr+ Translation.
+            </MantineText>
+            <Group gap="xs">
+              <Button
+                component={Link}
+                to="/subtitles?origin=third_party_mt,legacy_subtitlecat"
+                size="compact-xs"
+                variant="light"
+                color="orange"
+              >
+                Review in Subtitles
+              </Button>
+              {blockProviderMt === false && (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  onClick={() =>
+                    setValue(
+                      true,
+                      "settings-general-block_provider_machine_translated",
+                    )
+                  }
+                >
+                  Enable MT blocking
+                </Button>
+              )}
+            </Group>
+          </Stack>
+        </Alert>
+      )}
+      <Stack gap="xs">
+        <Check
+          label="Provider Priority"
+          settingKey="settings-general-use_provider_priority"
+        />
+        <Message>
+          Query providers in priority order and stop when a subtitle meeting the
+          minimum score is found. When disabled, all providers are queried
+          simultaneously and the best result is selected.
+        </Message>
+      </Stack>
+      <Stack gap="xs">
+        <Check
+          label="Block machine-translated subtitles from providers"
+          settingKey="settings-general-block_provider_machine_translated"
+        />
+        <Message>
+          Skip machine-translated subtitles from providers during automatic
+          searches. If a provider is configured to return machine-translated
+          results, they still appear in manual search with an MT label. Does not
+          affect Bazarr+ Translation or Auto Translate.
+        </Message>
+        <Anchor
+          component={Link}
+          to="/subtitles?origin=third_party_mt,legacy_subtitlecat"
+          size="xs"
+        >
+          Manage existing third-party MT subtitles
+        </Anchor>
+      </Stack>
+      <Number
+        label="Provider AI subtitle score penalty (%)"
+        settingKey="settings-general-ai_translated_score_penalty"
+        description="Percentage points taken off the score of third-party provider AI or machine-translated subtitles, so a human subtitle of similar quality wins. 0 turns it off. Does not affect subtitles created by Bazarr+ Translation or Auto Translate."
+        min={0}
+        max={100}
+        step={1}
+        clampBehavior="strict"
+        allowDecimal={false}
+        styles={{ wrapper: { maxWidth: 140 } }}
       />
-      <Message>
-        Query providers in priority order and stop when a subtitle meeting the
-        minimum score is found. When disabled, all providers are queried
-        simultaneously and the best result is selected.
-      </Message>
     </Stack>
-    <Number
-      label="AI-translated subtitle penalty (%)"
-      settingKey="settings-general-ai_translated_score_penalty"
-      description="Percentage points taken off the score of AI-translated subtitles, so a human subtitle of similar quality wins. 0 turns it off. A penalty can push AI translations below your minimum score; they are then only downloaded from manual search."
-      min={0}
-      max={100}
-      step={1}
-      clampBehavior="strict"
-      allowDecimal={false}
-      styles={{ wrapper: { maxWidth: 140 } }}
-    />
-  </Stack>
-);
+  );
+};
 
 const AntiCaptchaSection: FunctionComponent = () => (
   <Stack gap="xs">

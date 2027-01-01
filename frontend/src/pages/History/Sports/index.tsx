@@ -38,6 +38,7 @@ import SourceBadge from "@/components/bazarr/SourceBadge";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import StateIcon from "@/components/StateIcon";
 import TextPopover from "@/components/TextPopover";
+import { HistoryOriginFilter } from "@/pages/History/HistoryOriginFilter";
 import { sourceError, useSourceWrite } from "@/pages/SourceDetail/api";
 import HistoryView from "@/pages/views/HistoryView";
 import SportsActivityFilters from "@/pages/views/SportsActivityFilters";
@@ -94,6 +95,7 @@ const SportsHistoryView: FunctionComponent = () => {
 
   const [language, setLanguage] = useState("");
   const [provider, setProvider] = useState("");
+  const [originFilter, setOriginFilter] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
   const [pending, setPending] = useState<SportsActivityRow | null>(null);
   // Embedded Source rows (track state, not events) are hidden by default; the
@@ -108,6 +110,7 @@ const SportsHistoryView: FunctionComponent = () => {
     leagueId,
     language,
     provider,
+    origin: originFilter ?? undefined,
     action: action ?? undefined,
     includeEmbedded,
   });
@@ -172,6 +175,7 @@ const SportsHistoryView: FunctionComponent = () => {
           <HistoryProvider
             provider={original.provider}
             aiTranslated={original.ai_translated}
+            machineTranslated={original.machine_translated}
             action={original.action}
           />
         ),
@@ -318,7 +322,16 @@ const SportsHistoryView: FunctionComponent = () => {
               }
             />
             <SportsJobFeedback queued={run.data} owner={run.variables?.owner} />
-            <Group justify="flex-end">
+            <Group justify="space-between" wrap="wrap">
+              <HistoryOriginFilter
+                mediaType="sports"
+                providers={[]}
+                providerFilter={provider || null}
+                onProviderChange={(v) => setProvider(v ?? "")}
+                originFilter={originFilter}
+                onOriginChange={setOriginFilter}
+                showProviderSelect={false}
+              />
               <Switch
                 label="Show Embedded Source records"
                 checked={includeEmbedded}

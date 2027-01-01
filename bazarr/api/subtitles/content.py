@@ -129,6 +129,12 @@ def _request_codec():
     return codec.strip().lower() if isinstance(codec, str) and codec.strip() else None
 
 
+def _request_subtitles_path():
+    """Optional indexed subtitle path for exact-file preview disambiguation."""
+    raw = request.args.get("subtitles_path")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
 def _language_non_sync_modifiers(code):
     return sorted(
         modifier.lower()
@@ -226,7 +232,9 @@ def new_subtitle_filename(video_path, language, hi, forced, ext):
     return _subtitle_filename(video_name, suffix, ext)
 
 
-def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=None):
+def resolve_subtitle_path(
+    media_type, media_id, language_code, arr_instance_id=None, *, subtitles_path=None
+):
     """Resolve a subtitle file path from a media ID and language code.
 
     language_code can be like "en", "hu", "en:hi", "en:forced",
@@ -245,7 +253,10 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
 
         try:
             source, subtitle = _resolve_source_subtitle(
-                media_id, language_code, arr_instance_id
+                media_id,
+                language_code,
+                arr_instance_id,
+                subtitles_path=subtitles_path,
             )
         except SourceToolError as error:
             return str(error), error.status
@@ -400,6 +411,7 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
             return -1.0
 
     subtitles_by_lang = {}
+    indexed_by_path = {}
     for item in subtitles_list:
         if not (
             isinstance(item, list)
@@ -409,6 +421,12 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
         ):
             continue
         lang, sub_path = item[0], item[1]
+        indexed_by_path[sub_path] = sub_path
+        mapped_path = path_mappings.path_replace_instance(
+            sub_path, row.arr_instance_id, media_type
+        )
+        if mapped_path:
+            indexed_by_path[mapped_path] = sub_path
         existing = subtitles_by_lang.get(lang)
         if existing is None:
             subtitles_by_lang[lang] = sub_path
@@ -422,7 +440,11 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
             if _entry_mtime(sub_path) > _entry_mtime(existing):
                 subtitles_by_lang[lang] = sub_path
     entry = None
-    if language_code in subtitles_by_lang:
+    if subtitles_path:
+        if subtitles_path not in indexed_by_path:
+            return "Subtitle path is not indexed for this media", 403
+        entry = (language_code, indexed_by_path[subtitles_path])
+    elif language_code in subtitles_by_lang:
         entry = (language_code, subtitles_by_lang[language_code])
 
     if entry is not None:
@@ -653,12 +675,16 @@ def resolve_subtitle_path(media_type, media_id, language_code, arr_instance_id=N
     return resolved_subtitle_path, metadata
 
 
-def _resolve_source_subtitle(item_id, language, arr_instance_id=None):
+def _resolve_source_subtitle(
+    item_id, language, arr_instance_id=None, *, subtitles_path=None
+):
     from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, tool_item
 
     if not _is_valid_language_code(language):
         raise SourceToolError("Invalid language code", 400)
     source, item = tool_item(item_id, arr_instance_id)
+    if subtitles_path:
+        return source, indexed_sidecar(source, item, path=subtitles_path)
     return source, indexed_sidecar(source, item, language=language)
 
 
@@ -1138,10 +1164,13 @@ def _get_media_metadata(media_type, media_id, arr_instance_id=None):
 
 def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
     """Shared handler for subtitle content."""
+    requested_path = _request_subtitles_path()
     if media_type == "source":
         if _request_source() is not None:
             return "Source items support external subtitle content only", 400
-        return _get_source_subtitle_content(media_id, language_code, arr_instance_id)
+        return _get_source_subtitle_content(
+            media_id, language_code, arr_instance_id, subtitles_path=requested_path
+        )
     source = _request_source()
     if source is not None:
         if source != EMBEDDED_SOURCE:
@@ -1153,7 +1182,11 @@ def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=N
             media_type, media_id, language_code, arr_instance_id, codec=_request_codec()
         )
     result = resolve_subtitle_path(
-        media_type, media_id, language_code, arr_instance_id=arr_instance_id
+        media_type,
+        media_id,
+        language_code,
+        arr_instance_id=arr_instance_id,
+        subtitles_path=requested_path,
     )
 
     # Error tuple: subtitle not found for this language
@@ -1213,11 +1246,15 @@ def _get_subtitle_content(media_type, media_id, language_code, arr_instance_id=N
     return response
 
 
-def _get_source_subtitle_content(item_id, language, arr_instance_id):
+def _get_source_subtitle_content(
+    item_id, language, arr_instance_id, *, subtitles_path=None
+):
     from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
 
     try:
-        source, subtitle = _resolve_source_subtitle(item_id, language, arr_instance_id)
+        source, subtitle = _resolve_source_subtitle(
+            item_id, language, arr_instance_id, subtitles_path=subtitles_path
+        )
         operation = SourceSubtitleTool.capture(source, subtitle)
         raw = subtitle.read(max_bytes=MAX_FILE_SIZE + 1)
     except SourceToolError as error:
@@ -1253,6 +1290,7 @@ def _get_source_subtitle_content(item_id, language, arr_instance_id):
 
 def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
     """Pin source and Sports identity before editing a subtitle."""
+    requested_path = _request_subtitles_path()
     if media_type == "source":
         from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
 
@@ -1260,17 +1298,28 @@ def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=
             return "Source items support external subtitle content only", 400
         try:
             source, subtitle = _resolve_source_subtitle(
-                media_id, language_code, arr_instance_id
+                media_id,
+                language_code,
+                arr_instance_id,
+                subtitles_path=requested_path,
             )
             operation = SourceSubtitleTool.capture(source, subtitle)
         except SourceToolError as error:
             return str(error), error.status
         return _save_subtitle_content_guarded(
-            media_type, media_id, language_code, source_tool=operation
+            media_type,
+            media_id,
+            language_code,
+            source_tool=operation,
+            subtitles_path=requested_path,
         )
     if media_type != "sports":
         return _save_subtitle_content_guarded(
-            media_type, media_id, language_code, arr_instance_id
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id,
+            subtitles_path=requested_path,
         )
 
     from sportarr.errors import SportsNotFound
@@ -1288,6 +1337,7 @@ def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=
                     language_code,
                     operation[0].arr_instance_id,
                     sports_operation=operation,
+                    subtitles_path=requested_path,
                 )
             except (ValueError, FileNotFoundError) as exc:
                 # The event existed when the edit began. Losing it or its
@@ -1308,6 +1358,7 @@ def _save_subtitle_content_guarded(
     arr_instance_id=None,
     sports_operation=None,
     source_tool=None,
+    subtitles_path=None,
 ):
     """Shared editor write with an owned publication boundary where available."""
     if source_tool is not None:
@@ -1317,7 +1368,11 @@ def _save_subtitle_content_guarded(
         )
     else:
         result = resolve_subtitle_path(
-            media_type, media_id, language_code, arr_instance_id=arr_instance_id
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id=arr_instance_id,
+            subtitles_path=subtitles_path,
         )
         if isinstance(result[1], int):
             return result[0], result[1]

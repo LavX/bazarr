@@ -80,6 +80,7 @@ import {
   editorSearchWithoutSource,
   readEditorCodec,
   readEditorSource,
+  readEditorSubtitlesPath,
 } from "./editorScope";
 import EditorToolbar from "./EditorToolbar";
 import JumpToCue from "./JumpToCue";
@@ -139,6 +140,7 @@ export default function EditorPage() {
   // Save, and on Save As or a language switch, it works on files.
   const source = readEditorSource(searchParams);
   const codec = readEditorCodec(searchParams);
+  const subtitlesPath = readEditorSubtitlesPath(searchParams);
   const editorSearch = editorSearchWithoutSource(searchParams);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -149,9 +151,14 @@ export default function EditorPage() {
   const editorPath = useCallback(
     (targetLanguage: string) => {
       const path = `/subtitles/edit/${mediaType}/${mediaId}/${encodeURIComponent(targetLanguage)}`;
-      return editorSearch ? `${path}?${editorSearch}` : path;
+      const next = new URLSearchParams(editorSearch);
+      if (targetLanguage !== language) {
+        next.delete("subtitles_path");
+      }
+      const query = next.toString();
+      return query ? `${path}?${query}` : path;
     },
-    [editorSearch, mediaId, mediaType],
+    [editorSearch, language, mediaId, mediaType],
   );
 
   // Fetch subtitle content
@@ -168,6 +175,8 @@ export default function EditorPage() {
     scopedArrInstanceId,
     source,
     codec,
+    undefined,
+    subtitlesPath,
   );
 
   const subtitleKey = JSON.stringify([
@@ -177,6 +186,7 @@ export default function EditorPage() {
     language,
     source,
     codec,
+    subtitlesPath,
   ]);
   const fetchedData = queryResult?.data;
   const fetchedParseResult = useMemo(
@@ -315,6 +325,7 @@ export default function EditorPage() {
     scopedArrInstanceId,
     source,
     codec,
+    subtitlesPath,
   );
 
   useEffect(() => {
@@ -868,6 +879,7 @@ export default function EditorPage() {
           encoding,
           etag: etagRef.current || undefined,
           arrInstanceId: scopedArrInstanceId,
+          subtitlesPath,
         },
         {
           onSuccess: (result) => {
@@ -913,6 +925,7 @@ export default function EditorPage() {
                   encoding,
                   etag: undefined,
                   arrInstanceId: scopedArrInstanceId,
+                  subtitlesPath,
                 },
                 {
                   onSuccess: (result) => {
@@ -977,6 +990,7 @@ export default function EditorPage() {
     parseResult?.metadata,
     finishCreate,
     scopedArrInstanceId,
+    subtitlesPath,
   ]);
 
   const handleReloadConflictedSubtitle = async () => {

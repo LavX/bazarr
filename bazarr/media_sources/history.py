@@ -473,7 +473,7 @@ def history_log_source(
     item, source = _owners(context, target, lock=target is not None)
     snapshot = _snapshot(context, item, source)
     snapshot["video_path"] = result.path or snapshot["video_path"]
-    return repository.insert_history(
+    history_id = repository.insert_history(
         target,
         item_id=item.id if item is not None else None,
         source_id=source.id if source is not None else None,
@@ -500,6 +500,11 @@ def history_log_source(
         upgradedFromId=upgraded_from_id,
         **snapshot,
     )
+    if item is not None:
+        from subtitles.inventory import safe_sync_item_inventory
+
+        safe_sync_item_inventory("source", item.id, session=target)
+    return history_id
 
 
 def refresh_source_upgrade_history(

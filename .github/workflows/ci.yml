@@ -731,6 +731,7 @@ jobs:
             tests/bazarr/test_translation_history_api.py \
             tests/bazarr/test_translation_origin_and_mt_guard.py \
             tests/bazarr/test_machine_translated_history_migration.py \
+            tests/bazarr/test_subtitle_inventory.py \
             tests/bazarr/test_upgrade_embedded_history.py \
             tests/bazarr/test_upgrade_subtitle_toggles.py \
             tests/bazarr/test_users_api.py \

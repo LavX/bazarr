@@ -138,4 +138,9 @@ def history_log_movie(
         return
 
     database.execute(insert(TableHistoryMovie).values(**values))
+    movie_local_id = values.get("movie_id")
+    if isinstance(movie_local_id, int):
+        from subtitles.inventory import safe_sync_item_inventory
+
+        safe_sync_item_inventory("movie", movie_local_id)
     event_stream(type="movie-history")

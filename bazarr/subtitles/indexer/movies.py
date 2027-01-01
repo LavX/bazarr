@@ -430,16 +430,21 @@ def store_subtitles_movie(
                 )
         matching_movies = database.execute(
             scoped(
-                select(TableMovies.radarrId, TableMovies.arr_instance_id).where(
-                    TableMovies.path == original_path
-                ),
+                select(
+                    TableMovies.id,
+                    TableMovies.radarrId,
+                    TableMovies.arr_instance_id,
+                ).where(TableMovies.path == original_path),
                 TableMovies.arr_instance_id,
                 owner_instance_id,
             )
         ).all()
 
+        from subtitles.inventory import safe_sync_item_inventory
+
         for movie in matching_movies:
             if movie:
+                safe_sync_item_inventory("movie", movie.id, session=database)
                 logging.debug(
                     f"BAZARR subtitles found for this movie: {actual_subtitles}"  # noqa: G004
                 )

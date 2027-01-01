@@ -68,6 +68,12 @@ class EpisodesHistory(Resource):
         default=True,
         help="Include the upgradable computation (default includes it)",
     )
+    get_request_parser.add_argument(
+        "provider", type=str, required=False, help="Filter by provider name"
+    )
+    get_request_parser.add_argument(
+        "origin", type=str, required=False, help="Filter by translation origin"
+    )
 
     add_source_arguments(get_request_parser, require_opt_in=True)
 
@@ -170,6 +176,19 @@ class EpisodesHistory(Resource):
         # which only joins TableEpisodes, stays valid.
         elif local_series_id:
             query_conditions.append((TableEpisodes.series_id == local_series_id))
+        from subtitles.translation_origin import history_origin_and_provider_conditions
+
+        query_conditions.extend(
+            history_origin_and_provider_conditions(
+                provider_col=TableHistory.provider,
+                action_col=TableHistory.action,
+                ai_col=TableHistory.ai_translated,
+                mt_col=TableHistory.machine_translated,
+                provider=args.get("provider"),
+                origin=args.get("origin"),
+                is_int_flags=False,
+            )
+        )
 
         stmt = (
             select(

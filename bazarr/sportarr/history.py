@@ -69,6 +69,7 @@ def list_records(
     length=100,
     language=None,
     provider=None,
+    origin=None,
     action=None,
     include_embedded=False,
     *,
@@ -83,6 +84,7 @@ def list_records(
         league_id=league_id,
         language=language,
         provider=provider,
+        origin=origin,
         action=action,
         include_embedded=include_embedded,
         owner_filter=owner_filter,
@@ -107,6 +109,7 @@ def records_query(
     league_id=None,
     language=None,
     provider=None,
+    origin=None,
     action=None,
     include_embedded=False,
     owner_filter=None,
@@ -143,7 +146,20 @@ def records_query(
         query = query.where(table.league_id == league_id)
     if language:
         query = query.where(table.language == language)
-    if provider:
+    if kind == "history":
+        from subtitles.translation_origin import history_origin_and_provider_conditions
+
+        for cond in history_origin_and_provider_conditions(
+            provider_col=table.provider,
+            action_col=table.action,
+            ai_col=table.ai_translated,
+            mt_col=table.machine_translated,
+            provider=provider,
+            origin=origin,
+            is_int_flags=False,
+        ):
+            query = query.where(cond)
+    elif provider:
         query = query.where(table.provider == provider)
     if action is not None and kind == "history":
         query = query.where(table.action == action)
@@ -258,6 +274,9 @@ def sports_history_log(action, event_id, arr_instance_id, result):
             subtitles_path=result.subs_path,
         )
     )
+    from subtitles.inventory import safe_sync_item_inventory
+
+    safe_sync_item_inventory("sports", context.event_id)
     database.commit()
 
 

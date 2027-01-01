@@ -30,15 +30,17 @@ export function buildEditorAutosaveKey(
   arrInstanceId?: number,
   source?: SubtitleSource,
   codec?: string,
+  subtitlesPath?: string,
 ) {
   if (!mediaType || !mediaId || !language) {
     return null;
   }
 
-  const key =
+  const base =
     arrInstanceId === undefined
       ? `bazarr-editor-${mediaType}-${mediaId}-${language}`
       : `bazarr-editor-${mediaType}-${mediaId}-${arrInstanceId}-${language}`;
+  const key = subtitlesPath ? `${base}-${subtitlesPath}` : base;
   // A draft of the embedded track is not a draft of the file that shares its
   // language key, and two text tracks of one key are two drafts: the source
   // and the row's codec both name the draft.
@@ -67,6 +69,16 @@ export function readEditorCodec(
     return undefined;
   }
   return searchParams.get("codec") || undefined;
+}
+
+/** Exact file path when opened from an inventory row with multiple files per language. */
+export function readEditorSubtitlesPath(
+  searchParams: URLSearchParams,
+): string | undefined {
+  if (readEditorSource(searchParams) !== undefined) {
+    return undefined;
+  }
+  return searchParams.get("subtitles_path") || undefined;
 }
 
 /**
@@ -109,6 +121,7 @@ export function subtitleEditorUrl(
     arrInstanceId?: number | null;
     source?: SubtitleSource;
     codec?: string | null;
+    subtitlesPath?: string | null;
   } = {},
 ) {
   const path = `/subtitles/${action}/${mediaType}/${mediaId}/${encodeURIComponent(language)}`;
@@ -122,6 +135,8 @@ export function subtitleEditorUrl(
     if (options.codec) {
       params.set("codec", options.codec);
     }
+  } else if (options.subtitlesPath) {
+    params.set("subtitles_path", options.subtitlesPath);
   }
   const query = params.toString();
   return query ? `${path}?${query}` : path;

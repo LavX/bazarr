@@ -1,5 +1,5 @@
 /* eslint-disable camelcase */
-import { FunctionComponent, useMemo, useState } from "react";
+import { FunctionComponent, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Anchor, Badge, Group, Switch, Text } from "@mantine/core";
 import { faFileExcel } from "@fortawesome/free-solid-svg-icons";
@@ -18,6 +18,7 @@ import {
   HistoryInfo,
   HistoryUpgrade,
 } from "@/pages/History/HistoryCells";
+import { HistoryOriginFilter } from "@/pages/History/HistoryOriginFilter";
 import {
   useHistorySourcePresentation,
   useHistorySources,
@@ -39,10 +40,21 @@ const MoviePlayCell = ({ row }: CellContext<History.MovieRow, unknown>) =>
 const MoviesHistoryView: FunctionComponent = () => {
   const addToBlacklist = useMovieAddBlacklist();
   const [includeEmbedded, setIncludeEmbedded] = useState(false);
+  const [providerFilter, setProviderFilter] = useState<string | null>(null);
+  const [originFilter, setOriginFilter] = useState<string | null>(null);
+  const [knownProviders, setKnownProviders] = useState<string[]>([]);
   const sources = useHistorySources("radarr");
+  const historyOptions = useMemo(
+    () => ({
+      ...sources.options,
+      ...(providerFilter ? { provider: providerFilter } : {}),
+      ...(originFilter ? { origin: originFilter } : {}),
+    }),
+    [originFilter, providerFilter, sources.options],
+  );
   const query = useMovieHistoryPagination(
     includeEmbedded,
-    sources.options,
+    historyOptions,
     sources.enabled,
   );
   const {
@@ -54,6 +66,27 @@ const MoviesHistoryView: FunctionComponent = () => {
   const { names: arrNames, defaultId: defaultArr } = sources.arrOwners;
   const showBadge = !nativeFallback;
   const rows = presentedQuery.data?.data;
+  useEffect(() => {
+    if (!rows?.length) return;
+    setKnownProviders((prev) => {
+      const merged = new Set(prev);
+      let changed = false;
+      for (const row of rows) {
+        if (row.provider && !merged.has(row.provider)) {
+          merged.add(row.provider);
+          changed = true;
+        }
+      }
+      return changed ? Array.from(merged) : prev;
+    });
+  }, [rows]);
+  const availableProviders = useMemo(
+    () =>
+      providerFilter && !knownProviders.includes(providerFilter)
+        ? [...knownProviders, providerFilter]
+        : knownProviders,
+    [knownProviders, providerFilter],
+  );
   const anchors = useMemo(() => historyAnchors(rows ?? []), [rows]);
 
   const columns = useMemo<ColumnDef<History.MovieRow>[]>(
@@ -123,6 +156,7 @@ const MoviesHistoryView: FunctionComponent = () => {
           <HistoryProvider
             provider={original.provider}
             aiTranslated={original.ai_translated}
+            machineTranslated={original.machine_translated}
             action={original.action}
           />
         ),
@@ -233,21 +267,31 @@ const MoviesHistoryView: FunctionComponent = () => {
       query={presentedQuery}
       columns={columns}
       toolbar={
-        <Group justify="flex-end" mb="xs">
-          <SourceFilter
-            labels={labels}
-            value={selected}
-            onChange={sources.onChange}
-            includeSources={!nativeFallback}
-            showSingleOwner={!sources.sourceOnly && labels.size > 0}
+        <Group justify="space-between" mb="xs" wrap="wrap">
+          <HistoryOriginFilter
+            mediaType="movie"
+            providers={availableProviders}
+            providerFilter={providerFilter}
+            onProviderChange={setProviderFilter}
+            originFilter={originFilter}
+            onOriginChange={setOriginFilter}
           />
-          <Switch
-            label="Show Embedded Source records"
-            checked={includeEmbedded}
-            onChange={(event) =>
-              setIncludeEmbedded(event.currentTarget.checked)
-            }
-          ></Switch>
+          <Group gap="sm">
+            <SourceFilter
+              labels={labels}
+              value={selected}
+              onChange={sources.onChange}
+              includeSources={!nativeFallback}
+              showSingleOwner={!sources.sourceOnly && labels.size > 0}
+            />
+            <Switch
+              label="Show Embedded Source records"
+              checked={includeEmbedded}
+              onChange={(event) =>
+                setIncludeEmbedded(event.currentTarget.checked)
+              }
+            ></Switch>
+          </Group>
         </Group>
       }
     ></HistoryView>

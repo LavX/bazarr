@@ -131,3 +131,56 @@ def classify_history_origin(
     if _as_bool_flag(ai_translated):
         return ORIGIN_THIRD_PARTY_AI
     return ORIGIN_PROVIDER_HUMAN
+
+
+def history_origin_and_provider_conditions(
+    *,
+    provider_col,
+    action_col,
+    ai_col,
+    mt_col,
+    provider: str | None = None,
+    origin: str | None = None,
+    is_int_flags: bool = False,
+) -> list:
+    """Build SQLAlchemy WHERE clauses for History provider and origin filters."""
+    import sqlalchemy as sa
+
+    conditions = []
+    if provider and isinstance(provider, str) and provider.strip():
+        conditions.append(
+            sa.func.lower(sa.func.coalesce(provider_col, ""))
+            == provider.strip().lower()
+        )
+
+    if origin and isinstance(origin, str) and origin.strip():
+        normalized = origin.strip().lower()
+        if normalized == "provider_ai":
+            normalized = ORIGIN_THIRD_PARTY_AI
+
+        user_providers = tuple(sorted(GENERATED_SUBTITLE_PROVIDERS))
+        user_owned = sa.or_(
+            action_col == 6,
+            sa.func.lower(sa.func.coalesce(provider_col, "")).in_(user_providers),
+        )
+        if is_int_flags:
+            mt_true = mt_col == 1
+            mt_not_true = sa.func.coalesce(mt_col, 0) != 1
+            ai_true = ai_col == 1
+            ai_not_true = sa.func.coalesce(ai_col, 0) != 1
+        else:
+            mt_true = mt_col.is_(True)
+            mt_not_true = mt_col.is_not(True)
+            ai_true = ai_col.is_(True)
+            ai_not_true = ai_col.is_not(True)
+
+        if normalized == ORIGIN_USER_TRANSLATED:
+            conditions.append(user_owned)
+        elif normalized == ORIGIN_THIRD_PARTY_MT:
+            conditions.append(sa.and_(sa.not_(user_owned), mt_true))
+        elif normalized == ORIGIN_THIRD_PARTY_AI:
+            conditions.append(sa.and_(sa.not_(user_owned), mt_not_true, ai_true))
+        elif normalized == ORIGIN_PROVIDER_HUMAN:
+            conditions.append(sa.and_(sa.not_(user_owned), mt_not_true, ai_not_true))
+
+    return conditions

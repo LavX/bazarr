@@ -553,6 +553,9 @@ def store_subtitles_sports(
     # this never raises, and a failed statement inside would abort the commit
     # that just recorded the index.
     prune_mismatches_for_media("sports", context.event_id, missing_subtitles_text)
+    from subtitles.inventory import safe_sync_item_inventory
+
+    safe_sync_item_inventory("sports", context.event_id, session=database)
     check_cancelled(cancel)
     notify([event_id])
     return actual

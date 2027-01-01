@@ -1004,6 +1004,9 @@ def index_item(
             if repository.write_item_index(
                 item_id, str(listing), str(missing), connection, **values
             ):
+                from subtitles.inventory import safe_sync_item_inventory
+
+                safe_sync_item_inventory("source", item_id, session=connection)
                 return listing
     return None
 

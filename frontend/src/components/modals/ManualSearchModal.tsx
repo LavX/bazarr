@@ -27,6 +27,7 @@ import {
   Group,
   Stack,
   Text,
+  Tooltip,
   UnstyledButton,
 } from "@mantine/core";
 import {
@@ -40,6 +41,7 @@ import { UseQueryResult } from "@tanstack/react-query";
 import { ColumnDef } from "@tanstack/react-table";
 import { isString } from "lodash";
 import { Action } from "@/components";
+import { isUserOwnedSubtitleProvider } from "@/components/bazarr/HistoryProvider";
 import Language from "@/components/bazarr/Language";
 import type { SportsSearchTarget } from "@/components/modals/SportsSearchModal";
 import StateIcon from "@/components/StateIcon";
@@ -232,26 +234,62 @@ export function ManualSearchView<T extends SupportType>(props: Props<T>) {
         accessorKey: "provider",
         cell: ({
           row: {
-            original: { provider, url },
+            original: {
+              provider,
+              url,
+              ai_translated: aiTranslated,
+              machine_translated: machineTranslated,
+            },
           },
         }) => {
           const value = provider;
           const safeUrl = safeHttpUrl(url);
+          const userOwned = isUserOwnedSubtitleProvider(provider);
+          const showMt = !userOwned && machineTranslated === true;
+          const showAi = !userOwned && !showMt && aiTranslated === true;
 
-          if (safeUrl) {
-            return (
-              <Anchor
-                className="table-no-wrap"
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {value}
-              </Anchor>
-            );
-          } else {
-            return <Text>{value}</Text>;
-          }
+          const nameNode = safeUrl ? (
+            <Anchor
+              className="table-no-wrap"
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {value}
+            </Anchor>
+          ) : (
+            <Text>{value}</Text>
+          );
+
+          return (
+            <Group gap={5} wrap="nowrap">
+              {nameNode}
+              {showMt && (
+                <Tooltip label="Machine-translated by provider">
+                  <Badge
+                    size="xs"
+                    variant="light"
+                    color="orange"
+                    aria-label="Machine-translated by provider"
+                  >
+                    MT
+                  </Badge>
+                </Tooltip>
+              )}
+              {showAi && (
+                <Tooltip label="AI-translated by provider">
+                  <Badge
+                    size="xs"
+                    variant="light"
+                    color="violet"
+                    aria-label="AI-translated by provider"
+                  >
+                    AI
+                  </Badge>
+                </Tooltip>
+              )}
+            </Group>
+          );
         },
       },
       {

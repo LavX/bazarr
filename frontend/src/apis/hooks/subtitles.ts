@@ -707,6 +707,7 @@ function subtitleContentQueryKey(
   arrInstanceId?: number,
   source?: SubtitleSource,
   codec?: string,
+  subtitlesPath?: string,
 ) {
   // The source and the row's codec go last, so invalidating the key without
   // them still reaches both the file and every embedded track of a language.
@@ -719,6 +720,7 @@ function subtitleContentQueryKey(
     arrInstanceId,
     source ?? null,
     codec ?? null,
+    ...(subtitlesPath ? [subtitlesPath] : []),
   ] as const;
 }
 
@@ -730,6 +732,7 @@ export function useSubtitleContent(
   source?: SubtitleSource,
   codec?: string,
   validateSource?: () => Promise<void>,
+  subtitlesPath?: string,
 ) {
   return useQuery({
     queryKey: subtitleContentQueryKey(
@@ -739,6 +742,7 @@ export function useSubtitleContent(
       arrInstanceId,
       source,
       codec,
+      subtitlesPath,
     ),
     queryFn: async () => {
       if (!mediaType || mediaId === undefined || !language) {
@@ -752,6 +756,7 @@ export function useSubtitleContent(
         arrInstanceId,
         source,
         codec,
+        subtitlesPath,
       );
     },
     enabled: !!mediaType && mediaId !== undefined && !!language,
@@ -790,6 +795,7 @@ export function useSubtitleSave() {
       encoding: string;
       etag?: string;
       arrInstanceId?: number;
+      subtitlesPath?: string;
     }) =>
       api.subtitles.saveContent(
         params.mediaType,
@@ -799,6 +805,7 @@ export function useSubtitleSave() {
         params.encoding,
         params.etag,
         params.arrInstanceId,
+        params.subtitlesPath,
       ),
     onSuccess: async (result, params) => {
       if (params.mediaType !== "source") return;
@@ -807,6 +814,9 @@ export function useSubtitleSave() {
         params.mediaId,
         params.language,
         params.arrInstanceId,
+        undefined,
+        undefined,
+        params.subtitlesPath,
       );
       const queryState = client.getQueryState(queryKey);
       const wasFetching = queryState?.fetchStatus === "fetching";

@@ -49,7 +49,9 @@ describe("History Series", () => {
     });
 
     expect(screen.getByText("S05E07")).toBeInTheDocument();
-    expect(screen.getByLabelText("AI-translated")).toHaveTextContent("AI");
+    expect(
+      screen.getByLabelText("AI-translated by provider"),
+    ).toHaveTextContent("AI");
     expect(screen.getByRole("link", { name: "Breaking Bad" })).toHaveAttribute(
       "href",
       "/series/789",

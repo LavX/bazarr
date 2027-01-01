@@ -351,6 +351,7 @@ declare namespace History {
     Partial<ItemHistoryType> & {
       action: number;
       ai_translated?: boolean;
+      machine_translated?: boolean;
       blacklisted: boolean;
       score?: string;
       subs_id?: string;
@@ -417,6 +418,8 @@ declare namespace History {
   type PageOptions = {
     includeSources?: boolean;
     sourceKeys?: MediaSourceKey[];
+    provider?: string;
+    origin?: string;
   };
 
   type Range = Parameter.Range & { includeEmbedded?: boolean } & PageOptions;
@@ -610,6 +613,8 @@ interface SearchResultType {
   subtitle: unknown;
   uploader?: string;
   url?: string;
+  ai_translated?: boolean;
+  machine_translated?: boolean;
   original_format: PythonBoolean;
 }
 

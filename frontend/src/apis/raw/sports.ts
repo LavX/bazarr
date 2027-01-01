@@ -133,6 +133,7 @@ export interface SportsRecord extends SportsSourceFields {
   subs_id: string | null;
   action?: number;
   ai_translated?: boolean;
+  machine_translated?: boolean;
   description?: string;
   score?: number | null;
   score_out_of?: number | null;
@@ -182,6 +183,7 @@ export interface SportsFilters {
   leagueId?: number;
   language?: string;
   provider?: string;
+  origin?: string;
   action?: string;
   page?: number;
   /** Include Embedded Source (action 7) history rows; hidden by default. */
@@ -214,6 +216,7 @@ class SportsApi extends BaseApi {
         league_id: filters.leagueId,
         language: filters.language || undefined,
         provider: filters.provider || undefined,
+        origin: filters.origin || undefined,
         action: filters.action || undefined,
         include_embedded: filters.includeEmbedded || undefined,
         start,

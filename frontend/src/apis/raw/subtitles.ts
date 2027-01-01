@@ -420,12 +420,18 @@ class SubtitlesApi extends BaseApi {
     arrInstanceId?: number,
     source?: SubtitleSource,
     codec?: string,
+    subtitlesPath?: string,
   ) {
     const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/content`;
     const response = await client.axios.get<SubtitleContentResponse>(url, {
       // undefined params are dropped, so a file read is unchanged.
-      params: { arr_instance_id: arrInstanceId, source, codec },
+      params: {
+        arr_instance_id: arrInstanceId,
+        source,
+        codec,
+        subtitles_path: subtitlesPath,
+      },
     });
     return {
       data: response.data,
@@ -441,6 +447,7 @@ class SubtitlesApi extends BaseApi {
     encoding: string,
     etag?: string,
     arrInstanceId?: number,
+    subtitlesPath?: string,
   ) {
     const base = subtitleRouteBase(mediaType);
     const url = `/${base}/${mediaId}/subtitles/${encodeURIComponent(language)}/content`;
@@ -451,7 +458,13 @@ class SubtitlesApi extends BaseApi {
     const response = await client.axios.put(
       url,
       { content, encoding },
-      { headers, params: { arr_instance_id: arrInstanceId } },
+      {
+        headers,
+        params: {
+          arr_instance_id: arrInstanceId,
+          subtitles_path: subtitlesPath,
+        },
+      },
     );
     return { etag: response.headers["etag"] as string | undefined };
   }
