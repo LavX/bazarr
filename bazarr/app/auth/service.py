@@ -134,6 +134,25 @@ def _validate_password(
     return password
 
 
+def _sync_bootstrap_login_after_credential_change(
+    settings_obj: Any, *, is_bootstrap: bool
+) -> None:
+    """Clear cached credential checks and blank stale legacy config.yaml fields.
+
+    ``utilities.helper.read_stored_login()`` and ``app.config.validate_auth()``
+    delegate to ``app.auth.store.bootstrap_login()`` (backed by ``users``) once
+    ``settings.auth.username`` and ``settings.auth.password`` are blank. Keeping
+    those legacy config fields blank prevents stale values from shadowing the
+    updated bootstrap admin row and avoids writing password hashes back to disk.
+    """
+    from utilities.helper import clear_verified_credentials_cache
+
+    clear_verified_credentials_cache()
+    if is_bootstrap and hasattr(settings_obj, "auth"):
+        settings_obj.auth.username = ""
+        settings_obj.auth.password = ""
+
+
 def _validate_permissions(permissions: Any) -> list[str]:
     if permissions is None or isinstance(permissions, (str, bytes)):
         raise ValidationServiceError("Permissions must be a list of permission names")
@@ -607,6 +626,10 @@ def update_user(
             update(TableUsers).where(TableUsers.id == int(user.id)).values(**updates)
         )
         db.flush()
+        if "password_hash" in updates:
+            _sync_bootstrap_login_after_credential_change(
+                cfg, is_bootstrap=int(user.is_bootstrap) == 1
+            )
         auth_store.invalidate_cache()
 
     refreshed = db.execute(
@@ -749,6 +772,7 @@ def enable_signin(
         update(TableUsers).where(TableUsers.id == int(user.id)).values(**updates)
     )
     db.flush()
+    _sync_bootstrap_login_after_credential_change(cfg, is_bootstrap=True)
 
     if save_settings_fn is not None:
         save_settings_fn([("settings-auth-type", ["form"])])
@@ -817,6 +841,9 @@ def change_own_password(
         )
     )
     db.flush()
+    _sync_bootstrap_login_after_credential_change(
+        cfg, is_bootstrap=int(user.is_bootstrap) == 1
+    )
     auth_store.invalidate_cache()
     return new_epoch
 

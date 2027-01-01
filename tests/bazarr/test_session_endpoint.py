@@ -179,3 +179,63 @@ def test_session_endpoint_for_searcher_and_self_service_actions(monkeypatch, tmp
         ).status_code
         == 200
     )
+
+
+def test_session_endpoint_accepts_browser_auth_without_api_key(monkeypatch, tmp_path):
+    """GET /api/system/session works without X-API-KEY under auth.type=None,
+    form session cookie, and HTTP Basic auth, while still rejecting an
+    explicit invalid X-API-KEY with 401."""
+    import base64
+
+    from app.auth.generation import current_generation
+    from app.config import settings
+    from utilities import helper
+
+    monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
+    monkeypatch.setitem(settings.auth, "type", None)
+    monkeypatch.setitem(settings.auth, "username", "")
+    monkeypatch.setitem(settings.auth, "password", "")
+    seed_bootstrap_admin(
+        None,
+        monkeypatch,
+        api_key="admin-key-browser-auth-000000001",
+        username="admin",
+        password_hash=helper.hash_password("admin-secret-pw"),
+    )
+    app = _build_app(monkeypatch, tmp_path)
+    client = app.test_client()
+
+    # Under auth.type=None, browser request without X-API-KEY resolves implicit admin.
+    implicit = client.get("/api/system/session")
+    assert implicit.status_code == 200
+    assert implicit.get_json()["user"]["username"] is None
+    assert implicit.get_json()["role"]["slug"] == "administrator"
+
+    # Explicit invalid X-API-KEY is still rejected with 401 even under auth.type=None.
+    bad_key = client.get("/api/system/session", headers={"X-API-KEY": "invalid-key"})
+    assert bad_key.status_code == 401
+
+    # Under form auth, a signed-in browser session works without X-API-KEY.
+    monkeypatch.setitem(settings.auth, "type", "form")
+    assert client.get("/api/system/session").status_code == 401
+    with client.session_transaction() as sess:
+        sess["logged_in"] = True
+        sess["session_generation"] = current_generation()
+    form_resp = client.get("/api/system/session")
+    assert form_resp.status_code == 200
+    assert form_resp.get_json()["user"]["username"] == "admin"
+    assert form_resp.get_json()["auth"]["type"] == "form"
+
+    # Under basic auth, HTTP Basic credentials work without X-API-KEY.
+    monkeypatch.setitem(settings.auth, "type", "basic")
+    basic_client = app.test_client()
+    no_basic = basic_client.get("/api/system/session")
+    assert no_basic.status_code == 401
+    assert "Basic" in (no_basic.headers.get("WWW-Authenticate") or "")
+    creds = base64.b64encode(b"admin:admin-secret-pw").decode("ascii")
+    basic_ok = basic_client.get(
+        "/api/system/session", headers={"Authorization": f"Basic {creds}"}
+    )
+    assert basic_ok.status_code == 200
+    assert basic_ok.get_json()["user"]["username"] == "admin"
+    assert basic_ok.get_json()["auth"]["type"] == "basic"

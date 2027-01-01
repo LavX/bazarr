@@ -347,18 +347,54 @@ def test_mutations_return_409_when_auth_none_and_enable_signin_activates_form(
         == 409
     )
 
-    # Guided enable_signin sets the admin password and switches auth.type to form.
+    # Guided enable_signin sets the admin password and switches auth.type to form,
+    # even when stale settings.auth.username was left behind from earlier config.
+    monkeypatch.setitem(settings.auth, "username", "stale-config-user")
+    monkeypatch.setitem(settings.auth, "password", "")
     enabled = client.post(
         "/api/system/account",
         headers=headers,
-        data={"action": "enable_signin", "password": "brand-new-admin-pw"},
+        data={
+            "action": "enable_signin",
+            "username": "owner",
+            "password": "brand-new-admin-pw",
+        },
     )
     assert enabled.status_code == 204
     assert enabled.headers.get("Cache-Control") == "no-store"
     assert settings.auth.type == "form"
+    assert settings.auth.username == ""
+    assert settings.auth.password == ""
 
     # Next request without credentials already requires sign-in (401).
     assert client.get("/api/series").status_code == 401
+
+    # Signing in immediately via action=login works with the new credentials
+    # (and rejects wrong credentials with 403), and the session cookie works on
+    # GET /api/system/session without X-API-KEY.
+    bad_login = client.post(
+        "/api/system/account",
+        data={
+            "action": "login",
+            "username": "owner",
+            "password": "wrong-password-123",
+        },
+    )
+    assert bad_login.status_code == 403
+
+    good_login = client.post(
+        "/api/system/account",
+        data={
+            "action": "login",
+            "username": "owner",
+            "password": "brand-new-admin-pw",
+        },
+    )
+    assert good_login.status_code == 204
+    sess_after_login = client.get("/api/system/session")
+    assert sess_after_login.status_code == 200
+    assert sess_after_login.get_json()["user"]["username"] == "owner"
+
     # Repeating enable_signin now returns 409.
     assert (
         client.post(
