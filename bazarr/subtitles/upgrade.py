@@ -215,6 +215,11 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
 
     # Make sure to keep only upgradable episode subtitles
     episodes_data = [x for x in episodes_data if 'upgradable' in x and x['upgradable']]
+    _merge_provisional_episode_candidates(
+        episodes_data,
+        sonarr_series_ids=sonarr_series_ids,
+        sonarr_series_filters=sonarr_series_filters,
+    )
 
     count_episode_to_upgrade = len(episodes_data)
     jobs_queue.update_job_progress(job_id=job_id, progress_max=count_episode_to_upgrade)
@@ -243,13 +248,29 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
         else:
             audio_language = 'None'
 
-        minimum_score = upgrade_minimum_score(
-            episode['score'],
-            episode['score_out_of'],
-            getattr(settings.general, 'minimum_score', 0),
-            MAX_SCORES['episode'],
-        )
+        is_provisional = bool(episode.get('provisional'))
+        if is_provisional:
+            minimum_score = int(
+                round(
+                    getattr(settings.general, 'minimum_score', 0)
+                    * MAX_SCORES['episode']
+                    / 100,
+                    0,
+                )
+            )
+        else:
+            minimum_score = upgrade_minimum_score(
+                episode['score'],
+                episode['score_out_of'],
+                getattr(settings.general, 'minimum_score', 0),
+                MAX_SCORES['episode'],
+            )
 
+        extra_gen_kwargs = (
+            {'human_only': True, 'fallback_allowed': False, 'auto_translate': False}
+            if is_provisional
+            else {}
+        )
         result = list(generate_subtitles(path_mappings.path_replace(episode['video_path']),
                                          [(language, is_hi, is_forced)],
                                          audio_language,
@@ -262,11 +283,28 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
                                          previous_subtitles_to_delete=path_mappings.path_replace(
                                              episode['subtitles_path']),
                                          job_id=job_id,
-                                         arr_instance_id=episode['arr_instance_id']))
+                                         arr_instance_id=episode['arr_instance_id'],
+                                         **extra_gen_kwargs))
 
         if result:
             if isinstance(result, list) and len(result):
                 result = result[0]
+            if is_provisional:
+                from subtitles.provisional import clear_provisional_subtitle
+
+                provider_label = getattr(result, 'provider', None) or 'provider'
+                setattr(
+                    result,
+                    'message',
+                    f"Upgraded provisional AI subtitle with {provider_label}.",
+                )
+                clear_provisional_subtitle(
+                    media_type='episode',
+                    media_id=episode.get('provisional_media_id'),
+                    arr_instance_id=episode['arr_instance_id'],
+                    language=episode['language'],
+                    subtitle_path=episode['subtitles_path'],
+                )
             store_subtitles(episode['video_path'], path_mappings.path_replace_instance(episode['video_path'], episode['arr_instance_id'], 'episode'),
                             arr_instance_id=episode['arr_instance_id'])
             history_log(3, episode['sonarrSeriesId'], episode['sonarrEpisodeId'], result,
@@ -387,6 +425,11 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
 
     # Make sure to keep only upgradable movie subtitles
     movies_data = [x for x in movies_data if 'upgradable' in x and x['upgradable']]
+    _merge_provisional_movie_candidates(
+        movies_data,
+        radarr_ids=radarr_ids,
+        radarr_filters=radarr_filters,
+    )
 
     count_movie_to_upgrade = len(movies_data)
     jobs_queue.update_job_progress(job_id=job_id, progress_max=count_movie_to_upgrade)
@@ -413,13 +456,29 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
         else:
             audio_language = 'None'
 
-        minimum_score = upgrade_minimum_score(
-            movie['score'],
-            movie['score_out_of'],
-            getattr(settings.general, 'minimum_score_movie', 0),
-            MAX_SCORES['movie'],
-        )
+        is_provisional = bool(movie.get('provisional'))
+        if is_provisional:
+            minimum_score = int(
+                round(
+                    getattr(settings.general, 'minimum_score_movie', 0)
+                    * MAX_SCORES['movie']
+                    / 100,
+                    0,
+                )
+            )
+        else:
+            minimum_score = upgrade_minimum_score(
+                movie['score'],
+                movie['score_out_of'],
+                getattr(settings.general, 'minimum_score_movie', 0),
+                MAX_SCORES['movie'],
+            )
 
+        extra_gen_kwargs = (
+            {'human_only': True, 'fallback_allowed': False, 'auto_translate': False}
+            if is_provisional
+            else {}
+        )
         result = list(generate_subtitles(path_mappings.path_replace_movie(movie['video_path']),
                                          [(language, is_hi, is_forced)],
                                          audio_language,
@@ -432,10 +491,27 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
                                          previous_subtitles_to_delete=path_mappings.path_replace_movie(
                                              movie['subtitles_path']),
                                          job_id=job_id,
-                                         arr_instance_id=movie['arr_instance_id']))
+                                         arr_instance_id=movie['arr_instance_id'],
+                                         **extra_gen_kwargs))
         if result:
             if isinstance(result, list) and len(result):
                 result = result[0]
+            if is_provisional:
+                from subtitles.provisional import clear_provisional_subtitle
+
+                provider_label = getattr(result, 'provider', None) or 'provider'
+                setattr(
+                    result,
+                    'message',
+                    f"Upgraded provisional AI subtitle with {provider_label}.",
+                )
+                clear_provisional_subtitle(
+                    media_type='movie',
+                    media_id=movie.get('provisional_media_id'),
+                    arr_instance_id=movie['arr_instance_id'],
+                    language=movie['language'],
+                    subtitle_path=movie['subtitles_path'],
+                )
             store_subtitles_movie(movie['video_path'],
                                   path_mappings.path_replace_instance(movie['video_path'], movie['arr_instance_id'], 'movie'),
                                   arr_instance_id=movie['arr_instance_id'])
@@ -989,3 +1065,208 @@ def _is_hi_required(language, profile_id):
         if language.split(':')[0] == item['language'] and item['hi'] == 'True':
             return True
     return False
+
+
+def _merge_provisional_episode_candidates(
+    episodes_data, *, sonarr_series_ids=None, sonarr_series_filters=None
+):
+    """Merge active (unpinned, unexpired) provisional episode rows into upgrade candidates."""
+    try:
+        from subtitles.provisional import list_active_provisional_rows
+
+        provisional_rows = list_active_provisional_rows("episode")
+    except Exception:
+        logging.debug("Could not query provisional episode rows", exc_info=True)
+        return
+    if not provisional_rows:
+        return
+
+    media_ids = sorted({int(getattr(r, 'media_id')) for r in provisional_rows})
+    stmt = (
+        select(
+            TableEpisodes.id.label('media_id'),
+            TableShows.title.label('seriesTitle'),
+            TableEpisodes.season,
+            TableEpisodes.episode,
+            TableEpisodes.title,
+            TableEpisodes.audio_language,
+            TableEpisodes.sceneName,
+            TableEpisodes.sonarrEpisodeId,
+            TableEpisodes.sonarrSeriesId,
+            TableEpisodes.arr_instance_id,
+            TableEpisodes.path,
+            TableShows.profileId,
+            TableEpisodes.subtitles.label('external_subtitles'),
+        )
+        .select_from(TableEpisodes)
+        .join(TableShows, TableShows.id == TableEpisodes.series_id)
+        .where(TableEpisodes.id.in_(media_ids))
+    )
+    if sonarr_series_filters:
+        stmt = stmt.where(
+            or_(
+                *[
+                    and_(
+                        TableEpisodes.sonarrSeriesId == series_id,
+                        TableEpisodes.arr_instance_id == arr_instance_id,
+                    )
+                    if arr_instance_id is not None
+                    else TableEpisodes.sonarrSeriesId == series_id
+                    for series_id, arr_instance_id in sonarr_series_filters
+                ]
+            )
+        )
+    elif sonarr_series_ids:
+        stmt = stmt.where(TableEpisodes.sonarrSeriesId.in_(sonarr_series_ids))
+
+    ep_by_id = {row.media_id: row for row in database.execute(stmt).all()}
+    existing_by_key = {
+        (item['sonarrEpisodeId'], item['arr_instance_id'], item['language']): item
+        for item in episodes_data
+    }
+
+    for prow in provisional_rows:
+        prow_media_id = int(getattr(prow, 'media_id'))
+        prow_owner = int(getattr(prow, 'arr_instance_id', 0) or 0)
+        ep = ep_by_id.get(prow_media_id)
+        if ep is None:
+            continue
+        if (ep.arr_instance_id or 0) != prow_owner:
+            continue
+        if not _language_still_desired(prow.language, ep.profileId):
+            continue
+        ext_subs = (
+            [y[1] for y in ast.literal_eval(ep.external_subtitles) if y[1]]
+            if ep.external_subtitles
+            else []
+        )
+        sub_path = prow.subtitle_path
+        if sub_path not in ext_subs:
+            sub_path = _find_current_subtitle_for_language(prow.language, ext_subs)
+            if not sub_path:
+                continue
+        key = (ep.sonarrEpisodeId, ep.arr_instance_id, prow.language)
+        if key in existing_by_key:
+            existing_by_key[key]['provisional'] = True
+            existing_by_key[key]['provisional_media_id'] = ep.media_id
+            continue
+        candidate = {
+            'id': None,
+            'seriesTitle': ep.seriesTitle,
+            'season': ep.season,
+            'episode': ep.episode,
+            'title': ep.title,
+            'language': prow.language,
+            'audio_language': ep.audio_language,
+            'video_path': ep.path,
+            'sceneName': ep.sceneName,
+            'score': None,
+            'score_out_of': MAX_SCORES['episode'],
+            'sonarrEpisodeId': ep.sonarrEpisodeId,
+            'sonarrSeriesId': ep.sonarrSeriesId,
+            'arr_instance_id': ep.arr_instance_id,
+            'subtitles_path': sub_path,
+            'profileId': ep.profileId,
+            'original_id': None,
+            'upgradable': True,
+            'provisional': True,
+            'provisional_media_id': ep.media_id,
+        }
+        episodes_data.append(candidate)
+        existing_by_key[key] = candidate
+
+
+def _merge_provisional_movie_candidates(
+    movies_data, *, radarr_ids=None, radarr_filters=None
+):
+    """Merge active (unpinned, unexpired) provisional movie rows into upgrade candidates."""
+    try:
+        from subtitles.provisional import list_active_provisional_rows
+
+        provisional_rows = list_active_provisional_rows("movie")
+    except Exception:
+        logging.debug("Could not query provisional movie rows", exc_info=True)
+        return
+    if not provisional_rows:
+        return
+
+    media_ids = sorted({int(getattr(r, 'media_id')) for r in provisional_rows})
+    stmt = select(
+        TableMovies.id.label('media_id'),
+        TableMovies.title,
+        TableMovies.audio_language,
+        TableMovies.sceneName,
+        TableMovies.radarrId,
+        TableMovies.arr_instance_id,
+        TableMovies.path,
+        TableMovies.profileId,
+        TableMovies.subtitles.label('external_subtitles'),
+    ).where(TableMovies.id.in_(media_ids))
+    if radarr_filters:
+        stmt = stmt.where(
+            or_(
+                *[
+                    and_(
+                        TableMovies.radarrId == radarr_id,
+                        TableMovies.arr_instance_id == arr_instance_id,
+                    )
+                    if arr_instance_id is not None
+                    else TableMovies.radarrId == radarr_id
+                    for radarr_id, arr_instance_id in radarr_filters
+                ]
+            )
+        )
+    elif radarr_ids:
+        stmt = stmt.where(TableMovies.radarrId.in_(radarr_ids))
+
+    mv_by_id = {row.media_id: row for row in database.execute(stmt).all()}
+    existing_by_key = {
+        (item['radarrId'], item['arr_instance_id'], item['language']): item
+        for item in movies_data
+    }
+
+    for prow in provisional_rows:
+        prow_media_id = int(getattr(prow, 'media_id'))
+        prow_owner = int(getattr(prow, 'arr_instance_id', 0) or 0)
+        mv = mv_by_id.get(prow_media_id)
+        if mv is None:
+            continue
+        if (mv.arr_instance_id or 0) != prow_owner:
+            continue
+        if not _language_still_desired(prow.language, mv.profileId):
+            continue
+        ext_subs = (
+            [y[1] for y in ast.literal_eval(mv.external_subtitles) if y[1]]
+            if mv.external_subtitles
+            else []
+        )
+        sub_path = prow.subtitle_path
+        if sub_path not in ext_subs:
+            sub_path = _find_current_subtitle_for_language(prow.language, ext_subs)
+            if not sub_path:
+                continue
+        key = (mv.radarrId, mv.arr_instance_id, prow.language)
+        if key in existing_by_key:
+            existing_by_key[key]['provisional'] = True
+            existing_by_key[key]['provisional_media_id'] = mv.media_id
+            continue
+        candidate = {
+            'id': None,
+            'title': mv.title,
+            'language': prow.language,
+            'audio_language': mv.audio_language,
+            'video_path': mv.path,
+            'sceneName': mv.sceneName,
+            'score': None,
+            'score_out_of': MAX_SCORES['movie'],
+            'radarrId': mv.radarrId,
+            'arr_instance_id': mv.arr_instance_id,
+            'subtitles_path': sub_path,
+            'profileId': mv.profileId,
+            'original_id': None,
+            'upgradable': True,
+            'provisional': True,
+            'provisional_media_id': mv.media_id,
+        }
+        movies_data.append(candidate)
+        existing_by_key[key] = candidate

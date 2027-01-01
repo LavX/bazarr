@@ -59,6 +59,7 @@ declare namespace Language {
     prefer_ass?: boolean;
     ignore_signs_only_tracks?: boolean;
     avoid_dubtitles?: boolean;
+    provisional_ai_upgrade?: boolean;
   }
 }
 
@@ -84,6 +85,8 @@ interface Subtitle {
    *  (matching ffmpeg's 0:s:N). Null or omitted for older listings before
    *  re-indexing. */
   stream_index?: number | null;
+  /** External sidecars only: true while awaiting automatic human upgrade. */
+  provisional_ai?: boolean;
 }
 
 interface AudioTrack {

@@ -398,6 +398,12 @@ def manual_upload_subtitle(path, language, forced, hi, media_type, subtitle, fil
             if isinstance(result, tuple) and len(result):
                 result = result[0]
             provider = "manual"
+            from subtitles.provisional import clear_provisional_subtitle
+
+            clear_provisional_subtitle(
+                media_type="episode" if media_type == "series" else "movie",
+                subtitle_path=reversed_subtitles_path,
+            )
             if media_type == 'series':
                 history_log(4, sonarrSeriesId, sonarrEpisodeId, result, fake_provider=provider,
                             fake_score=_upload_fake_score('series'), arr_instance_id=arr_instance_id)
@@ -446,6 +452,15 @@ def _finish_source_upload(source, subtitle_path, language, language_code, forced
     with source_transaction() as connection:
         history_log_source(4, source, result, fake_provider='manual', fake_score=_upload_fake_score(source.media_type),
                            target=connection)
+    from subtitles.provisional import clear_provisional_subtitle
+
+    clear_provisional_subtitle(
+        media_type="source",
+        media_id=source.item_id,
+        arr_instance_id=0,
+        language=language_code,
+        subtitle_path=subtitle_path,
+    )
     current = resolve_same_item(source)
     if current is None:
         return

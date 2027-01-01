@@ -735,6 +735,21 @@ const ProfileEditForm: FunctionComponent<Props> = ({
               </Text>
               <Divider my="xs" />
               <Switch
+                label="Keep seeking human subtitles for AI translations"
+                checked={Boolean(form.values.provisional_ai_upgrade)}
+                onChange={(event) =>
+                  form.setFieldValue(
+                    "provisional_ai_upgrade",
+                    event.currentTarget.checked,
+                  )
+                }
+              ></Switch>
+              <Text size="sm" c="dimmed">
+                Mark automatic AI translations as provisional and automatically
+                replace them once a qualifying human subtitle is available.
+              </Text>
+              <Divider my="xs" />
+              <Switch
                 label="Prefer ASS subtitles"
                 checked={Boolean(form.values.prefer_ass)}
                 onChange={(event) =>

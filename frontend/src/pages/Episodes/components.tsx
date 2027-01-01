@@ -17,6 +17,7 @@ import {
   useEmbeddedTrackVisibility,
   useEpisodesProvider,
   useEpisodeSubtitleModification,
+  usePinProvisionalSubtitle,
   useSubtitleFileDownload,
 } from "@/apis/hooks";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
@@ -165,6 +166,7 @@ export const Subtitle: FunctionComponent<Props> = ({
   const { remove, download } = useEpisodeSubtitleModification();
   const { mutateAsync: downloadManual } = useDownloadEpisodeSubtitles();
   const { hide } = useEmbeddedTrackVisibility();
+  const pinProvisional = usePinProvisionalSubtitle();
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
 
@@ -317,6 +319,16 @@ export const Subtitle: FunctionComponent<Props> = ({
           {getSyncEngineLabel(subtitle.modifier)}
         </Badge>
       )}
+      {subtitle.provisional_ai && (
+        <Badge
+          color="yellow"
+          size="xs"
+          variant="light"
+          style={{ whiteSpace: "nowrap" }}
+        >
+          Provisional AI
+        </Badge>
+      )}
     </Group>
   );
 
@@ -433,6 +445,7 @@ export const Subtitle: FunctionComponent<Props> = ({
         missingLanguage={missing ? subtitle : undefined}
         translationSources={missing ? translationSources : undefined}
         canCompareSyncOutputs={canCompareSyncOutputs}
+        provisionalAi={Boolean(subtitle.provisional_ai)}
         mediaId={episodeId}
         mediaType="episode"
         arrInstanceId={arrInstanceId}
@@ -539,6 +552,17 @@ export const Subtitle: FunctionComponent<Props> = ({
                 forced: subtitle.forced,
                 path: subtitle.path,
               },
+            });
+          } else if (action === "pin-provisional" && subtitle.path) {
+            const targetId = localEpisodeId ?? episode?.id ?? episodeId;
+            pinProvisional.mutate({
+              /* eslint-disable camelcase */
+              media_type: "episode",
+              media_id: targetId,
+              arr_instance_id: arrInstanceId,
+              /* eslint-enable camelcase */
+              language: buildSubtitleLanguageKey(subtitle),
+              path: subtitle.path,
             });
           } else if (action === "hide" && isEmbedded) {
             // mutate, not mutateAsync: the hook reports a refusal, and the

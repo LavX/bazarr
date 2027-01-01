@@ -169,4 +169,35 @@ describe("ProfileEditForm and the translation gate", () => {
     expect(submitted?.ignore_signs_only_tracks).toBe(true);
     expect(submitted?.avoid_dubtitles).toBe(true);
   });
+
+  it("renders provisional AI auto-upgrade switch off by default and persists it on save", async () => {
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({
+          data: { translation_availability: { available: true, reason: "" } },
+        }),
+      ),
+    );
+    let submitted: Language.Profile | undefined;
+
+    customRender(
+      <ProfileEditForm
+        languages={LANGUAGES}
+        profile={PROFILE}
+        onComplete={(value) => {
+          submitted = value;
+        }}
+      />,
+    );
+
+    const toggle = screen.getByLabelText(
+      /Keep seeking human subtitles for AI translations/i,
+    );
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submitted).toBeDefined());
+    expect(submitted?.provisional_ai_upgrade).toBe(true);
+  });
 });

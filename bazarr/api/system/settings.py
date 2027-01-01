@@ -214,6 +214,10 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                 )
                 if has_storage_update:
                     update_values["plugin_options"] = plugin_options_value
+                if "provisional_ai_upgrade" in item:
+                    update_values["provisional_ai_upgrade"] = bool(
+                        item.get("provisional_ai_upgrade")
+                    )
                 database.execute(
                     update(TableLanguagesProfiles)
                     .values(**update_values)
@@ -238,6 +242,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                         tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
                         plugin_options=plugin_options_value,
+                        provisional_ai_upgrade=bool(item.get("provisional_ai_upgrade")),
                     )
                 )
         for profileId in existing:
@@ -407,6 +412,14 @@ class SystemSettings(Resource):
                         f"Invalid combine rule for profile '{item.get('name')}': {error}",
                         400,
                     )
+            if "provisional_ai_upgrade" in item and not (
+                item.get("provisional_ai_upgrade") is None
+                or isinstance(item.get("provisional_ai_upgrade"), bool)
+            ):
+                return (
+                    f"Invalid provisional_ai_upgrade for profile '{item.get('name')}': must be a boolean or null",
+                    400,
+                )
             try:
                 validate_profile_anime_prefs(item)
             except ProfilePluginOptionError as error:

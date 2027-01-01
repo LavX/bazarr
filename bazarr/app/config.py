@@ -689,6 +689,20 @@ validators = [
         "general.upgrade_translated", must_exist=True, default=False, is_type_of=bool
     ),
     Validator(
+        "general.provisional_ai_enabled",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
+        "general.provisional_ai_max_age_days",
+        must_exist=True,
+        default=30,
+        is_type_of=int,
+        gte=1,
+        lte=365,
+    ),
+    Validator(
         "general.anti_captcha_provider",
         must_exist=True,
         default=None,

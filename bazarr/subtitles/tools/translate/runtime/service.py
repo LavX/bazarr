@@ -642,6 +642,7 @@ class RuntimeTranslatorService:
         if record_source_translation(self.source, result) or finish_translation(
             self, result
         ):
+            self._record_provisional_tracking(outcome, result)
             return self.dest_srt_file
         if self.media_type == "episode":
             history_log(
@@ -658,7 +659,100 @@ class RuntimeTranslatorService:
                 result=result,
                 arr_instance_id=self.arr_instance_id,
             )
+        self._record_provisional_tracking(outcome, result)
         return self.dest_srt_file
+
+    def _record_provisional_tracking(self, outcome, result):
+        """Record a provisional AI sidecar row when opted in for the item's profile."""
+        try:
+            from app.database import (
+                TableEpisodes,
+                TableMovies,
+                TableShows,
+                database,
+                select,
+            )
+            from arr_instances.resolution import scoped
+            from subtitles.provisional import (
+                canonical_language_key,
+                record_provisional_subtitle,
+            )
+
+            lang_key = canonical_language_key(
+                self.orig_to_lang,
+                hi=bool(self.hi),
+                forced=bool(self.forced),
+            )
+            provider = getattr(outcome, "engine_name", None)
+            if self.source is not None:
+                record_provisional_subtitle(
+                    media_type="source",
+                    media_id=self.source.item_id,
+                    arr_instance_id=0,
+                    language=lang_key,
+                    subtitle_path=self.dest_srt_file,
+                    source_provider=provider,
+                    profile_id=self.source.profile_id,
+                )
+            elif self.sports_operation is not None:
+                ctx = self.sports_operation.context
+                record_provisional_subtitle(
+                    media_type="sports",
+                    media_id=ctx.event_id,
+                    arr_instance_id=ctx.arr_instance_id,
+                    language=lang_key,
+                    subtitle_path=getattr(result, "path", None) or self.dest_srt_file,
+                    source_provider=provider,
+                    profile_id=ctx.profile_id,
+                )
+            elif self.media_type == "episode" and self.sonarr_episode_id is not None:
+                row = database.execute(
+                    scoped(
+                        select(TableEpisodes.id, TableShows.profileId)
+                        .select_from(TableEpisodes)
+                        .join(TableShows, TableShows.id == TableEpisodes.series_id)
+                        .where(TableEpisodes.sonarrEpisodeId == self.sonarr_episode_id),
+                        TableEpisodes.arr_instance_id,
+                        self.arr_instance_id,
+                    )
+                ).first()
+                if row is not None:
+                    record_provisional_subtitle(
+                        media_type="episode",
+                        media_id=row.id,
+                        arr_instance_id=self.arr_instance_id,
+                        language=lang_key,
+                        subtitle_path=getattr(result, "path", None)
+                        or self.dest_srt_file,
+                        source_provider=provider,
+                        profile_id=row.profileId,
+                    )
+            elif self.radarr_id is not None:
+                row = database.execute(
+                    scoped(
+                        select(TableMovies.id, TableMovies.profileId).where(
+                            TableMovies.radarrId == self.radarr_id
+                        ),
+                        TableMovies.arr_instance_id,
+                        self.arr_instance_id,
+                    )
+                ).first()
+                if row is not None:
+                    record_provisional_subtitle(
+                        media_type="movie",
+                        media_id=row.id,
+                        arr_instance_id=self.arr_instance_id,
+                        language=lang_key,
+                        subtitle_path=getattr(result, "path", None)
+                        or self.dest_srt_file,
+                        source_provider=provider,
+                        profile_id=row.profileId,
+                    )
+        except Exception:
+            logging.debug(
+                "Could not record provisional AI tracking for translated subtitle",
+                exc_info=True,
+            )
 
 
 @dataclass

@@ -139,6 +139,12 @@ def _item_detail(item, group, library):
             "profileId": profile,
         }
     )
+    from subtitles.provisional import annotate_provisional_subtitles
+
+    annotate_provisional_subtitles(
+        [{"id": item.id, "arr_instance_id": 0, "subtitles": details["subtitles"]}],
+        "source",
+    )
     data.update(
         effective_profile_id=profile,
         group_whisper_fallback=(

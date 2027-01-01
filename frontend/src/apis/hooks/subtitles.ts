@@ -20,6 +20,7 @@ import {
   EmbeddedHiddenTrack,
   EmbeddedTrackForm,
   HiddenTrackMediaType,
+  PinProvisionalSubtitleForm,
   ScoreOverrideForm,
   SubtitleSource,
 } from "@/apis/raw/subtitles";
@@ -1243,4 +1244,38 @@ export function useEmbeddedTrackVisibility() {
   });
 
   return { hide, unhide };
+}
+
+/** Pin (approve) a provisional AI subtitle so automatic human upgrades leave it alone. */
+export function usePinProvisionalSubtitle() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Subtitles, "provisional-pin"],
+    mutationFn: (form: PinProvisionalSubtitleForm) =>
+      api.subtitles.pinProvisionalSubtitle(form),
+    onSuccess: (_result, form) => {
+      showNotification(
+        notification.info(
+          "AI subtitle kept",
+          "Future human subtitle upgrades will leave this translation in place.",
+        ),
+      );
+      if (form.media_type === "source") {
+        void refreshSourceSubtitleOwner(client, form.media_id);
+      } else if (form.media_type === "movie") {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+      } else if (form.media_type === "episode") {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Episodes] });
+      } else {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+      }
+    },
+    onError: (error: Error) => {
+      showNotification(
+        notification.error("Could not keep AI subtitle", error.message),
+      );
+    },
+  });
 }
