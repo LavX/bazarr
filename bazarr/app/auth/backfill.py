@@ -193,12 +193,12 @@ def _check_undecryptable_keys(session, master_key: str, settings_obj=None) -> No
 
 def _system_has_reset_hash_column(session) -> bool:
     try:
-        bind = session.get_bind()
+        conn = session.connection()
     except Exception:
         return False
-    if bind is None:
+    if conn is None:
         return False
-    inspector = sa_inspect(bind)
+    inspector = sa_inspect(conn)
     if not inspector.has_table("system"):
         return False
     return any(
