@@ -51,10 +51,15 @@ export const AiSampleModal: FunctionComponent<AiSampleModalProps> = ({
         </Stack>
 
         {unavailable && (
-          <Alert color="orange" variant="light" title="AI backend required">
+          <Alert
+            color="orange"
+            variant="light"
+            title="AI quality check unavailable"
+          >
             <Text size="xs">
-              Configure an active AI translation engine in Translation before
-              running AI quality checks.
+              AI sample evaluation is not yet supported by the installed
+              translator backend. Use Heuristic MT Scan for local watermark and
+              structural checks.
             </Text>
           </Alert>
         )}

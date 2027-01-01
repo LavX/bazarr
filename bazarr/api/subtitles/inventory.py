@@ -7,6 +7,7 @@ from flask import request
 from flask_restx import Namespace, Resource
 
 from subtitles.inventory import (
+    inventory_capabilities,
     query_subtitle_inventory,
     rebuild_subtitle_inventory,
     set_subtitle_trust,
@@ -100,11 +101,12 @@ class SubtitlesInventoryScan(Resource):
                         f"(selected {len(rows)})."
                     )
                 }, 400
-            from subtitles.tools.translate.availability import translation_available
-
-            if not translation_available():
+            if not inventory_capabilities().get("ai_check_available"):
                 return {
-                    "message": "Configure an active Bazarr+ AI Translator backend before running AI sample checks."
+                    "message": (
+                        "AI sample quality check is not yet supported by the active "
+                        "translator backend. Use heuristic scan instead."
+                    )
                 }, 409
 
         job_id = run_inventory_scan_job(
@@ -119,20 +121,29 @@ class SubtitlesInventoryScan(Resource):
 class SubtitlesInventoryTrust(Resource):
     @authenticate
     def post(self):
-        """Mark selected or filtered subtitles as trusted."""
+        """Mark or unmark selected or filtered subtitles as trusted."""
         body = request.get_json(silent=True) or {}
-        rows = select_inventory_rows(
-            ids=body.get("ids"), filter_params=body.get("filter")
-        )
-        updated = set_subtitle_trust(rows, trusted=True, note=body.get("note"))
-        return {"trusted": updated}, 200
+        ids = body.get("ids")
+        filter_params = body.get("filter")
+        if not ids and filter_params is None:
+            return {"message": "Provide either 'ids' or 'filter'."}, 400
+        trusted = body.get("trusted", True)
+        if not isinstance(trusted, bool):
+            return {"message": "'trusted' must be a boolean."}, 400
+        rows = select_inventory_rows(ids=ids, filter_params=filter_params)
+        updated = set_subtitle_trust(rows, trusted=trusted, note=body.get("note"))
+        if trusted:
+            return {"trusted": updated}, 200
+        return {"untrusted": updated}, 200
 
     @authenticate
     def delete(self):
         """Remove trust markers from selected or filtered subtitles."""
         body = request.get_json(silent=True) or {}
-        rows = select_inventory_rows(
-            ids=body.get("ids"), filter_params=body.get("filter")
-        )
+        ids = body.get("ids")
+        filter_params = body.get("filter")
+        if not ids and filter_params is None:
+            return {"message": "Provide either 'ids' or 'filter'."}, 400
+        rows = select_inventory_rows(ids=ids, filter_params=filter_params)
         updated = set_subtitle_trust(rows, trusted=False)
         return {"untrusted": updated}, 200

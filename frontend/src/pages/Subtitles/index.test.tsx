@@ -214,3 +214,31 @@ it("enforces the 50-file cap and shows active engine in AiSampleModal", async ()
     screen.getByRole("button", { name: "Start AI Quality Check" }),
   ).toBeDisabled();
 });
+
+it("shows honest unavailable state in AiSampleModal when no AI quality backend is available", async () => {
+  rawRender(
+    <AllProviders>
+      <AiSampleModal
+        opened
+        onClose={vi.fn()}
+        selectedCount={5}
+        capabilities={{
+          ...MOCK_INVENTORY.capabilities,
+          ai_check_available: false,
+          ai_engine_label: null,
+        }}
+        onConfirm={vi.fn()}
+      />
+    </AllProviders>,
+  );
+
+  expect(
+    await screen.findByText(/AI quality check unavailable/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Use Heuristic MT Scan for local watermark/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Start AI Quality Check" }),
+  ).toBeDisabled();
+});

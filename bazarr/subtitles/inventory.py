@@ -1004,6 +1004,19 @@ def _csv_values(raw: Any) -> list[str]:
     return [part.strip() for part in str(raw).split(",") if part.strip()]
 
 
+def _trusted_exists(t=TableSubtitleInventory):
+    return (
+        select(TableSubtitleTrust.id)
+        .where(
+            TableSubtitleTrust.media_type == t.media_type,
+            TableSubtitleTrust.media_id == t.media_id,
+            TableSubtitleTrust.owner_scope_key == t.owner_scope_key,
+            TableSubtitleTrust.subtitles_path == t.subtitles_path,
+        )
+        .exists()
+    )
+
+
 def build_inventory_filters(params: dict[str, Any]) -> list[Any]:
     """Translate API query/filter parameters into SQLAlchemy WHERE clauses."""
     t = TableSubtitleInventory
@@ -1064,27 +1077,9 @@ def build_inventory_filters(params: dict[str, Any]) -> list[Any]:
 
     trusted_filter = str(params.get("trusted") or "").strip().lower()
     if trusted_filter in ("true", "1", "yes"):
-        conditions.append(
-            select(TableSubtitleTrust.id)
-            .where(
-                TableSubtitleTrust.media_type == t.media_type,
-                TableSubtitleTrust.media_id == t.media_id,
-                TableSubtitleTrust.owner_scope_key == t.owner_scope_key,
-                TableSubtitleTrust.subtitles_path == t.subtitles_path,
-            )
-            .exists()
-        )
+        conditions.append(_trusted_exists(t))
     elif trusted_filter in ("false", "0", "no"):
-        conditions.append(
-            ~select(TableSubtitleTrust.id)
-            .where(
-                TableSubtitleTrust.media_type == t.media_type,
-                TableSubtitleTrust.media_id == t.media_id,
-                TableSubtitleTrust.owner_scope_key == t.owner_scope_key,
-                TableSubtitleTrust.subtitles_path == t.subtitles_path,
-            )
-            .exists()
-        )
+        conditions.append(~_trusted_exists(t))
 
     scan_status = str(params.get("scan_status") or "").strip().lower()
     if scan_status == "flagged":
@@ -1099,6 +1094,8 @@ def build_inventory_filters(params: dict[str, Any]) -> list[Any]:
             )
             .exists()
         )
+        if trusted_filter not in ("true", "1", "yes"):
+            conditions.append(~_trusted_exists(t))
     elif scan_status == "clean":
         conditions.append(
             select(TableSubtitleScanCache.id)
@@ -1136,19 +1133,10 @@ def inventory_capabilities() -> dict[str, Any]:
         getattr(settings.general, "block_provider_machine_translated", True) is True
     )
 
+    # Dedicated AI sample quality-check RPC is not yet exposed by translator
+    # plugins; report unavailable honestly rather than running regex heuristics.
     ai_available = False
     ai_engine_label = None
-    try:
-        from subtitles.tools.translate.availability import translation_available
-
-        if translation_available():
-            ai_available = True
-            ai_engine_label = (
-                getattr(settings.translator, "active_connection_name", None)
-                or "Bazarr+ AI Translator"
-            )
-    except Exception:
-        pass
 
     return {
         "trash_enabled": trash_enabled,
@@ -1364,6 +1352,7 @@ def query_subtitle_inventory(
         db.execute(
             select(func.count(t.id)).where(
                 *base_cond,
+                ~_trusted_exists(t),
                 select(TableSubtitleScanCache.id)
                 .where(
                     TableSubtitleScanCache.media_type == t.media_type,

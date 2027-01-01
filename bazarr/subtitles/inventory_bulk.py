@@ -75,7 +75,7 @@ def select_inventory_rows(
     """Resolve explicit row IDs or a filter selection into inventory rows."""
     db = database if session is None else session
     t = TableSubtitleInventory
-    if ids:
+    if ids is not None and (ids or filter_params is None):
         clean_ids = [
             int(i) for i in ids if isinstance(i, int) and not isinstance(i, bool)
         ]
@@ -203,6 +203,47 @@ def _refresh_provider_pool() -> None:
         logger.debug("Provider pool refresh skipped", exc_info=True)
 
 
+def _is_sports_indexed_subtitle(
+    session, context, path: str, mapped_subtitle: str
+) -> bool:
+    """Verify the subtitle path is recorded in the sports event's current index."""
+    import ast
+    import os
+
+    from app.database import TableSportsEvents
+    from utilities.path_mappings import path_mappings
+
+    recorded = session.execute(
+        select(TableSportsEvents.subtitles).where(
+            TableSportsEvents.id == context.event_id,
+            TableSportsEvents.arr_instance_id == context.arr_instance_id,
+        )
+    ).scalar()
+    try:
+        entries = ast.literal_eval(recorded or "[]")
+    except (SyntaxError, TypeError, ValueError):
+        return False
+    if not isinstance(entries, (list, tuple)):
+        return False
+    wanted = {os.path.normpath(path), os.path.normpath(mapped_subtitle)}
+    for entry in entries:
+        if (
+            not isinstance(entry, (list, tuple))
+            or len(entry) < 2
+            or not isinstance(entry[1], str)
+        ):
+            continue
+        known = os.path.normpath(entry[1])
+        mapped_entry = path_mappings.path_replace_instance(
+            entry[1], context.arr_instance_id, "sports"
+        )
+        if known in wanted or (
+            isinstance(mapped_entry, str) and os.path.normpath(mapped_entry) in wanted
+        ):
+            return True
+    return False
+
+
 def _delete_one_row(
     session,
     row: Any,
@@ -259,26 +300,49 @@ def _delete_one_row(
         return True, blacklisted, None
 
     if row.media_type == "sports":
-        from sportarr.identity import resolve_event_in_session
+        from sportarr.errors import SportsNotFound
+        from sportarr.subtitles import sports_manual_operation
+        from utilities.path_mappings import path_mappings
+        from utilities.security_guards import subtitle_path_within_area
 
         if row.arr_instance_id is None:
             return False, False, "missing_owner"
         try:
-            context = resolve_event_in_session(
-                session, row.media_id, row.arr_instance_id
-            )
-        except Exception:
+            with sports_manual_operation(
+                row.media_id, row.arr_instance_id
+            ) as operation:
+                context, revalidate, _guard, _video = operation
+                mapped_subtitle = path_mappings.path_replace_instance(
+                    row.subtitles_path, context.arr_instance_id, "sports"
+                )
+                if not isinstance(mapped_subtitle, str) or not mapped_subtitle:
+                    return False, False, "ownership:403"
+                if not subtitle_path_within_area(
+                    mapped_subtitle,
+                    context.mapped_path,
+                    subfolder_mode=settings.general.subfolder,
+                    custom_subfolder=settings.general.subfolder_custom,
+                ):
+                    return False, False, "ownership:403"
+                if not _is_sports_indexed_subtitle(
+                    session, context, row.subtitles_path, mapped_subtitle
+                ):
+                    return False, False, "ownership:403"
+                removed = delete_subtitles(
+                    media_type="sports",
+                    language=row.language,
+                    forced=row.forced,
+                    hi=row.hi,
+                    media_path=context.mapped_path,
+                    subtitles_path=row.subtitles_path,
+                    arr_instance_id=context.arr_instance_id,
+                    sports_event_id=context.event_id,
+                    revalidate=revalidate,
+                )
+        except SportsNotFound:
             return False, False, "ownership:404"
-        removed = delete_subtitles(
-            media_type="sports",
-            language=row.language,
-            forced=row.forced,
-            hi=row.hi,
-            media_path=context.mapped_path,
-            subtitles_path=row.subtitles_path,
-            arr_instance_id=row.arr_instance_id,
-            sports_event_id=row.media_id,
-        )
+        except (OSError, ValueError):
+            return False, False, "ownership:409"
         if not removed:
             return False, False, "delete_failed"
         blacklisted = _blacklist_sports_row(session, row) if blacklistable else False

@@ -675,6 +675,306 @@ def test_inventory_api_endpoints_and_validation(monkeypatch, tmp_path):
             headers=headers,
         )
         assert r_heur.status_code == 202
+
+        # AI sample scan with <= 50 rows returns 409 honestly while no AI backend RPC is wired.
+        first_row = (
+            session.execute(
+                sa.select(TableSubtitleInventory).order_by(
+                    TableSubtitleInventory.id.asc()
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert first_row is not None
+        r_ai_unavail = client.post(
+            "/api/subtitles/inventory/scan",
+            json={"mode": "ai_sample", "ids": [first_row.id]},
+            headers=headers,
+        )
+        assert r_ai_unavail.status_code == 409
+        assert body["capabilities"]["ai_check_available"] is False
+
+        # Trust POST/DELETE require ids or filter; POST honors trusted=False.
+        assert (
+            client.post(
+                "/api/subtitles/inventory/trust", json={}, headers=headers
+            ).status_code
+            == 400
+        )
+        assert (
+            client.delete(
+                "/api/subtitles/inventory/trust", json={}, headers=headers
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/subtitles/inventory/trust",
+                json={"ids": [first_row.id], "trusted": "yes"},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+
+        r_trust = client.post(
+            "/api/subtitles/inventory/trust",
+            json={"ids": [first_row.id], "trusted": True, "note": "Verified"},
+            headers=headers,
+        )
+        assert r_trust.status_code == 200
+        assert r_trust.get_json() == {"trusted": 1}
+
+        r_untrust_post = client.post(
+            "/api/subtitles/inventory/trust",
+            json={"ids": [first_row.id], "trusted": False},
+            headers=headers,
+        )
+        assert r_untrust_post.status_code == 200
+        assert r_untrust_post.get_json() == {"untrusted": 1}
+        assert (
+            inventory.query_subtitle_inventory({"trusted": "true"}, session=session)[
+                "total"
+            ]
+            == 0
+        )
     finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_trusted_subtitles_excluded_from_scan_flagged_filter_and_quick_counts(tmp_path):
+    from app.database import (
+        Base,
+        TableSubtitleInventory,
+        TableSubtitleScanCache,
+    )
+    from subtitles import inventory
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'trust_flag.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        now = datetime(2026, 2, 1, 12, 0, 0)
+        row = TableSubtitleInventory(
+            media_type="movie",
+            media_id=10,
+            owner_scope_key="arr:1",
+            media_title="Flagged Movie",
+            subtitles_path="/m/flagged.en.srt",
+            filename="flagged.en.srt",
+            language="en",
+            language_raw="en",
+            is_embedded=False,
+            origin="unattributed",
+            updated_at=now,
+        )
+        session.add(row)
+        session.add(
+            TableSubtitleScanCache(
+                media_type="movie",
+                media_id=10,
+                owner_scope_key="arr:1",
+                subtitles_path="/m/flagged.en.srt",
+                file_mtime_ns=1,
+                file_size=100,
+                tier="heuristic",
+                verdict="flagged",
+                confidence=0.95,
+                signals_json='["watermark:subtitlecat"]',
+                sample_lines_json='["Translated by Google"]',
+                scanned_at=now,
+            )
+        )
+        session.commit()
+
+        before = inventory.query_subtitle_inventory(
+            {"scan_status": "flagged"}, session=session
+        )
+        assert before["total"] == 1
+        assert before["facets"]["quick_counts"]["scan_flagged"] == 1
+
+        # Marking trusted excludes it from scan_status=flagged and decrements quick_counts.
+        assert inventory.set_subtitle_trust([row], trusted=True, session=session) == 1
+        session.commit()
+
+        after_trust = inventory.query_subtitle_inventory(
+            {"scan_status": "flagged"}, session=session
+        )
+        assert after_trust["total"] == 0
+        assert after_trust["facets"]["quick_counts"]["scan_flagged"] == 0
+
+        # Still discoverable when explicitly asking for trusted=true.
+        trusted_view = inventory.query_subtitle_inventory(
+            {"trusted": "true"}, session=session
+        )
+        assert trusted_view["total"] == 1
+        assert trusted_view["data"][0]["trusted"] is True
+
+        # Untrusting restores it to scan_status=flagged and quick_counts.
+        assert inventory.set_subtitle_trust([row], trusted=False, session=session) == 1
+        session.commit()
+
+        after_untrust = inventory.query_subtitle_inventory(
+            {"scan_status": "flagged"}, session=session
+        )
+        assert after_untrust["total"] == 1
+        assert after_untrust["facets"]["quick_counts"]["scan_flagged"] == 1
+    finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_default_ai_sample_evaluator_refuses_heuristic_fallback():
+    from subtitles.inventory_scan import _default_ai_sample_evaluator
+
+    with pytest.raises(RuntimeError, match="AI sample quality check"):
+        _default_ai_sample_evaluator(["Translated by Google via SubtitleCat.com"], "en")
+
+
+def test_sports_bulk_delete_enforces_live_ownership_containment_and_revalidate(
+    monkeypatch, tmp_path
+):
+    from contextlib import contextmanager
+
+    from app.database import (
+        Base,
+        TableArrInstances,
+        TableSportsEvents,
+        TableSportsLeagues,
+        TableSubtitleInventory,
+    )
+    from subtitles import inventory_bulk
+    import subtitles.tools.delete as delete_mod
+    from utilities import path_mappings as pm_mod
+    from sportarr import subtitles as sportarr_subs
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'sports_bulk.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        video = tmp_path / "Match.mkv"
+        video.write_bytes(b"v")
+        indexed_sub = tmp_path / "Match.en.srt"
+        indexed_sub.write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8"
+        )
+        unindexed_sub = tmp_path / "Other.en.srt"
+        unindexed_sub.write_text("secret", encoding="utf-8")
+        outside_dir = tmp_path.parent / f"outside_{uuid4().hex}"
+        outside_dir.mkdir()
+        outside_sub = outside_dir / "Escape.en.srt"
+        outside_sub.write_text("escape", encoding="utf-8")
+
+        session.add(
+            TableArrInstances(
+                id=1,
+                kind="sportarr",
+                stable_key="sportarr-1",
+                name="Sportarr",
+                ip="127.0.0.1",
+                port=8989,
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableSportsLeagues(
+                id=7,
+                arr_instance_id=1,
+                sportarrLeagueId=70,
+                title="Premier League",
+            )
+        )
+        session.flush()
+        session.add(
+            TableSportsEvents(
+                id=42,
+                arr_instance_id=1,
+                league_id=7,
+                sportarrEventId=420,
+                file_id=1,
+                partNumber=0,
+                title="Final Match",
+                path=str(video),
+                subtitles=str([["en", str(indexed_sub), 30]]),
+            )
+        )
+        session.commit()
+
+        sentinel_revalidate = object()
+        fake_ctx = SimpleNamespace(
+            event_id=42,
+            arr_instance_id=1,
+            mapped_path=str(video),
+        )
+
+        @contextmanager
+        def _fake_manual_op(event_id, owner):
+            assert event_id == 42 and owner == 1
+            yield (fake_ctx, sentinel_revalidate, None, None)
+
+        monkeypatch.setattr(sportarr_subs, "sports_manual_operation", _fake_manual_op)
+        monkeypatch.setattr(
+            pm_mod,
+            "path_mappings",
+            SimpleNamespace(path_replace_instance=lambda p, *a, **kw: p),
+        )
+        monkeypatch.setattr(inventory_bulk, "sync_item_inventory", lambda *a, **kw: 0)
+
+        delete_calls = []
+
+        def _fake_delete_subtitles(**kwargs):
+            delete_calls.append(kwargs)
+            return True
+
+        monkeypatch.setattr(delete_mod, "delete_subtitles", _fake_delete_subtitles)
+
+        def _make_row(path_str: str) -> TableSubtitleInventory:
+            return TableSubtitleInventory(
+                media_type="sports",
+                media_id=42,
+                arr_instance_id=1,
+                owner_scope_key="arr:1",
+                media_title="Final Match",
+                subtitles_path=path_str,
+                filename=os.path.basename(path_str),
+                language="en",
+                language_raw="en",
+                hi=False,
+                forced=False,
+                is_embedded=False,
+                origin="unattributed",
+                updated_at=datetime.now(),
+            )
+
+        # Outside-area path is refused with ownership:403 and never deleted.
+        ok, _bl, err = inventory_bulk._delete_one_row(
+            session, _make_row(str(outside_sub)), do_blacklist=False
+        )
+        assert ok is False
+        assert err == "ownership:403"
+        assert delete_calls == []
+
+        # Same-directory but unindexed sibling path is refused with ownership:403.
+        ok, _bl, err = inventory_bulk._delete_one_row(
+            session, _make_row(str(unindexed_sub)), do_blacklist=False
+        )
+        assert ok is False
+        assert err == "ownership:403"
+        assert delete_calls == []
+
+        # Indexed sports subtitle passes containment + index check and forwards revalidate.
+        ok, _bl, err = inventory_bulk._delete_one_row(
+            session, _make_row(str(indexed_sub)), do_blacklist=False
+        )
+        assert ok is True
+        assert err is None
+        assert len(delete_calls) == 1
+        assert delete_calls[0]["revalidate"] is sentinel_revalidate
+        assert delete_calls[0]["subtitles_path"] == str(indexed_sub)
+    finally:
+        outside_sub.unlink(missing_ok=True)
+        outside_dir.rmdir()
         session.remove()
         engine.dispose()

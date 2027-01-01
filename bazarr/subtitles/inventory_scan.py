@@ -473,17 +473,8 @@ def scan_inventory_ai_sample(
 def _default_ai_sample_evaluator(
     lines: list[str], language: str | None
 ) -> dict[str, Any]:
-    """Evaluate 20 sampled dialogue lines using the active AI backend when available."""
-    from subtitles.tools.translate.availability import translation_available
-
-    if not translation_available():
-        raise RuntimeError("No active AI translation engine is configured.")
-    # Fallback heuristic evaluation when no dedicated LLM quality-check RPC is wired yet:
-    # never auto-deletes and stays strictly bounded by MAX_AI_SAMPLE_BATCH.
-    heuristic = analyze_subtitle_heuristic("\n".join(lines), language=language)
-    return {
-        "verdict": heuristic["verdict"],
-        "confidence": heuristic["confidence"],
-        "signals": heuristic["signals"],
-        "engine_label": "Bazarr+ AI Sample Check",
-    }
+    """Default evaluator when no AI sample quality-check backend is wired."""
+    del lines, language
+    raise RuntimeError(
+        "AI sample quality check is not available without an explicit AI evaluation backend."
+    )
