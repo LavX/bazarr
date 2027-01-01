@@ -1563,3 +1563,125 @@ def test_content_put_respects_explicit_subtitles_path_and_history_api_filters_se
     finally:
         session.remove()
         engine.dispose()
+
+
+def test_episode_bulk_delete_and_blacklist_use_upstream_sonarr_series_id(
+    monkeypatch, tmp_path
+):
+    from app.database import (
+        Base,
+        TableArrInstances,
+        TableEpisodes,
+        TableShows,
+        TableSubtitleInventory,
+    )
+    from sonarr import blacklist as sonarr_bl
+    from subtitles import inventory_bulk
+    import subtitles.tools.delete as delete_mod
+    import subtitles.tools.delete_ownership as ownership_mod
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'multi_sonarr_bulk.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        session.add(
+            TableArrInstances(
+                id=2,
+                kind="sonarr",
+                stable_key="sonarr-2",
+                name="Sonarr 2",
+                ip="127.0.0.1",
+                port=8989,
+                enabled=1,
+            )
+        )
+        session.flush()
+        # Local TableShows.id (500) != upstream TableEpisodes.sonarrSeriesId (9).
+        session.add(
+            TableShows(
+                id=500,
+                arr_instance_id=2,
+                sonarrSeriesId=9,
+                tvdbId=900,
+                title="Multi-Sonarr Show",
+                path="/tv/show",
+                monitored="True",
+            )
+        )
+        session.flush()
+        session.add(
+            TableEpisodes(
+                id=501,
+                series_id=500,
+                arr_instance_id=2,
+                sonarrSeriesId=9,
+                sonarrEpisodeId=99,
+                season=1,
+                episode=2,
+                title="Pilot",
+                path="/tv/show/S01E02.mkv",
+                monitored="True",
+                subtitles=str([["en", "/tv/show/S01E02.en.srt", 100]]),
+            )
+        )
+        session.commit()
+
+        row = TableSubtitleInventory(
+            media_type="episode",
+            media_id=501,
+            upstream_id=99,
+            series_id=500,  # canonical local TableShows.id for UI links
+            arr_instance_id=2,
+            owner_scope_key="arr:2",
+            media_title="Multi-Sonarr Show",
+            secondary_title="S01E02 Pilot",
+            subtitles_path="/tv/show/S01E02.en.srt",
+            filename="S01E02.en.srt",
+            language="en",
+            language_raw="en",
+            hi=False,
+            forced=False,
+            is_embedded=False,
+            provider="subtitlecat",
+            subs_id="sc-99",
+            history_action=1,
+            origin="third_party_mt",
+            updated_at=datetime.now(),
+        )
+
+        monkeypatch.setattr(
+            ownership_mod,
+            "resolve_subtitle_for_deletion",
+            lambda *a, **kw: SimpleNamespace(
+                media_path="/tv/show/S01E02.mkv",
+                stored_path="/tv/show/S01E02.en.srt",
+                revalidate=None,
+            ),
+        )
+        delete_calls = []
+        monkeypatch.setattr(
+            delete_mod,
+            "delete_subtitles",
+            lambda **kw: delete_calls.append(kw) or True,
+        )
+        bl_calls = []
+        monkeypatch.setattr(
+            sonarr_bl,
+            "blacklist_log",
+            lambda **kw: bl_calls.append(kw),
+        )
+        monkeypatch.setattr(inventory_bulk, "sync_item_inventory", lambda *a, **kw: 0)
+
+        ok, bl, err = inventory_bulk._delete_one_row(session, row, do_blacklist=True)
+        assert ok is True
+        assert bl is True
+        assert err is None
+        assert len(delete_calls) == 1
+        assert delete_calls[0]["sonarr_series_id"] == 9
+        assert delete_calls[0]["sonarr_episode_id"] == 99
+        assert len(bl_calls) == 1
+        assert bl_calls[0]["sonarr_series_id"] == 9
+        assert bl_calls[0]["sonarr_episode_id"] == 99
+    finally:
+        session.remove()
+        engine.dispose()

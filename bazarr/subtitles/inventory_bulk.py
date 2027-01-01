@@ -92,7 +92,21 @@ def select_inventory_rows(
     )
 
 
-def _blacklist_arr_row(session, row: Any) -> bool:
+def _resolve_episode_sonarr_series_id(session, row: Any) -> int | None:
+    """Resolve upstream ``TableEpisodes.sonarrSeriesId`` for a local episode row."""
+    from app.database import TableEpisodes
+
+    val = session.execute(
+        select(TableEpisodes.sonarrSeriesId).where(
+            TableEpisodes.id == int(row.media_id)
+        )
+    ).scalar()
+    return int(val) if val is not None else None
+
+
+def _blacklist_arr_row(
+    session, row: Any, *, sonarr_series_id: int | None = None
+) -> bool:
     """Idempotently blacklist an episode or movie subtitle row."""
     if not is_row_blacklistable(row):
         return False
@@ -123,7 +137,12 @@ def _blacklist_arr_row(session, row: Any) -> bool:
         return True
 
     if row.media_type == "episode":
-        if row.upstream_id is None or row.series_id is None:
+        upstream_series_id = (
+            sonarr_series_id
+            if sonarr_series_id is not None
+            else _resolve_episode_sonarr_series_id(session, row)
+        )
+        if row.upstream_id is None or upstream_series_id is None:
             return False
         existing = session.execute(
             select(TableBlacklist.id).where(
@@ -140,7 +159,7 @@ def _blacklist_arr_row(session, row: Any) -> bool:
         from sonarr.blacklist import blacklist_log
 
         blacklist_log(
-            sonarr_series_id=row.series_id,
+            sonarr_series_id=upstream_series_id,
             sonarr_episode_id=row.upstream_id,
             provider=row.provider,
             subs_id=row.subs_id,
@@ -269,6 +288,13 @@ def _delete_one_row(
         kind = "movie" if row.media_type == "movie" else "series"
         if row.upstream_id is None:
             return False, False, "missing_owner"
+        sonarr_series_id = (
+            _resolve_episode_sonarr_series_id(session, row)
+            if kind == "series"
+            else None
+        )
+        if kind == "series" and sonarr_series_id is None:
+            return False, False, "missing_owner"
         try:
             owned = resolve_subtitle_for_deletion(
                 kind,
@@ -287,7 +313,7 @@ def _delete_one_row(
             hi=row.hi,
             media_path=owned.media_path,
             subtitles_path=owned.stored_path,
-            sonarr_series_id=row.series_id if kind == "series" else None,
+            sonarr_series_id=sonarr_series_id,
             sonarr_episode_id=row.upstream_id if kind == "series" else None,
             radarr_id=row.upstream_id if kind == "movie" else None,
             arr_instance_id=row.arr_instance_id,
@@ -295,7 +321,11 @@ def _delete_one_row(
         )
         if not removed:
             return False, False, "delete_failed"
-        blacklisted = _blacklist_arr_row(session, row) if blacklistable else False
+        blacklisted = (
+            _blacklist_arr_row(session, row, sonarr_series_id=sonarr_series_id)
+            if blacklistable
+            else False
+        )
         sync_item_inventory(row.media_type, row.media_id, session=session)
         return True, blacklisted, None
 
