@@ -215,6 +215,7 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
 
     # Make sure to keep only upgradable episode subtitles
     episodes_data = [x for x in episodes_data if 'upgradable' in x and x['upgradable']]
+    _filter_pinned_provisional_candidates(episodes_data, 'episode')
     _merge_provisional_episode_candidates(
         episodes_data,
         sonarr_series_ids=sonarr_series_ids,
@@ -425,6 +426,7 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
 
     # Make sure to keep only upgradable movie subtitles
     movies_data = [x for x in movies_data if 'upgradable' in x and x['upgradable']]
+    _filter_pinned_provisional_candidates(movies_data, 'movie')
     _merge_provisional_movie_candidates(
         movies_data,
         radarr_ids=radarr_ids,
@@ -1067,10 +1069,87 @@ def _is_hi_required(language, profile_id):
     return False
 
 
+def _filter_pinned_provisional_candidates(items, media_type):
+    """Remove normal upgrade candidates whose subtitle has been pinned by the user."""
+    if not items:
+        return
+    try:
+        from subtitles.provisional import list_pinned_provisional_rows
+
+        pinned_rows = list_pinned_provisional_rows(media_type)
+    except Exception:
+        logging.debug("Could not query pinned provisional rows", exc_info=True)
+        return
+    if not pinned_rows:
+        return
+
+    pinned_paths = {
+        str(getattr(r, 'subtitle_path'))
+        for r in pinned_rows
+        if getattr(r, 'subtitle_path', None)
+    }
+    media_ids = sorted({int(getattr(r, 'media_id')) for r in pinned_rows})
+    pinned_keys: set[tuple[int, int, str]] = set()
+    if media_type == 'episode':
+        rows = database.execute(
+            select(
+                TableEpisodes.id,
+                TableEpisodes.sonarrEpisodeId,
+                TableEpisodes.arr_instance_id,
+            ).where(TableEpisodes.id.in_(media_ids))
+        ).all()
+        upstream_by_id = {
+            row.id: (row.sonarrEpisodeId, row.arr_instance_id or 0) for row in rows
+        }
+        for r in pinned_rows:
+            mapped = upstream_by_id.get(int(getattr(r, 'media_id')))
+            if mapped and mapped[1] == int(getattr(r, 'arr_instance_id', 0) or 0):
+                pinned_keys.add((mapped[0], mapped[1], str(getattr(r, 'language'))))
+        items[:] = [
+            item
+            for item in items
+            if item.get('subtitles_path') not in pinned_paths
+            and (
+                item.get('sonarrEpisodeId'),
+                item.get('arr_instance_id') or 0,
+                item.get('language'),
+            )
+            not in pinned_keys
+        ]
+    elif media_type == 'movie':
+        rows = database.execute(
+            select(
+                TableMovies.id,
+                TableMovies.radarrId,
+                TableMovies.arr_instance_id,
+            ).where(TableMovies.id.in_(media_ids))
+        ).all()
+        upstream_by_id = {
+            row.id: (row.radarrId, row.arr_instance_id or 0) for row in rows
+        }
+        for r in pinned_rows:
+            mapped = upstream_by_id.get(int(getattr(r, 'media_id')))
+            if mapped and mapped[1] == int(getattr(r, 'arr_instance_id', 0) or 0):
+                pinned_keys.add((mapped[0], mapped[1], str(getattr(r, 'language'))))
+        items[:] = [
+            item
+            for item in items
+            if item.get('subtitles_path') not in pinned_paths
+            and (
+                item.get('radarrId'),
+                item.get('arr_instance_id') or 0,
+                item.get('language'),
+            )
+            not in pinned_keys
+        ]
+
+
 def _merge_provisional_episode_candidates(
     episodes_data, *, sonarr_series_ids=None, sonarr_series_filters=None
 ):
     """Merge active (unpinned, unexpired) provisional episode rows into upgrade candidates."""
+    if not settings.general.upgrade_subs:
+        return
     try:
         from subtitles.provisional import list_active_provisional_rows
 
@@ -1102,6 +1181,8 @@ def _merge_provisional_episode_candidates(
         .join(TableShows, TableShows.id == TableEpisodes.series_id)
         .where(TableEpisodes.id.in_(media_ids))
     )
+    for clause in get_exclusion_clause('series'):
+        stmt = stmt.where(clause)
     if sonarr_series_filters:
         stmt = stmt.where(
             or_(
@@ -1180,6 +1261,8 @@ def _merge_provisional_movie_candidates(
     movies_data, *, radarr_ids=None, radarr_filters=None
 ):
     """Merge active (unpinned, unexpired) provisional movie rows into upgrade candidates."""
+    if not settings.general.upgrade_subs:
+        return
     try:
         from subtitles.provisional import list_active_provisional_rows
 
@@ -1202,6 +1285,8 @@ def _merge_provisional_movie_candidates(
         TableMovies.profileId,
         TableMovies.subtitles.label('external_subtitles'),
     ).where(TableMovies.id.in_(media_ids))
+    for clause in get_exclusion_clause('movie'):
+        stmt = stmt.where(clause)
     if radarr_filters:
         stmt = stmt.where(
             or_(

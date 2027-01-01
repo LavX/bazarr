@@ -354,6 +354,14 @@ def manual_upload_subtitle(path, language, forced, hi, media_type, subtitle, fil
         if source is not None:
             _finish_source_upload(source, subtitle_path, uploaded_language, language_code, forced, hi,
                                   source_publication, uploaded_entry)
+            from subtitles.provisional import clear_provisional_on_human_save
+
+            clear_provisional_on_human_save(
+                media_type="source",
+                source_item_id=source.item_id,
+                subtitle_path=subtitle_path,
+                language=uploaded_language_code2,
+            )
             return '', 204
 
         refresh_subtitles = partial(_refresh_uploaded_subtitles, path, subtitle_path, sonarr_series_id=sonarrSeriesId,
@@ -398,11 +406,14 @@ def manual_upload_subtitle(path, language, forced, hi, media_type, subtitle, fil
             if isinstance(result, tuple) and len(result):
                 result = result[0]
             provider = "manual"
-            from subtitles.provisional import clear_provisional_subtitle
+            from subtitles.provisional import clear_provisional_on_human_save
 
-            clear_provisional_subtitle(
-                media_type="episode" if media_type == "series" else "movie",
+            clear_provisional_on_human_save(
+                media_type=media_type,
+                video_path=reversed_path,
                 subtitle_path=reversed_subtitles_path,
+                language=uploaded_language_code2,
+                arr_instance_id=arr_instance_id,
             )
             if media_type == 'series':
                 history_log(4, sonarrSeriesId, sonarrEpisodeId, result, fake_provider=provider,

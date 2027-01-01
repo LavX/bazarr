@@ -11,10 +11,14 @@ from sqlalchemy import and_, delete, or_, select, update
 
 from app.config import settings
 from app.database import (
+    TableEpisodes,
+    TableMovies,
     TableProvisionalSubtitles,
+    TableSportsEvents,
     database,
     get_profiles_list,
 )
+from arr_instances.resolution import scoped
 from subtitles.translation_origin import (
     GENERATED_SUBTITLE_PROVIDERS,
     is_third_party_ai_translated,
@@ -219,6 +223,87 @@ def clear_provisional_subtitle(
         return 0
 
 
+def clear_provisional_on_human_save(
+    *,
+    media_type: str,
+    subtitle_path: str | None = None,
+    video_path: str | None = None,
+    language: str | None = None,
+    provider: str | None = None,
+    machine_translated: bool = False,
+    arr_instance_id: int | None = None,
+    source_item_id: int | None = None,
+    media_id: int | None = None,
+    session: Any = None,
+) -> int:
+    """Clear any matching provisional AI row when a human subtitle is saved/uploaded/deleted.
+
+    Skips generated/fallback/MT providers so AI translations never clear provisional tracking.
+    Matches by ``subtitle_path`` OR ``(media_id, arr_instance_id, language)`` so cross-extension
+    replacements (for example ``.ass`` replacing ``.srt``) also clear stale provisional badges.
+    """
+    if machine_translated or _is_generated_provider_name(provider):
+        return 0
+
+    norm_type = "episode" if media_type == "series" else media_type
+    if source_item_id is not None:
+        norm_type = "source"
+        media_id = int(source_item_id)
+        arr_instance_id = 0
+    if norm_type not in VALID_PROVISIONAL_MEDIA_TYPES:
+        return 0
+
+    db = session or database
+    resolved_id = media_id
+    if (
+        resolved_id is None
+        and video_path
+        and norm_type in ("episode", "movie", "sports")
+    ):
+        try:
+            if norm_type == "episode":
+                resolved_id = db.execute(
+                    scoped(
+                        select(TableEpisodes.id).where(
+                            TableEpisodes.path == str(video_path)
+                        ),
+                        TableEpisodes.arr_instance_id,
+                        arr_instance_id,
+                    )
+                ).scalar_one_or_none()
+            elif norm_type == "movie":
+                resolved_id = db.execute(
+                    scoped(
+                        select(TableMovies.id).where(
+                            TableMovies.path == str(video_path)
+                        ),
+                        TableMovies.arr_instance_id,
+                        arr_instance_id,
+                    )
+                ).scalar_one_or_none()
+            elif norm_type == "sports":
+                resolved_id = db.execute(
+                    scoped(
+                        select(TableSportsEvents.id).where(
+                            TableSportsEvents.path == str(video_path)
+                        ),
+                        TableSportsEvents.arr_instance_id,
+                        arr_instance_id,
+                    )
+                ).scalar_one_or_none()
+        except Exception:
+            resolved_id = None
+
+    return clear_provisional_subtitle(
+        media_type=norm_type,
+        media_id=int(resolved_id) if resolved_id is not None else None,
+        arr_instance_id=arr_instance_id,
+        language=language,
+        subtitle_path=subtitle_path,
+        session=db,
+    )
+
+
 def pin_provisional_subtitle(
     *,
     media_type: str,
@@ -269,20 +354,39 @@ def pin_provisional_subtitle(
     return True
 
 
+def _provisional_row_columns():
+    return (
+        TableProvisionalSubtitles.id,
+        TableProvisionalSubtitles.media_type,
+        TableProvisionalSubtitles.media_id,
+        TableProvisionalSubtitles.arr_instance_id,
+        TableProvisionalSubtitles.language,
+        TableProvisionalSubtitles.subtitle_path,
+        TableProvisionalSubtitles.source_provider,
+        TableProvisionalSubtitles.created_at,
+        TableProvisionalSubtitles.expires_at,
+        TableProvisionalSubtitles.pinned_at,
+    )
+
+
 def list_active_provisional_rows(
     media_type: str,
     *,
     media_ids: Sequence[int] | None = None,
     now: datetime | None = None,
     session: Any = None,
-) -> list[TableProvisionalSubtitles]:
-    """Return all active (unpinned, unexpired) provisional rows for *media_type*."""
+) -> list[Any]:
+    """Return all active (unpinned, unexpired) provisional rows for *media_type*.
+
+    Selects explicit columns so callers may pass either an ORM ``Session`` or a
+    SQLAlchemy Core ``Connection`` (such as inside Media Sources transactions).
+    """
     if media_type not in VALID_PROVISIONAL_MEDIA_TYPES:
         return []
     db = session or database
     ts = now or utcnow_naive()
     stmt = (
-        select(TableProvisionalSubtitles)
+        select(*_provisional_row_columns())
         .where(
             TableProvisionalSubtitles.media_type == media_type,
             TableProvisionalSubtitles.pinned_at.is_(None),
@@ -295,7 +399,29 @@ def list_active_provisional_rows(
         if not id_list:
             return []
         stmt = stmt.where(TableProvisionalSubtitles.media_id.in_(id_list))
-    return list(db.execute(stmt).scalars().all())
+    return list(db.execute(stmt).all())
+
+
+def list_pinned_provisional_rows(
+    media_type: str,
+    *,
+    media_ids: Sequence[int] | None = None,
+    session: Any = None,
+) -> list[Any]:
+    """Return all pinned provisional rows for *media_type* (protected from upgrades)."""
+    if media_type not in VALID_PROVISIONAL_MEDIA_TYPES:
+        return []
+    db = session or database
+    stmt = select(*_provisional_row_columns()).where(
+        TableProvisionalSubtitles.media_type == media_type,
+        TableProvisionalSubtitles.pinned_at.is_not(None),
+    )
+    if media_ids is not None:
+        id_list = [int(mid) for mid in media_ids]
+        if not id_list:
+            return []
+        stmt = stmt.where(TableProvisionalSubtitles.media_id.in_(id_list))
+    return list(db.execute(stmt).all())
 
 
 def active_provisional_lookup(

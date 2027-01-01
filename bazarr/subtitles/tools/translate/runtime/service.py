@@ -701,7 +701,8 @@ class RuntimeTranslatorService:
                     media_id=ctx.event_id,
                     arr_instance_id=ctx.arr_instance_id,
                     language=lang_key,
-                    subtitle_path=getattr(result, "path", None) or self.dest_srt_file,
+                    subtitle_path=getattr(result, "subs_path", None)
+                    or self.dest_srt_file,
                     source_provider=provider,
                     profile_id=ctx.profile_id,
                 )
@@ -722,7 +723,7 @@ class RuntimeTranslatorService:
                         media_id=row.id,
                         arr_instance_id=self.arr_instance_id,
                         language=lang_key,
-                        subtitle_path=getattr(result, "path", None)
+                        subtitle_path=getattr(result, "subs_path", None)
                         or self.dest_srt_file,
                         source_provider=provider,
                         profile_id=row.profileId,
@@ -743,7 +744,7 @@ class RuntimeTranslatorService:
                         media_id=row.id,
                         arr_instance_id=self.arr_instance_id,
                         language=lang_key,
-                        subtitle_path=getattr(result, "path", None)
+                        subtitle_path=getattr(result, "subs_path", None)
                         or self.dest_srt_file,
                         source_provider=provider,
                         profile_id=row.profileId,

@@ -211,11 +211,15 @@ def delete_subtitles(
         if not removed:
             store_subtitles_sports(sports_event_id, arr_instance_id)
             return False
-        from subtitles.provisional import clear_provisional_subtitle
+        from subtitles.provisional import clear_provisional_on_human_save
 
-        clear_provisional_subtitle(
+        clear_provisional_on_human_save(
             media_type="sports",
+            media_id=sports_event_id,
+            video_path=prr(media_path),
             subtitle_path=prr(subtitles_path),
+            language=language_log,
+            arr_instance_id=arr_instance_id,
         )
         try:
             store_subtitles_sports(sports_event_id, arr_instance_id)
@@ -260,11 +264,14 @@ def delete_subtitles(
         store_subtitles(prr(media_path), media_path, arr_instance_id=arr_instance_id)
         if not removed:
             return False
-        from subtitles.provisional import clear_provisional_subtitle
+        from subtitles.provisional import clear_provisional_on_human_save
 
-        clear_provisional_subtitle(
+        clear_provisional_on_human_save(
             media_type="episode",
+            video_path=prr(media_path),
             subtitle_path=prr(subtitles_path),
+            language=language_log,
+            arr_instance_id=arr_instance_id,
         )
         history_log(
             0,
@@ -317,11 +324,14 @@ def delete_subtitles(
         )
         if not removed:
             return False
-        from subtitles.provisional import clear_provisional_subtitle
+        from subtitles.provisional import clear_provisional_on_human_save
 
-        clear_provisional_subtitle(
+        clear_provisional_on_human_save(
             media_type="movie",
+            video_path=prr(media_path),
             subtitle_path=prr(subtitles_path),
+            language=language_log,
+            arr_instance_id=arr_instance_id,
         )
         history_log_movie(0, radarr_id, result, arr_instance_id=arr_instance_id)
         notify_radarr(

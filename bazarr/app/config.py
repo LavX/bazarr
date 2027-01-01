@@ -699,6 +699,7 @@ validators = [
         must_exist=True,
         default=30,
         is_type_of=int,
+        condition=is_not_bool,
         gte=1,
         lte=365,
     ),

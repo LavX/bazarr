@@ -539,6 +539,18 @@ def manual_download_subtitle(path, audio_language, hi, forced, subtitle, provide
                                                                   saved_subtitle.storage_path)}
                                                              if source is not None else {}))
                     if processed_subtitle:
+                        from subtitles.provisional import clear_provisional_on_human_save
+
+                        clear_provisional_on_human_save(
+                            media_type="source" if source is not None else media_type,
+                            source_item_id=source.item_id if source is not None else None,
+                            video_path=getattr(processed_subtitle, "path", None),
+                            subtitle_path=getattr(processed_subtitle, "subs_path", None),
+                            language=getattr(processed_subtitle, "language_code", None),
+                            provider=getattr(processed_subtitle, "provider", None)
+                            or getattr(saved_subtitle, "provider_name", None),
+                            arr_instance_id=arr_instance_id,
+                        )
                         return processed_subtitle
                     else:
                         logging.debug(f"BAZARR unable to process this subtitles: {subtitle}")  # noqa: G004

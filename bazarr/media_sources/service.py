@@ -1497,7 +1497,14 @@ def _download_source_subtitles(
     from app.event_handler import event_stream
     from app.notifier import send_notifications_source
 
-    fallback_allowed = _source_whisper_fallback_allowed(item, upgrade=upgrade)
+    is_provisional_upgrade = bool(
+        upgrade is not None and getattr(upgrade, "provisional", False)
+    )
+    fallback_allowed = (
+        False
+        if is_provisional_upgrade
+        else _source_whisper_fallback_allowed(item, upgrade=upgrade)
+    )
 
     upgrade_options = (
         {}
@@ -1507,6 +1514,7 @@ def _download_source_subtitles(
             "forced_minimum_score": upgrade.minimum_score,
             "previous_subtitles_to_delete": upgrade.subtitles_path,
             "source_upgrade": upgrade,
+            **({"human_only": True} if is_provisional_upgrade else {}),
         }
     )
     downloaded = []
@@ -1532,7 +1540,11 @@ def _download_source_subtitles(
                 if wanted_stamp is not None
                 else {}
             ),
-            **({} if translation_gate else {"auto_translate": False}),
+            **(
+                {}
+                if (translation_gate and not is_provisional_upgrade)
+                else {"auto_translate": False}
+            ),
         ):
             if not result:
                 continue
@@ -1596,17 +1608,21 @@ def upgrade_source_subtitle(candidate, job_id, *, expected_subtitle=None):
     profile = get_profiles_list(profile_id=context.profile_id)
     if stamp is None or version is None or profile is None:
         return
+    is_provisional = bool(getattr(candidate, "provisional", False))
     upgrade = SourceSubtitleUpgrade(
         history_id=candidate.id,
         original_id=candidate.upgradedFromId or candidate.id,
         minimum_score=source_upgrade_minimum_score(
-            context.kind, candidate.score, candidate.score_out_of
+            context.kind,
+            None if is_provisional else candidate.score,
+            None if is_provisional else candidate.score_out_of,
         ),
         language=candidate.language,
         subtitles_path=candidate.subtitles_path,
         subtitle_version=version,
         video_stamp=stamp,
         profile=deepcopy(profile),
+        provisional=is_provisional,
     )
     if not upgrade.can_publish(context):
         return

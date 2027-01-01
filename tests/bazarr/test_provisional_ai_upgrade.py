@@ -407,6 +407,8 @@ def test_provisional_upgrade_discovers_past_standard_window_and_clears_on_human_
         patch.object(upgrade, "database", provisional_session),
         patch.object(provisional, "database", provisional_session),
         patch.object(upgrade, "_language_still_desired", return_value=True),
+        patch.object(upgrade.settings.general, "upgrade_subs", True),
+        patch.object(upgrade, "get_exclusion_clause", return_value=[]),
     ):
         upgrade._merge_provisional_episode_candidates(candidates)
 
@@ -415,6 +417,60 @@ def test_provisional_upgrade_discovers_past_standard_window_and_clears_on_human_
     assert candidates[0]["provisional_media_id"] == ep.id
     assert candidates[0]["language"] == "en"
     assert candidates[0]["subtitles_path"] == "/tv/New Anime/S01E01.en.srt"
+
+    # Master switch off (upgrade_subs=False) must skip provisional merging.
+    disabled_candidates: list[dict] = []
+    with (
+        patch.object(upgrade, "database", provisional_session),
+        patch.object(provisional, "database", provisional_session),
+        patch.object(upgrade, "_language_still_desired", return_value=True),
+        patch.object(upgrade.settings.general, "upgrade_subs", False),
+        patch.object(upgrade, "get_exclusion_clause", return_value=[]),
+    ):
+        upgrade._merge_provisional_episode_candidates(disabled_candidates)
+    assert disabled_candidates == []
+
+    # Exclusion clauses (e.g. unmonitored show/episode) must exclude provisional rows too.
+    excluded_candidates: list[dict] = []
+    with (
+        patch.object(upgrade, "database", provisional_session),
+        patch.object(provisional, "database", provisional_session),
+        patch.object(upgrade, "_language_still_desired", return_value=True),
+        patch.object(upgrade.settings.general, "upgrade_subs", True),
+        patch.object(
+            upgrade,
+            "get_exclusion_clause",
+            return_value=[TableEpisodes.sonarrEpisodeId == -1],
+        ),
+    ):
+        upgrade._merge_provisional_episode_candidates(excluded_candidates)
+    assert excluded_candidates == []
+
+    # Pinning excludes the subtitle from normal upgrade candidates too.
+    assert (
+        provisional.pin_provisional_subtitle(
+            media_type="episode",
+            media_id=ep.id,
+            arr_instance_id=None,
+            language="en",
+            session=provisional_session,
+        )
+        is True
+    )
+    normal_candidates = [
+        {
+            "sonarrEpisodeId": 202,
+            "arr_instance_id": None,
+            "language": "en",
+            "subtitles_path": "/tv/New Anime/S01E01.en.srt",
+        }
+    ]
+    with (
+        patch.object(upgrade, "database", provisional_session),
+        patch.object(provisional, "database", provisional_session),
+    ):
+        upgrade._filter_pinned_provisional_candidates(normal_candidates, "episode")
+    assert normal_candidates == []
 
     # Clearing after human replacement deletes the provisional row.
     cleared = provisional.clear_provisional_subtitle(
@@ -576,3 +632,357 @@ def test_provisional_alembic_migration_roundtrip(tmp_path):
                 conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{pg_schema}" CASCADE'))
         engine.dispose()
     assert AlembicConfig is not None and alembic_command is not None
+
+
+def test_record_provisional_tracking_stores_subs_path_not_video_path(
+    provisional_session,
+):
+    from types import SimpleNamespace
+
+    from app.database import (
+        TableEpisodes,
+        TableLanguagesProfiles,
+        TableProvisionalSubtitles,
+        TableShows,
+    )
+    from subtitles import provisional
+    from subtitles.processing import ProcessSubtitlesResult
+    from subtitles.tools.translate.runtime import service as translate_service
+
+    profile = TableLanguagesProfiles(
+        profileId=9,
+        name="Default",
+        items="[]",
+        provisional_ai_upgrade=True,
+    )
+    provisional_session.add(profile)
+    provisional_session.flush()
+    show = TableShows(
+        sonarrSeriesId=301,
+        title="Path Show",
+        path="/tv/Path Show",
+        profileId=9,
+        tvdbId=77777,
+    )
+    provisional_session.add(show)
+    provisional_session.flush()
+    ep = TableEpisodes(
+        sonarrSeriesId=301,
+        sonarrEpisodeId=402,
+        series_id=show.id,
+        title="Episode 1",
+        path="/tv/Path Show/S01E01.mkv",
+        season=1,
+        episode=1,
+        subtitles="[]",
+        audio_language="[]",
+    )
+    provisional_session.add(ep)
+    provisional_session.flush()
+
+    result = ProcessSubtitlesResult(
+        message="French subtitles translated.",
+        reversed_path="/tv/Path Show/S01E01.mkv",
+        downloaded_language_code2="fr",
+        downloaded_provider="ai_translator",
+        score=None,
+        forced=False,
+        subtitle_id=None,
+        reversed_subtitles_path="/tv/Path Show/S01E01.fr.srt",
+        hearing_impaired=False,
+    )
+
+    job_stub = SimpleNamespace(
+        orig_to_lang="fr",
+        hi=False,
+        forced=False,
+        source=None,
+        sports_operation=None,
+        media_type="episode",
+        sonarr_episode_id=402,
+        radarr_id=None,
+        arr_instance_id=None,
+        dest_srt_file="/local/Path Show/S01E01.fr.srt",
+    )
+    outcome_stub = SimpleNamespace(engine_name="ai_translator")
+
+    import app.database as app_db
+
+    with (
+        patch.object(app_db, "database", provisional_session),
+        patch.object(provisional, "database", provisional_session),
+        patch.object(
+            provisional,
+            "get_profiles_list",
+            return_value={"profileId": 9, "provisional_ai_upgrade": True},
+        ),
+    ):
+        translate_service.RuntimeTranslatorService._record_provisional_tracking(
+            job_stub,  # type: ignore[arg-type]
+            outcome_stub,
+            result,
+        )
+
+    row = provisional_session.execute(
+        select(TableProvisionalSubtitles)
+    ).scalar_one_or_none()
+    assert row is not None
+    assert row.subtitle_path == result.subs_path
+    assert row.subtitle_path != result.path
+
+    # Deleting by the reversed subtitle path clears the row cleanly.
+    cleared = provisional.clear_provisional_subtitle(
+        media_type="episode",
+        subtitle_path=result.subs_path,
+        session=provisional_session,
+    )
+    assert cleared == 1
+
+
+def test_manual_human_download_clears_provisional_including_cross_extension(
+    provisional_session, tmp_path
+):
+    from types import SimpleNamespace
+
+    from app.database import (
+        TableMovies,
+        TableProvisionalSubtitles,
+    )
+    from subtitles import manual, provisional
+    from subtitles.processing import ProcessSubtitlesResult
+
+    video_path = str(tmp_path / "Feature.2026.mkv")
+    (tmp_path / "Feature.2026.mkv").write_bytes(b"video")
+    movie = TableMovies(
+        radarrId=501,
+        title="Feature",
+        path=video_path,
+        tmdbId="50100",
+        subtitles="[]",
+        audio_language="[]",
+    )
+    provisional_session.add(movie)
+    provisional_session.flush()
+
+    provisional.record_provisional_subtitle(
+        media_type="movie",
+        media_id=movie.id,
+        arr_instance_id=None,
+        language="en",
+        subtitle_path=str(tmp_path / "Feature.2026.en.srt"),
+        source_provider="ai_translator",
+        force=True,
+        session=provisional_session,
+    )
+
+    # Generated/MT saves must not clear the provisional row.
+    assert (
+        provisional.clear_provisional_on_human_save(
+            media_type="movie",
+            video_path=video_path,
+            subtitle_path=str(tmp_path / "Feature.2026.en.srt"),
+            language="en",
+            provider="autotranslate",
+            session=provisional_session,
+        )
+        == 0
+    )
+    assert (
+        provisional.clear_provisional_on_human_save(
+            media_type="movie",
+            video_path=video_path,
+            subtitle_path=str(tmp_path / "Feature.2026.en.srt"),
+            language="en",
+            provider="opensubtitlescom",
+            machine_translated=True,
+            session=provisional_session,
+        )
+        == 0
+    )
+    assert (
+        provisional_session.execute(select(TableProvisionalSubtitles)).scalar_one()
+        is not None
+    )
+
+    # Manual human download saving a .ass over the provisional .srt clears it.
+    fake_sub = SimpleNamespace(
+        provider_name="opensubtitlescom",
+        storage_path=str(tmp_path / "Feature.2026.en.ass"),
+        language=SimpleNamespace(alpha3="eng", hi=False, forced=False),
+        encoding="utf-8",
+        mods=None,
+        use_original_format=True,
+        content=b"[Script Info]\n",
+        is_valid=lambda: True,
+    )
+    processed = ProcessSubtitlesResult(
+        message="English subtitles manually downloaded.",
+        reversed_path=video_path,
+        downloaded_language_code2="en",
+        downloaded_provider="opensubtitlescom",
+        score=95.0,
+        forced=False,
+        subtitle_id="sub-99",
+        reversed_subtitles_path=str(tmp_path / "Feature.2026.en.ass"),
+        hearing_impaired=False,
+    )
+
+    with (
+        patch.object(provisional, "database", provisional_session),
+        patch.object(manual, "subtitle_cache") as mock_cache,
+        patch.object(
+            manual, "get_video", return_value=SimpleNamespace(name=video_path)
+        ),
+        patch.object(manual, "download_subtitles"),
+        patch.object(manual, "_get_pool", return_value=object()),
+        patch.object(manual, "_save_downloaded_subtitles", return_value=[fake_sub]),
+        patch.object(manual, "clear_mismatch_after_manual_save"),
+        patch.object(manual, "process_subtitle", return_value=processed),
+        patch.object(manual, "publication_callback", return_value=lambda _p: None),
+        patch.object(manual, "subtitle_write_locks") as mock_locks,
+    ):
+        mock_cache.get.return_value = fake_sub
+        mock_locks.return_value.__enter__.return_value = None
+        mock_locks.return_value.__exit__.return_value = False
+        res = manual.manual_download_subtitle(
+            video_path,
+            "English",
+            "False",
+            "False",
+            "cached-sub-key",
+            "opensubtitlescom",
+            "Feature.2026",
+            "Feature",
+            "movie",
+            True,
+            1,
+        )
+    assert res is processed
+    assert (
+        provisional_session.execute(
+            select(TableProvisionalSubtitles)
+        ).scalar_one_or_none()
+        is None
+    )
+
+
+def test_provisional_max_age_days_validator_rejects_bool():
+    from app import config as app_config
+
+    matching = [
+        v
+        for v in app_config.validators
+        if "general.provisional_ai_max_age_days" in v.names
+    ]
+    assert len(matching) == 1
+    assert matching[0].condition is app_config.is_not_bool
+    assert app_config.is_not_bool(True) is False
+    assert app_config.is_not_bool(30) is True
+
+
+def test_source_provisional_upgrade_discovery_and_pin_exclusion(
+    provisional_session, tmp_path
+):
+    from app.database import (
+        TableLanguagesProfiles,
+        TableMediaSourceLibraries,
+        TableMediaSources,
+        TableSourceItems,
+    )
+    from media_sources import history as source_history
+    from subtitles import provisional, upgrade
+
+    video_file = tmp_path / "SourceFilm.2026.mkv"
+    video_file.write_bytes(b"video")
+    sub_file = tmp_path / "SourceFilm.2026.en.srt"
+    sub_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+
+    profile = TableLanguagesProfiles(
+        profileId=11,
+        name="SourceProfile",
+        items="[]",
+        provisional_ai_upgrade=True,
+    )
+    provisional_session.add(profile)
+    src = TableMediaSources(
+        name="Local NAS",
+        kind="folder",
+        enabled=1,
+    )
+    provisional_session.add(src)
+    provisional_session.flush()
+    lib = TableMediaSourceLibraries(
+        source_id=src.id,
+        name="Movies",
+        content_kind="movie",
+        locator=str(tmp_path),
+        enabled=1,
+    )
+    provisional_session.add(lib)
+    provisional_session.flush()
+    item = TableSourceItems(
+        source_id=src.id,
+        library_id=lib.id,
+        kind="movie",
+        title="SourceFilm",
+        sort_title="sourcefilm",
+        path=str(video_file),
+        identity_source="filename",
+        identity_state="parsed",
+        monitored=1,
+        arr_shadow=0,
+        profile_id=11,
+        subtitles=repr([["en", str(sub_file), 100]]),
+        audio_language="[]",
+    )
+    provisional_session.add(item)
+    provisional_session.flush()
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    provisional.record_provisional_subtitle(
+        media_type="source",
+        media_id=item.id,
+        arr_instance_id=0,
+        language="en",
+        subtitle_path=str(sub_file),
+        source_provider="ai_translator",
+        force=True,
+        now=now - timedelta(days=15),
+        session=provisional_session,
+    )
+
+    with (
+        patch.object(source_history.settings.general, "upgrade_subs", True),
+        patch.object(upgrade, "_language_still_desired", return_value=True),
+    ):
+        found = source_history.source_upgrade_candidates(
+            item_ids=[item.id],
+            target=provisional_session,
+            check_arr_path=False,
+        )
+    assert len(found) == 1
+    assert getattr(found[0], "provisional", False) is True
+    assert found[0].item_id == item.id
+    assert found[0].subtitles_path == str(sub_file)
+
+    # Pinning excludes it from source upgrade candidates.
+    assert (
+        provisional.pin_provisional_subtitle(
+            media_type="source",
+            media_id=item.id,
+            arr_instance_id=0,
+            language="en",
+            session=provisional_session,
+        )
+        is True
+    )
+    with (
+        patch.object(source_history.settings.general, "upgrade_subs", True),
+        patch.object(upgrade, "_language_still_desired", return_value=True),
+    ):
+        after_pin = source_history.source_upgrade_candidates(
+            item_ids=[item.id],
+            target=provisional_session,
+            check_arr_path=False,
+        )
+    assert after_pin == []
