@@ -4034,9 +4034,21 @@ def host_managed_service_call(
     if op == "host_capabilities":
         return managed_services.managed_service_host_capabilities()
 
-    service_plugin_id = str(payload.get("plugin_id") or "").strip()
+    service_plugin_id = str(
+        payload.get("service_plugin_id") or payload.get("plugin_id") or ""
+    ).strip()
     if not service_plugin_id:
-        raise _err("invalid", "plugin_id is required.")
+        raise _err("invalid", "service_plugin_id is required.")
+
+    # Scope host.managed_service.v1 strictly to egress_proxy OCI daemon services
+    # so an egress_proxy plugin can never control unrelated managed services.
+    if not managed_services.is_egress_managed_service_target(
+        service_plugin_id, allow_uninstalled=(op == "status")
+    ):
+        raise _err(
+            "denied",
+            "host.managed_service.v1 may only target egress_proxy managed services.",
+        )
 
     try:
         if op == "reconcile":

@@ -466,6 +466,7 @@ class ManagedOciService(_ManagedFrontService):
             plugin_id, capabilities, pool=pool, idle_timeout=effective_idle
         )
         self.spec = spec
+        self._base_spec = spec
         self.route_profile = (
             route_profile
             if route_profile is not None
@@ -478,10 +479,22 @@ class ManagedOciService(_ManagedFrontService):
         self._host_check = host_check
         self._front_factory = front_factory or self._default_front_factory
 
+        active_egress = _active_egress_net_proxy_url()
+        if (
+            active_egress
+            and self.route_profile != ROUTE_PROFILE_EGRESS_PROXY
+            and self.spec.egress_routing == EGRESS_ROUTING_INHERIT
+        ):
+            self.spec = _with_companion_egress_spec(
+                self._base_spec, self.route_profile, active_egress
+            )
+            with _LOCK:
+                _ISOLATED_COMPANIONS.add(plugin_id)
+
         self._pool.register(
             oci.oci_worker_definition(
                 self._pool_key,
-                spec,
+                self.spec,
                 owner_id=owner_id,
                 client_factory=client_factory,
                 idle_timeout=math.inf,
@@ -494,12 +507,18 @@ class ManagedOciService(_ManagedFrontService):
         route_profile, max_body_bytes, upstream_timeout = front_route_settings(
             self.route_profile
         )
+        active_egress = (
+            _active_egress_net_proxy_url()
+            if route_profile == ROUTE_PROFILE_FLARESOLVERR
+            else None
+        )
         front_spec = FrontSpec.for_daemon(
             self.spec,
             route_profile=route_profile,
             max_body_bytes=max_body_bytes,
             upstream_timeout=upstream_timeout,
             control_port=self.spec.control_port,
+            egress_proxy_url=active_egress,
         )
         return FrontRuntime(
             front_spec,
@@ -1598,6 +1617,193 @@ def prepare_managed_service(
 
 _EGRESS_ENDPOINTS: dict[str, dict[str, Any]] = {}
 _EGRESS_LEASES: dict[str, Any] = {}
+_EGRESS_RECONCILE_INPUTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+_ISOLATED_COMPANIONS: set[str] = set()
+_COMPANION_PROXY_ENV_KEYS = frozenset(
+    {
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "PROXY_URL",
+    }
+)
+
+
+def _active_egress_net_proxy_url() -> str | None:
+    with _LOCK:
+        for ep in _EGRESS_ENDPOINTS.values():
+            url = ep.get("egress_net_proxy_url")
+            if isinstance(url, str) and url:
+                return url
+    return None
+
+
+def _with_companion_egress_spec(
+    base_spec: oci.ContainerSpec,
+    route_profile: str,
+    egress_proxy_url: str | None,
+) -> oci.ContainerSpec:
+    from dataclasses import replace as _dc_replace
+
+    cleaned_env = {
+        k: v
+        for k, v in dict(base_spec.env).items()
+        if k not in _COMPANION_PROXY_ENV_KEYS
+    }
+    if egress_proxy_url and base_spec.egress_routing == EGRESS_ROUTING_INHERIT:
+        cleaned_env.update(
+            companion_egress_env_for(
+                route_profile, base_spec.egress_routing, egress_proxy_url
+            )
+        )
+        return _dc_replace(base_spec, env=cleaned_env, egress_isolated=True)
+    return _dc_replace(base_spec, env=cleaned_env, egress_isolated=False)
+
+
+def _sync_companion_egress_isolation(egress_proxy_url: str | None) -> None:
+    """Reconcile all registered ``egress_routing == 'inherit'`` OCI companions with ``egress-net``."""
+    with _LOCK:
+        companions = [
+            (pid, svc)
+            for pid, svc in _SERVICES.items()
+            if isinstance(svc, ManagedOciService)
+            and svc.route_profile != ROUTE_PROFILE_EGRESS_PROXY
+            and svc._base_spec.egress_routing == EGRESS_ROUTING_INHERIT
+        ]
+    for pid, svc in companions:
+        was_running = bool(svc.ready())
+        desired = _with_companion_egress_spec(
+            svc._base_spec, svc.route_profile, egress_proxy_url
+        )
+        front = getattr(svc, "_front", None)
+        if (
+            front is not None
+            and front.alive
+            and svc.route_profile == ROUTE_PROFILE_FLARESOLVERR
+        ):
+            try:
+                front.set_upstream_state(egress_proxy_url=egress_proxy_url or "")
+            except Exception:
+                logger.debug(
+                    "Could not push companion egress proxy URL to %s front",
+                    pid,
+                    exc_info=True,
+                )
+        if svc.spec != desired:
+            try:
+                svc._pool.stop(svc._pool_key)
+                svc._pool.unregister(svc._pool_key)
+            except (UnknownWorker, PoolClosed):
+                pass
+            svc.spec = desired
+            svc._pool.register(
+                oci.oci_worker_definition(
+                    svc._pool_key,
+                    desired,
+                    owner_id=svc.owner_id,
+                    client_factory=svc._client_factory,
+                    idle_timeout=math.inf,
+                    poll_interval=svc._poll_interval,
+                    host_check=svc._host_check,
+                )
+            )
+            if was_running:
+                try:
+                    svc._ensure_started()
+                except Exception:
+                    logger.warning(
+                        "Could not restart companion %s after egress isolation change",
+                        pid,
+                        exc_info=True,
+                    )
+        with _LOCK:
+            if egress_proxy_url and svc.spec.egress_isolated:
+                _ISOLATED_COMPANIONS.add(pid)
+            else:
+                _ISOLATED_COMPANIONS.discard(pid)
+
+
+def _provision_egress_boot_credentials(
+    service_spec: Any,
+    runtime_env: Mapping[str, str],
+    secret_files: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str], str | None, str | None]:
+    """Generate per-boot in-memory control and proxy credentials when allowlisted by ``service_spec``."""
+    import base64 as _b64
+    import secrets as _secrets
+
+    next_env = dict(runtime_env)
+    next_secrets = dict(secret_files)
+    allow_files = set(getattr(service_spec, "secret_file_allowlist", ()) or ())
+    allow_env = set(getattr(service_spec, "runtime_env_allowlist", ()) or ())
+    control_api_key: str | None = None
+    proxy_auth_header: str | None = None
+
+    if (
+        getattr(service_spec, "control_port", None) is not None
+        and "/data/secrets/auth.toml" in allow_files
+        and "/data/secrets/auth.toml" not in next_secrets
+    ):
+        control_api_key = _secrets.token_urlsafe(32)
+        next_secrets["/data/secrets/auth.toml"] = (
+            "[[roles]]\n"
+            'name = "bazarr"\n'
+            'routes = ["GET /v1/vpn/status", "PUT /v1/vpn/status", '
+            '"GET /v1/publicip/ip", "GET /v1/vpn/settings", '
+            '"GET /v1/portforward", "GET /v1/dns/status"]\n'
+            'auth = "apikey"\n'
+            f'apikey = "{control_api_key}"\n'
+        )
+
+    if (
+        "/data/secrets/httpproxy_user" in allow_files
+        and "/data/secrets/httpproxy_password" in allow_files
+    ):
+        if (
+            "/data/secrets/httpproxy_user" in next_secrets
+            and "/data/secrets/httpproxy_password" in next_secrets
+        ):
+            p_user = next_secrets["/data/secrets/httpproxy_user"].strip()
+            p_pass = next_secrets["/data/secrets/httpproxy_password"].strip()
+        else:
+            p_user = "bp_" + _secrets.token_hex(8)
+            p_pass = _secrets.token_urlsafe(24)
+            next_secrets["/data/secrets/httpproxy_user"] = p_user + "\n"
+            next_secrets["/data/secrets/httpproxy_password"] = p_pass + "\n"
+        if p_user or p_pass:
+            if "HTTPPROXY_USER_SECRETFILE" in allow_env:
+                next_env["HTTPPROXY_USER_SECRETFILE"] = "/data/secrets/httpproxy_user"
+            if "HTTPPROXY_PASSWORD_SECRETFILE" in allow_env:
+                next_env["HTTPPROXY_PASSWORD_SECRETFILE"] = (
+                    "/data/secrets/httpproxy_password"
+                )
+            token = _b64.b64encode(f"{p_user}:{p_pass}".encode("utf-8")).decode("ascii")
+            proxy_auth_header = f"Basic {token}"
+
+    return next_env, next_secrets, control_api_key, proxy_auth_header
+
+
+def is_egress_managed_service_target(
+    plugin_id: str,
+    *,
+    allow_uninstalled: bool = False,
+    installations: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return True only when ``plugin_id`` is an ``egress_proxy`` OCI service (or uninstalled if allowed)."""
+    sid = str(plugin_id or "").strip()
+    if not sid:
+        return False
+    rows = _installations(installations)
+    row = rows.get(sid)
+    if not _installed(row):
+        return bool(allow_uninstalled)
+    plugin = _row_plugin(row)
+    if plugin is None or plugin.artifact != OCI or plugin.service_spec is None:
+        return False
+    return plugin.service_spec.route_profile == ROUTE_PROFILE_EGRESS_PROXY
 
 
 def companion_egress_env_for(
@@ -1632,6 +1838,7 @@ def list_egress_companions() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     with _LOCK:
         items = list(_SERVICES.items())
+        isolated = set(_ISOLATED_COMPANIONS)
     for plugin_id, svc in items:
         spec = getattr(svc, "spec", None)
         routing = getattr(spec, "egress_routing", EGRESS_ROUTING_INHERIT)
@@ -1639,8 +1846,7 @@ def list_egress_companions() -> list[dict[str, Any]]:
             {
                 "plugin_id": plugin_id,
                 "egress_routing": routing,
-                "egress_isolated": routing == EGRESS_ROUTING_INHERIT
-                and bool(_EGRESS_ENDPOINTS),
+                "egress_isolated": plugin_id in isolated,
                 "ready": bool(svc.ready()) if hasattr(svc, "ready") else False,
             }
         )
@@ -1710,15 +1916,17 @@ def reconcile_managed_service(
             status_code=503,
         )
 
-    # Strictly validate env overrides and secret files against the manifest allowlists.
+    # Strictly validate raw caller env overrides and secret files first.
+    raw_env_map = {str(k): str(v) for k, v in (env or {}).items()}
+    raw_secrets_map = {str(k): str(v) for k, v in (secret_files or {}).items()}
     try:
-        spec = oci.build_declarative_container_spec(
+        oci.build_declarative_container_spec(
             plugin.plugin_id,
             plugin.oci_image or "",
             plugin.oci_index_digest or "",
             plugin.service_spec,
-            runtime_env=env or {},
-            secret_files=secret_files or {},
+            runtime_env=raw_env_map,
+            secret_files=raw_secrets_map,
         )
     except ValueError as exc:
         raise ManagedServiceError(
@@ -1729,6 +1937,7 @@ def reconcile_managed_service(
         return {
             "ok": True,
             "plugin_id": sid,
+            "service_plugin_id": sid,
             "state": "configured",
             "running": False,
         }
@@ -1741,6 +1950,52 @@ def reconcile_managed_service(
             status_code=503,
         )
 
+    # Preserve active daemon, front, and proxy lease on a no-op reconciliation so
+    # EgressProxyRouter never sees its active proxy credentials rotated out from under it.
+    with _LOCK:
+        current_svc = _SERVICES.get(sid)
+        current_lease = _EGRESS_LEASES.get(sid)
+        current_ep = _EGRESS_ENDPOINTS.get(sid)
+        current_inputs = _EGRESS_RECONCILE_INPUTS.get(sid)
+    if (
+        not force_recreate
+        and current_svc is not None
+        and current_svc.ready()
+        and current_lease is not None
+        and not getattr(current_lease, "closed", False)
+        and isinstance(current_ep, Mapping)
+        and current_inputs == (raw_env_map, raw_secrets_map)
+    ):
+        return {
+            "ok": True,
+            "plugin_id": sid,
+            "service_plugin_id": sid,
+            "installed": True,
+            "running": True,
+            "state": "running",
+            "proxy_endpoint": current_ep.get("proxy_url"),
+            "control_endpoint": current_ep.get("control_endpoint"),
+        }
+
+    provisioned_env, provisioned_secrets, control_api_key, proxy_auth_header = (
+        _provision_egress_boot_credentials(
+            plugin.service_spec, raw_env_map, raw_secrets_map
+        )
+    )
+    try:
+        spec = oci.build_declarative_container_spec(
+            plugin.plugin_id,
+            plugin.oci_image or "",
+            plugin.oci_index_digest or "",
+            plugin.service_spec,
+            runtime_env=provisioned_env,
+            secret_files=provisioned_secrets,
+        )
+    except ValueError as exc:
+        raise ManagedServiceError(
+            str(exc), code="invalid_config", status_code=400
+        ) from None
+
     owner_id = oci.load_owner_id(_owner_id_path())
     factory = client_factory or _docker_client_factory(environ)
     pool = _ensure_pool()
@@ -1748,12 +2003,13 @@ def reconcile_managed_service(
     with _LOCK:
         existing = _SERVICES.pop(sid, None)
         prior_lease = _EGRESS_LEASES.pop(sid, None)
+        _EGRESS_RECONCILE_INPUTS.pop(sid, None)
     if prior_lease is not None:
         try:
             prior_lease.close()
         except Exception:
             pass
-    if existing is not None and force_recreate:
+    if existing is not None:
         threads = leases.detach_service(sid)
         for thread in threads:
             thread.join(timeout=15.0)
@@ -1762,35 +2018,32 @@ def reconcile_managed_service(
             pool.unregister(f"service:{sid}")
         except (UnknownWorker, PoolClosed):
             pass
-        existing = None
 
-    if existing is None or getattr(existing, "spec", None) != spec:
-        if existing is not None:
-            threads = leases.detach_service(sid)
-            for thread in threads:
-                thread.join(timeout=15.0)
-            existing.stop()
-            try:
-                pool.unregister(f"service:{sid}")
-            except (UnknownWorker, PoolClosed):
-                pass
-        svc = ManagedOciService(
-            sid,
-            frozenset(plugin.provides),
-            spec,
-            owner_id=owner_id,
-            client_factory=factory,
-            pool=pool,
-            route_profile=plugin.service_spec.route_profile,
-        )
-        with _LOCK:
-            _SERVICES[sid] = svc
-    else:
-        svc = existing
-        with _LOCK:
-            _SERVICES[sid] = svc
+    svc = ManagedOciService(
+        sid,
+        frozenset(plugin.provides),
+        spec,
+        owner_id=owner_id,
+        client_factory=factory,
+        pool=pool,
+        route_profile=plugin.service_spec.route_profile,
+    )
+    with _LOCK:
+        _SERVICES[sid] = svc
+    leases.register_managed(
+        sid,
+        frozenset(plugin.provides),
+        svc.open_lease,
+        ready=svc.ready,
+        stop=svc.stop,
+    )
 
     front = svc._ensure_started()
+    if control_api_key is not None or proxy_auth_header is not None:
+        front.set_upstream_state(
+            control_api_key=control_api_key,
+            proxy_auth_header=proxy_auth_header,
+        )
     host_ip, front_port = front.address()
     lease = svc.open_lease()
     proxy_url = f"http://{host_ip}:{front_port}"
@@ -1799,17 +2052,27 @@ def reconcile_managed_service(
         if spec.control_port is not None
         else None
     )
+    front_subnet = front.front_subnet() if hasattr(front, "front_subnet") else None
+    egress_net_proxy_url = (
+        front.egress_proxy_url() if hasattr(front, "egress_proxy_url") else None
+    )
     with _LOCK:
         _EGRESS_LEASES[sid] = lease
+        _EGRESS_RECONCILE_INPUTS[sid] = (raw_env_map, raw_secrets_map)
         _EGRESS_ENDPOINTS[sid] = {
             "proxy_url": proxy_url,
             "proxy_username": "front",
             "proxy_password": lease.token,
             "control_endpoint": control_endpoint,
+            "front_net_cidrs": [front_subnet] if front_subnet else [],
+            "egress_net_proxy_url": egress_net_proxy_url,
         }
+    if egress_net_proxy_url:
+        _sync_companion_egress_isolation(egress_net_proxy_url)
     return {
         "ok": True,
         "plugin_id": sid,
+        "service_plugin_id": sid,
         "installed": True,
         "running": True,
         "state": "running",
@@ -1833,6 +2096,7 @@ def managed_service_status(
     running = bool(svc is not None and svc.ready())
     return {
         "plugin_id": sid,
+        "service_plugin_id": sid,
         "installed": installed,
         "running": running,
         "state": "running"
@@ -1850,13 +2114,23 @@ def restart_managed_service(plugin_id: str) -> dict[str, Any]:
     with _LOCK:
         svc = _SERVICES.get(sid)
     if svc is None:
-        return {"ok": False, "plugin_id": sid, "state": "stopped"}
+        return {
+            "ok": False,
+            "plugin_id": sid,
+            "service_plugin_id": sid,
+            "state": "stopped",
+        }
     try:
         pool = getattr(svc, "_pool", None)
         if pool is not None:
             pool.stop(svc._pool_key)
         svc._ensure_started()
-        return {"ok": True, "plugin_id": sid, "state": "running"}
+        return {
+            "ok": True,
+            "plugin_id": sid,
+            "service_plugin_id": sid,
+            "state": "running",
+        }
     except Exception as exc:
         raise ManagedServiceError(
             f"Could not restart managed service '{sid}': {type(exc).__name__}",
@@ -1866,42 +2140,80 @@ def restart_managed_service(plugin_id: str) -> dict[str, Any]:
 
 
 def stop_managed_service(
-    plugin_id: str, *, wipe_secrets: bool = False
+    plugin_id: str,
+    *,
+    wipe_secrets: bool = False,
+    installations: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[], DockerClient] | None = None,
 ) -> dict[str, Any]:
     sid = str(plugin_id or "").strip()
     with _LOCK:
         svc = _SERVICES.pop(sid, None)
-        _EGRESS_ENDPOINTS.pop(sid, None)
+        had_egress = _EGRESS_ENDPOINTS.pop(sid, None) is not None
         prior_lease = _EGRESS_LEASES.pop(sid, None)
+        _EGRESS_RECONCILE_INPUTS.pop(sid, None)
     if prior_lease is not None:
         try:
             prior_lease.close()
         except Exception:
             pass
+    if had_egress and not _active_egress_net_proxy_url():
+        _sync_companion_egress_isolation(None)
+
+    secrets_wiped = False
+    wipe_error: str | None = None
+    if wipe_secrets:
+        allowlist: tuple[str, ...] = ()
+        owner_id: str | None = None
+        factory: Callable[[], DockerClient] | None = client_factory
+        if isinstance(svc, ManagedOciService):
+            allowlist = svc.spec.secret_file_allowlist
+            owner_id = svc.owner_id
+            factory = factory or svc._client_factory
+        else:
+            row = _installations(installations).get(sid)
+            plugin = _row_plugin(row) if _installed(row) else None
+            if (
+                plugin is not None
+                and plugin.artifact == OCI
+                and plugin.service_spec is not None
+            ):
+                allowlist = plugin.service_spec.secret_file_allowlist
+        if not allowlist:
+            secrets_wiped = True
+        else:
+            try:
+                resolved_owner = owner_id or oci.load_owner_id(_owner_id_path())
+                resolved_factory = factory or _docker_client_factory(environ)
+                client = resolved_factory()
+                cname = oci.container_name(resolved_owner, sid)
+                empty_tar = oci.build_secret_files_tar(
+                    {p: b"" for p in allowlist},
+                    allowlist,
+                )
+                client.put_container_archive(cname, path="/data", tar_bytes=empty_tar)
+                secrets_wiped = True
+            except Exception as exc:
+                wipe_error = f"Could not wipe secret files ({type(exc).__name__})."
+                logger.warning("Failed wiping secret files for %s: %s", sid, wipe_error)
+
     if svc is not None:
-        if wipe_secrets and isinstance(svc, ManagedOciService):
-            spec = svc.spec
-            if spec.secret_file_allowlist:
-                # Overwrite allowlisted secret files with empty payloads if container exists.
-                try:
-                    client = svc._client_factory()
-                    cname = oci.container_name(svc.owner_id, sid)
-                    empty_tar = oci.build_secret_files_tar(
-                        {p: b"" for p in spec.secret_file_allowlist},
-                        spec.secret_file_allowlist,
-                    )
-                    client.put_container_archive(
-                        cname, path="/data", tar_bytes=empty_tar
-                    )
-                except Exception:
-                    pass
+        threads = leases.detach_service(sid)
+        for thread in threads:
+            thread.join(timeout=15.0)
         svc.stop()
-    return {
-        "ok": True,
+
+    result: dict[str, Any] = {
+        "ok": (not wipe_secrets) or secrets_wiped,
         "plugin_id": sid,
+        "service_plugin_id": sid,
         "state": "stopped",
-        "secrets_wiped": bool(wipe_secrets),
+        "secrets_wiped": secrets_wiped,
     }
+    if wipe_error:
+        result["error"] = wipe_error
+    return result
 
 
 def managed_service_logs(
@@ -1916,7 +2228,12 @@ def managed_service_logs(
     with _LOCK:
         svc = _SERVICES.get(sid)
     if svc is None:
-        return {"plugin_id": sid, "lines": [], "message": "Service is not running."}
+        return {
+            "plugin_id": sid,
+            "service_plugin_id": sid,
+            "lines": [],
+            "message": "Service is not running.",
+        }
     try:
         owner_id = getattr(svc, "owner_id", None) or oci.load_owner_id(_owner_id_path())
         factory = (
@@ -1926,10 +2243,11 @@ def managed_service_logs(
         )
         client = factory()
         lines = client.container_logs(oci.container_name(owner_id, sid), tail=clamped)
-        return {"plugin_id": sid, "lines": lines}
+        return {"plugin_id": sid, "service_plugin_id": sid, "lines": lines}
     except Exception as exc:
         return {
             "plugin_id": sid,
+            "service_plugin_id": sid,
             "lines": [],
             "message": f"Could not read container logs ({type(exc).__name__}).",
         }

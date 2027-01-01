@@ -580,13 +580,37 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("bad lease set")
         except (ValueError, KeyError, TypeError):
             return self._reply(400, b'{"error": "bad request"}')
+
+        def _valid_header_val(raw: Any) -> str | None:
+            if not isinstance(raw, str):
+                return None
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+                return None
+            return raw
+
+        pending_updates: dict[str, str | None] = {}
+        for key in ("control_api_key", "proxy_auth_header"):
+            if key in document and document[key] is not None:
+                val = _valid_header_val(document[key])
+                if val is None:
+                    return self._reply(400, b'{"error": "bad request"}')
+                pending_updates[key] = val or None
+        if "egress_proxy_url" in document and document["egress_proxy_url"] is not None:
+            raw_ep = document["egress_proxy_url"]
+            if not isinstance(raw_ep, str):
+                return self._reply(400, b'{"error": "bad request"}')
+            if raw_ep == "":
+                pending_updates["egress_proxy_url"] = None
+            elif _EGRESS_PROXY_URL_RE.fullmatch(raw_ep):
+                pending_updates["egress_proxy_url"] = raw_ep
+            else:
+                return self._reply(400, b'{"error": "bad request"}')
         count = server.leases.replace(bytes.fromhex(item) for item in tokens)
-        if isinstance(document.get("control_api_key"), str):
-            server.upstream_state["control_api_key"] = document["control_api_key"]
-        if isinstance(document.get("proxy_auth_header"), str):
-            server.upstream_state["proxy_auth_header"] = document["proxy_auth_header"]
-        if isinstance(document.get("egress_proxy_url"), str):
-            server.upstream_state["egress_proxy_url"] = document["egress_proxy_url"]
+        for key, val in pending_updates.items():
+            if val is None:
+                server.upstream_state.pop(key, None)
+            else:
+                server.upstream_state[key] = val
         self._reply(200, json.dumps({"count": count}).encode())
 
     def _egress_proxy_authorized(self, server: "FrontServer") -> bool:
@@ -680,6 +704,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 pass
             self.close_connection = True
 
+    @staticmethod
+    def _hop_by_hop_headers(header_items: list[tuple[str, str]]) -> frozenset[str]:
+        names = {
+            "connection",
+            "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "proxy-connection",
+            "te",
+            "trailers",
+            "transfer-encoding",
+            "upgrade",
+        }
+        for k, v in header_items:
+            if k.lower() == "connection":
+                for tok in v.split(","):
+                    cleaned = tok.strip().lower()
+                    if cleaned:
+                        names.add(cleaned)
+        return frozenset(names)
+
     def _handle_egress_http_proxy(self, server: "FrontServer") -> None:
         if not self._egress_proxy_authorized(server):
             return self._unauthorized()
@@ -695,17 +740,94 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, b'{"error": "bad request"}')
         rendered = f"[{host}]" if ":" in host and not host.startswith("[") else host
         target_host = f"{rendered}:{port}" if port is not None else rendered
-        extra_headers: dict[str, str] = {}
-        up_auth = server.upstream_state.get("proxy_auth_header")
-        if up_auth:
-            extra_headers["Proxy-Authorization"] = str(up_auth)
-        return self._proxy(
-            server,
-            method=self.command,
-            upstream_path=self.path,
-            extra_headers=extra_headers,
-            host_header=target_host,
+
+        config = server.config
+        req_headers = list(self.headers.items())
+        req_hop = self._hop_by_hop_headers(req_headers)
+        body: bytes = b""
+        if self.headers.get("Content-Length") is not None or self.command in (
+            "POST",
+            "PUT",
+            "PATCH",
+        ):
+            if self.headers.get("Content-Length") is not None:
+                read_body = self._read_body(config.max_body)
+                if read_body is None:
+                    return
+                body = read_body
+            elif self.headers.get("Transfer-Encoding"):
+                return self._reply(411, b"{}")
+
+        connection = http.client.HTTPConnection(
+            config.upstream_host, config.upstream_port, timeout=config.upstream_timeout
         )
+        connection.set_debuglevel(0)
+        deadline = _Deadline(
+            config.upstream_timeout, lambda: self.request, lambda: connection.sock
+        )
+        try:
+            try:
+                connection.putrequest(
+                    self.command,
+                    self.path,
+                    skip_host=True,
+                    skip_accept_encoding=True,
+                )
+                connection.putheader("Host", target_host)
+                connection.putheader("Connection", "close")
+                for h_name, h_val in req_headers:
+                    low = h_name.lower()
+                    if low in req_hop or low in ("host", "content-length"):
+                        continue
+                    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in h_name) or any(
+                        (ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F
+                        for ch in h_val
+                    ):
+                        continue
+                    connection.putheader(h_name, h_val)
+                up_auth = server.upstream_state.get("proxy_auth_header")
+                if up_auth:
+                    connection.putheader("Proxy-Authorization", str(up_auth))
+                if body or self.headers.get("Content-Length") is not None:
+                    connection.putheader("Content-Length", str(len(body)))
+                connection.endheaders()
+                if body:
+                    connection.send(body)
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException):
+                return self._reply(502, b'{"error": "upstream unavailable"}')
+
+            resp_headers = list(response.getheaders())
+            resp_hop = self._hop_by_hop_headers(resp_headers)
+            resp_body = bytearray()
+            while True:
+                chunk = response.read(CHUNK)
+                if not chunk:
+                    break
+                if len(resp_body) + len(chunk) > config.max_response:
+                    return self._reply(502, b'{"error": "upstream response too large"}')
+                resp_body.extend(chunk)
+            try:
+                self.send_response(response.status, response.reason)
+                for h_name, h_val in resp_headers:
+                    low = h_name.lower()
+                    if low in resp_hop or low == "content-length":
+                        continue
+                    self.send_header(h_name, h_val)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command != "HEAD" and resp_body:
+                    self.wfile.write(bytes(resp_body))
+            except (OSError, ValueError):
+                pass
+            self.close_connection = True
+        finally:
+            deadline.cancel()
+            try:
+                connection.close()
+            except Exception:
+                pass
 
     # ---------------------------------------------------------------- proxy
 

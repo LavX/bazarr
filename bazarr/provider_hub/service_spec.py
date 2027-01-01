@@ -81,7 +81,7 @@ EGRESS_ROUTING_BYPASS = "bypass"
 EGRESS_ROUTING_MODES = frozenset({EGRESS_ROUTING_INHERIT, EGRESS_ROUTING_BYPASS})
 
 STATE_VOLUMES = frozenset({"/data"})
-SECRET_FILE_RE = re.compile(r"^/data/secrets/[A-Za-z0-9._-]{1,64}\Z")
+SECRET_FILE_RE = re.compile(r"^/data/secrets/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 RUNTIME_ENV_ALLOWLIST_MAX = 64
 SECRET_FILE_ALLOWLIST_MAX = 16
 

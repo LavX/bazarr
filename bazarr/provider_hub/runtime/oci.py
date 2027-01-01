@@ -113,6 +113,7 @@ __all__ = [
     "ContainerSpec",
     "DAEMON_ALIAS",
     "DaemonEndpoint",
+    "EGRESS_NET_PLUGIN_ID",
     "HealthSpec",
     "HostCheck",
     "CREATOR_LABEL",
@@ -124,6 +125,7 @@ __all__ = [
     "PLUGIN_LABEL",
     "ROLE_CACHE",
     "ROLE_DAEMON",
+    "ROLE_EGRESS",
     "ROLE_LABEL",
     "ROLE_STATE",
     "audit_network_members",
@@ -136,6 +138,7 @@ __all__ = [
     "container_config",
     "container_name",
     "egress_network_name",
+    "ensure_egress_network",
     "ensure_private_network",
     "flaresolverr_spec",
     "load_owner_id",
@@ -144,6 +147,7 @@ __all__ = [
     "oci_worker_definition",
     "offered_runtimes",
     "own_container_id",
+    "remove_egress_network",
     "remove_if_ours",
     "remove_plugin",
     "remove_private_network",
@@ -176,6 +180,8 @@ CREATOR_LABEL = "bazarr-plus.creator"
 ROLE_DAEMON = "daemon"
 ROLE_CACHE = "cache"
 ROLE_STATE = "state"
+ROLE_EGRESS = "egress"
+EGRESS_NET_PLUGIN_ID = "_egress"
 # The name a daemon answers to on its private network, besides its container name.
 DAEMON_ALIAS = "daemon"
 
@@ -555,6 +561,8 @@ class ContainerSpec:
     control_port: int | None = None
     # Companion egress isolation policy ('inherit' or 'bypass').
     egress_routing: str = EGRESS_ROUTING_INHERIT
+    # When True, isolate this companion on Internal:true networks (private net + shared egress-net).
+    egress_isolated: bool = False
     # Allowlisted runtime env override keys and secret file paths under /data/secrets/.
     runtime_env_allowlist: tuple[str, ...] = ()
     secret_file_allowlist: tuple[str, ...] = ()
@@ -1488,6 +1496,7 @@ class OciDaemonRuntime:
         self._gone = False
         self._container_id: str | None = None
         self._network_id: str | None = None
+        self._egress_network_id: str | None = None
         self._image_id: str | None = None
         self._swap_unlimited = False
         self._created_devices: tuple[str, ...] | None = None
@@ -1669,6 +1678,8 @@ class OciDaemonRuntime:
             self._create()
             self._audit_container()
             self._upload_secret_files()
+            if self._egress_network_id is not None and self._container_id is not None:
+                client.connect_network(self._egress_network_id, self._container_id)
             self._check_cancelled()
             client.start_container(self._container_id)
             return self._wait_ready()
@@ -1686,7 +1697,16 @@ class OciDaemonRuntime:
             owner_id=self.owner_id,
             plugin_id=self.spec.plugin_id,
             self_id=self._self_id,
+            internal=bool(self.spec.egress_isolated),
         )
+        if self.spec.egress_isolated:
+            self._egress_network_id = ensure_egress_network(
+                self._client,
+                self.owner_id,
+                self_id=self._self_id,
+            )
+        else:
+            self._egress_network_id = None
 
     def _audit_network(self) -> None:
         """Nothing but this plugin's own managed containers may share the private network, and Bazarr+ may not."""
@@ -1789,12 +1809,18 @@ class OciDaemonRuntime:
             )
 
     def _check_attached(self, info: Mapping[str, Any]) -> None:
-        """After the start: the daemon connected the container to the checked network and to no other."""
+        """After the start: the daemon connected the container to the checked network(s) and to no other."""
         attached = (info.get("NetworkSettings") or {}).get("Networks") or {}
-        if set(attached) != {self.names[1]}:
+        expected_nets: dict[str, str | None] = {self.names[1]: self._network_id}
+        if self._egress_network_id is not None:
+            expected_nets[egress_network_name(self.owner_id)] = self._egress_network_id
+        if set(attached) != set(expected_nets):
             raise OciError("the started container is on the wrong networks")
-        if (attached.get(self.names[1]) or {}).get("NetworkID") != self._network_id:
-            raise OciError("the started container is on a network with the wrong id")
+        for net_name, net_id in expected_nets.items():
+            if (attached.get(net_name) or {}).get("NetworkID") != net_id:
+                raise OciError(
+                    "the started container is on a network with the wrong id"
+                )
 
     def _check_cancelled(self) -> None:
         if self._stop.is_set():
@@ -1819,7 +1845,9 @@ class OciDaemonRuntime:
                     _exit_text("the container exited while it started", state)
                 )
             health = (state.get("Health") or {}).get("Status")
-            if self.spec.health is None or health == "healthy":
+            if health == "healthy":
+                return info
+            if health is None and self.spec.health is None:
                 return info
             if health == "unhealthy":
                 raise OciError(
@@ -2026,6 +2054,58 @@ def remove_private_network(
         )
         return False
     return True
+
+
+def ensure_egress_network(
+    client: DockerClient,
+    owner_id: str,
+    *,
+    self_id: str | None,
+) -> str:
+    """Create or reuse the install's shared ``Internal: true`` companion egress isolation network."""
+    return ensure_private_network(
+        client,
+        egress_network_name(owner_id),
+        owner_id=owner_id,
+        plugin_id=EGRESS_NET_PLUGIN_ID,
+        self_id=self_id,
+        internal=True,
+    )
+
+
+def remove_egress_network(
+    client: DockerClient,
+    owner_id: str,
+    *,
+    self_id: str | None,
+) -> bool:
+    """Disconnect managed containers and remove the shared ``egress-net`` network if ours."""
+    name = egress_network_name(owner_id)
+    try:
+        net = client.inspect_network(name)
+    except DockerNotFound:
+        return True
+    except DockerApiError as error:
+        logger.warning("checking egress network failed: %s", error.message[:120])
+        return False
+    labels = net.get("Labels") or {}
+    if not _ours(labels, owner_id, EGRESS_NET_PLUGIN_ID) or _creator_elsewhere(
+        client, labels, self_id
+    ):
+        return True
+    identity = str(net.get("Id") or name)
+    for member_id in list((net.get("Containers") or {}).keys()):
+        try:
+            client.disconnect_network(identity, str(member_id), force=True)
+        except DockerApiError:
+            pass
+    return remove_private_network(
+        client,
+        identity,
+        owner_id=owner_id,
+        plugin_id=EGRESS_NET_PLUGIN_ID,
+        self_id=self_id,
+    )
 
 
 def audit_network_members(

@@ -90,9 +90,12 @@ from .oci import (
     check_daemon_host,
     container_config,
     container_name,
+    egress_network_name,
+    ensure_egress_network,
     ensure_private_network,
     network_name,
     own_container_id,
+    remove_egress_network,
     remove_if_ours,
     remove_private_network,
     remove_stale_container,
@@ -350,9 +353,14 @@ class FrontRuntime:
         self._image_id: str | None = None
         self._net_a_id: str | None = None
         self._net_b_id: str | None = None
+        self._egress_net_id: str | None = None
         self._subnet: ipaddress.IPv4Network | None = None
+        self._egress_subnet: ipaddress.IPv4Network | None = None
         self._ip: str | None = None
+        self._egress_ip: str | None = None
         self._secret: str | None = None
+        self._upstream_state: dict[str, str] = {}
+        self._scrubbed_upstream_secrets: set[str] = set()
         self._swap_unlimited = False
         self._resolved: _FrontContainer | None = None
         self._failures = 0
@@ -407,6 +415,60 @@ class FrontRuntime:
         if not ip or not self.alive:
             raise FrontError("the front is not running")
         return ip, FRONT_PORT
+
+    def front_subnet(self) -> str | None:
+        """The IPv4 CIDR of network A, if bound."""
+        with self._lock:
+            return str(self._subnet) if self._subnet is not None else None
+
+    def egress_proxy_url(self) -> str | None:
+        """The unauthenticated front proxy URL on shared ``egress-net`` for isolated companions."""
+        with self._lock:
+            ip = self._egress_ip
+        if not ip or not self.alive:
+            return None
+        return f"http://{ip}:{FRONT_PORT}"
+
+    def set_upstream_state(
+        self,
+        *,
+        control_api_key: str | None = None,
+        proxy_auth_header: str | None = None,
+        egress_proxy_url: str | None = None,
+    ) -> None:
+        """Update per-boot in-memory upstream auth/proxy state and push it over the admin listener."""
+        added: list[str] = []
+        removed: list[str] = []
+        with self._lock:
+            for key, val in (
+                ("control_api_key", control_api_key),
+                ("proxy_auth_header", proxy_auth_header),
+            ):
+                if val is None:
+                    continue
+                prev = self._upstream_state.get(key)
+                if prev and prev in self._scrubbed_upstream_secrets:
+                    self._scrubbed_upstream_secrets.discard(prev)
+                    removed.append(prev)
+                if val == "":
+                    self._upstream_state[key] = ""
+                else:
+                    self._upstream_state[key] = val
+                    self._scrubbed_upstream_secrets.add(val)
+                    added.append(val)
+            if egress_proxy_url is not None:
+                self._upstream_state["egress_proxy_url"] = egress_proxy_url
+            serving = bool(
+                self._container_id and self._ip and self._secret and not self._gone
+            )
+        if added:
+            add_runtime_secret_values(added)
+        try:
+            if serving:
+                self._push()
+        finally:
+            if removed:
+                remove_runtime_secret_values(removed)
 
     def url_for(self, token: str) -> str:
         host, port = self.address()
@@ -548,7 +610,12 @@ class FrontRuntime:
         with self._push_lock:
             with self._lock:
                 digests = sorted(self._book.values())
-            reply = self._admin("PUT", {"tokens": digests})
+                upstream_state = dict(self._upstream_state)
+            payload: dict[str, Any] = {"tokens": digests}
+            for key in ("control_api_key", "proxy_auth_header", "egress_proxy_url"):
+                if key in upstream_state:
+                    payload[key] = upstream_state[key]
+            reply = self._admin("PUT", payload)
             if reply.get("count") != len(digests):
                 raise FrontError("the front did not take the lease set")
 
@@ -612,6 +679,8 @@ class FrontRuntime:
             self._ready = True
             self._healthy = True
             self._ip = self._address_from(info)
+            if self._egress_net_id is not None:
+                self._egress_ip = self._egress_address_from(info)
         self._monitor = threading.Thread(
             target=self._watch, name="front-monitor-" + self.spec.plugin_id, daemon=True
         )
@@ -623,7 +692,9 @@ class FrontRuntime:
         self._stop = threading.Event()
         self._monitor = None
         self._ready = self._healthy = self._closing = self._gone = False
-        self._container_id = self._ip = self._secret = None
+        self._container_id = self._ip = self._egress_ip = self._secret = None
+        self._egress_net_id = None
+        self._egress_subnet = None
         self._failures = 0
         self.last_error = None
 
@@ -657,16 +728,28 @@ class FrontRuntime:
             audit_network_members(client, self._net_a_id, allow_self=True, **common)
             self._audit_front_network()
             self._subnet = self._subnet_of(self._net_a_id)
+            if spec.route_profile == front_server.ROUTE_PROFILE_EGRESS_PROXY:
+                self._egress_net_id = ensure_egress_network(
+                    client, self.owner_id, self_id=self._self_id
+                )
+                self._egress_subnet = self._subnet_of(self._egress_net_id)
+            else:
+                self._egress_net_id = None
+                self._egress_subnet = None
             remove_stale_container(client, self.names[0], **common)
             self._check_cancelled()
             self._create()
             self._audit_container()
             client.connect_network(self._net_b_id, self._container_id)
+            if self._egress_net_id is not None and self._container_id is not None:
+                client.connect_network(self._egress_net_id, self._container_id)
             self._attach_self()
             self._check_cancelled()
             client.start_container(self._container_id)
             info = self._wait_ready()
             self._ip = self._address_from(info)
+            if self._egress_net_id is not None:
+                self._egress_ip = self._egress_address_from(info)
             self._push()
             return info
         except DockerCancelled as error:
@@ -737,6 +820,8 @@ class FrontRuntime:
             env[front_server.ENV_ROUTE_PROFILE] = spec.route_profile
         if spec.control_port is not None:
             env[front_server.ENV_CONTROL_PORT] = str(spec.control_port)
+        if self._egress_subnet is not None:
+            env[front_server.ENV_ALLOW_EGRESS_NET] = str(self._egress_subnet)
         if spec.egress_proxy_url:
             env[front_server.ENV_EGRESS_PROXY_URL] = spec.egress_proxy_url
         resolved = _FrontContainer(
@@ -837,16 +922,36 @@ class FrontRuntime:
             self._sleep(self._ready_interval)
 
     def _check_attached(self, info: Mapping[str, Any]) -> None:
-        """After the start: the front is on networks A and B, those checked ones and no others."""
+        """After the start: the front is on its checked networks and no others."""
         attached = (info.get("NetworkSettings") or {}).get("Networks") or {}
-        if set(attached) != {self.names[1], self.names[2]}:
+        expected: dict[str, str | None] = {
+            self.names[1]: self._net_a_id,
+            self.names[2]: self._net_b_id,
+        }
+        if self._egress_net_id is not None:
+            expected[egress_network_name(self.owner_id)] = self._egress_net_id
+        if set(attached) != set(expected):
             raise OciError("the started front is on the wrong networks")
-        for name, wanted in (
-            (self.names[1], self._net_a_id),
-            (self.names[2], self._net_b_id),
-        ):
+        for name, wanted in expected.items():
             if (attached.get(name) or {}).get("NetworkID") != wanted:
                 raise OciError("the started front is on a network with the wrong id")
+
+    def _egress_address_from(self, info: Mapping[str, Any]) -> str:
+        net_name = egress_network_name(self.owner_id)
+        entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(
+            net_name
+        ) or {}
+        try:
+            ip = ipaddress.ip_address(str(entry.get("IPAddress") or ""))
+        except ValueError as error:
+            raise OciError("the front has no address on egress-net") from error
+        if (
+            self._egress_subnet is None
+            or ip.version != 4
+            or ip not in self._egress_subnet
+        ):
+            raise OciError("the front's address is not on egress-net")
+        return str(ip)
 
     def _address_from(self, info: Mapping[str, Any]) -> str:
         entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(
@@ -947,11 +1052,15 @@ class FrontRuntime:
         with self._lock:
             self._gone = gone
             secret = self._secret
+            scrubbed = list(self._scrubbed_upstream_secrets) if gone else []
             # The secret is only useful with a front to talk to.
             if gone:
                 self._secret = None
+                self._scrubbed_upstream_secrets.clear()
         if gone and secret:
             remove_runtime_secret_values([secret])
+        if scrubbed:
+            remove_runtime_secret_values(scrubbed)
 
     def _remove_all(self, grace: float) -> bool:
         container = self._container_id
@@ -974,6 +1083,12 @@ class FrontRuntime:
                 self._net_a_id,
                 owner_id=self.owner_id,
                 plugin_id=self.spec.plugin_id,
+                self_id=self._self_id,
+            )
+        if gone and self._egress_net_id is not None:
+            remove_egress_network(
+                self._client,
+                self.owner_id,
                 self_id=self._self_id,
             )
         return gone
