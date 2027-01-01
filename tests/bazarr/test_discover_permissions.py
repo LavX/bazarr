@@ -203,7 +203,8 @@ def test_searcher_never_receives_local_matches_copies_or_library_endpoints(
     )
     assert local_resp.status_code == 400
 
-    # Searcher POST /api/discover/search with copy_id or show_id returns 400.
+    # Searcher POST /api/discover/search with copy_id returns 400 (while a
+    # Searcher can still search external TMDB/IMDb titles without copy_id).
     for payload in (
         {
             "media_type": "movie",
@@ -217,7 +218,7 @@ def test_searcher_never_receives_local_matches_copies_or_library_endpoints(
             "season": 1,
             "episode": 1,
             "language": "en",
-            "show_id": 1396,
+            "copy_id": "sonarr:12",
         },
     ):
         resp = client.post(

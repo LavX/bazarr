@@ -192,9 +192,7 @@ def validate_context(
 ) -> SearchRequest:
     if not isinstance(payload, dict):
         raise ValueError("A search context is required.")
-    if not allow_local and (
-        payload.get("copy_id") is not None or payload.get("show_id") is not None
-    ):
+    if not allow_local and payload.get("copy_id") is not None:
         raise ValueError("Library copies are not permitted for this account.")
     mode = payload.get("mode", "title")
     if mode not in ("title", "release"):
@@ -313,7 +311,7 @@ def validate_context(
     linked_show = linked_groups = None
     if media_type == "episode":
         metadata_valid_until, linked_show, linked_groups = _reconcile_episode(
-            payload, context
+            payload, context, allow_local=allow_local
         )
     elif any(
         key in payload for key in ("episode_identity", "manual_confirmed", "show_id")
@@ -368,7 +366,7 @@ def _reconcile_copy(payload, context, linked_groups):
     return facts
 
 
-def _reconcile_episode(payload, context):
+def _reconcile_episode(payload, context, *, allow_local: bool = True):
     from . import metadata
 
     manual = payload.get("manual_confirmed", False)
@@ -450,7 +448,8 @@ def _reconcile_episode(payload, context):
             raise ValueError(show_error)
         if context["imdb_id"] != show["imdb_id"]:
             if (
-                not manual
+                not allow_local
+                or not manual
                 or show["imdb_id"] is not None
                 or context.get("tmdb_id") != show_id
             ):
