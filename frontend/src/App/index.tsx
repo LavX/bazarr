@@ -1,5 +1,5 @@
 import { FunctionComponent, useEffect, useRef, useState } from "react";
-import { Outlet, useNavigate } from "react-router";
+import { Navigate, Outlet, useNavigate } from "react-router";
 import {
   Alert,
   AppShell,
@@ -21,6 +21,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQueryClient } from "@tanstack/react-query";
 import { SESSION_QUERY_KEY, usePermissions } from "@/apis/hooks";
 import { QueryKeys } from "@/apis/queries/keys";
+import api from "@/apis/raw";
 import AppNavbar from "@/App/Navbar";
 import logoSrc from "@/assets/images/logo_no_orb128.png";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -62,7 +63,12 @@ const App: FunctionComponent = () => {
   const previousOnline = useRef(false);
 
   const queryClient = useQueryClient();
-  const { can, loaded: sessionLoaded, permissions } = usePermissions();
+  const {
+    can,
+    loaded: sessionLoaded,
+    signedOut,
+    permissions,
+  } = usePermissions();
   const permissionsRef = useRef(permissions);
   permissionsRef.current = permissions;
 
@@ -82,7 +88,9 @@ const App: FunctionComponent = () => {
   // When backend reports "running", invalidate the session cache to trigger
   // an immediate refetch (bypasses any retry/backoff state).
   useEffect(() => {
-    if (sessionLoaded || typeof EventSource === "undefined") return;
+    if (sessionLoaded || signedOut || typeof EventSource === "undefined") {
+      return;
+    }
 
     const url = `${Environment.baseUrl}/_supervisor/events`;
     const es = new EventSource(url);
@@ -105,7 +113,7 @@ const App: FunctionComponent = () => {
       }
     };
     return () => es.close();
-  }, [sessionLoaded, queryClient, can]);
+  }, [sessionLoaded, signedOut, queryClient, can]);
 
   useWindowEvent("app-permission-denied", ({ detail }) => {
     const label = detail.permission
@@ -116,6 +124,7 @@ const App: FunctionComponent = () => {
     void queryClient
       .fetchQuery({
         queryKey: SESSION_QUERY_KEY,
+        queryFn: () => api.system.session(),
         staleTime: 0,
       })
       .then((refreshed) => {
@@ -185,6 +194,10 @@ const App: FunctionComponent = () => {
 
   if (criticalError !== null) {
     return <CriticalError message={criticalError}></CriticalError>;
+  }
+
+  if (signedOut) {
+    return <Navigate to={RouterNames.Auth} replace />;
   }
 
   // Startup screen: session not loaded yet (backend not ready)

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import queryClient from "@/apis/queries";
 import server from "@/tests/mocks/node";
 import { useSessionFixture } from "@/tests/session";
+import { PERMISSIONS } from "@/types/session";
 import { SESSION_QUERY_KEY, usePermissions, useSession } from "./session";
 import { useBadges, useSystemSettings, useUiSettings } from "./system";
 
@@ -91,5 +92,53 @@ describe("session and UI settings hooks", () => {
     } finally {
       server.events.removeListener("request:start", listener);
     }
+  });
+
+  it("preserves computed discover UI settings for admins after /api/system/settings loads", async () => {
+    useSessionFixture(PERMISSIONS, {
+      ui: {
+        general: {
+          theme: "dark",
+          setup_complete: true,
+        },
+        discover: {
+          tmdb_configured: true,
+          metadata_revision: "rev-42",
+          locale: "en-US",
+        },
+      },
+    });
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: {
+            theme: "light",
+            instance_name: "Admin Bazarr",
+          },
+          subsync: {
+            max_offset_seconds: 60,
+          },
+        }),
+      ),
+    );
+
+    const { result } = renderHook(
+      () => ({
+        ui: useUiSettings(),
+        settings: useSystemSettings(),
+      }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.settings.data?.general?.instance_name).toBe(
+        "Admin Bazarr",
+      );
+    });
+
+    expect(result.current.ui.data?.general?.theme).toBe("light");
+    expect(result.current.ui.data?.discover?.tmdb_configured).toBe(true);
+    expect(result.current.ui.data?.discover?.metadata_revision).toBe("rev-42");
+    expect(result.current.ui.data?.discover?.locale).toBe("en-US");
   });
 });

@@ -60,6 +60,7 @@ describe("useOnboardingState", () => {
       can: () => true,
       permissions: ["admin"],
       loaded: true,
+      signedOut: false,
       session: undefined,
       query: {} as never,
     });
@@ -70,6 +71,7 @@ describe("useOnboardingState", () => {
       can: () => false,
       permissions: ["discover.search"],
       loaded: true,
+      signedOut: false,
       session: undefined,
       query: {} as never,
     });

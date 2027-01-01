@@ -7,6 +7,7 @@ import NotFound from "@/pages/errors/NotFound";
 import { AllProviders } from "@/providers";
 import { RouterItemContext, UnfilteredRouterItemContext } from "@/Router";
 import { pruneRoutes } from "@/Router/permissions";
+import { RouterNames } from "@/Router/RouterNames";
 import type { CustomRouteObject } from "@/Router/type";
 import { rawRender, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
@@ -56,6 +57,10 @@ function buildTestRoutes(): CustomRouteObject[] {
           element: <NotFound />,
         },
       ],
+    },
+    {
+      path: RouterNames.Auth,
+      element: <h1>Login page</h1>,
     },
   ];
 }
@@ -179,5 +184,21 @@ describe("RestrictedShell", () => {
     expect(
       screen.getByRole("button", { name: /sign out/i }),
     ).toBeInTheDocument();
+  });
+
+  it("redirects immediately to /login when the injected session is signed out under form auth", async () => {
+    window.Bazarr = {
+      baseUrl: "",
+      canUpdate: false,
+      hasUpdate: false,
+      session: { authenticated: false, authType: "form" },
+    };
+
+    renderRestrictedShell("/", []);
+
+    expect(
+      await screen.findByRole("heading", { name: "Login page" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/bazarr\+ is starting up/i)).toBeNull();
   });
 });

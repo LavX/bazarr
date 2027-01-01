@@ -9,7 +9,11 @@ import {
 import { isAxiosError } from "axios";
 import { mediaServerLinksKey } from "@/apis/hooks/mediaServerLinks";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
-import { usePermissions, useSession } from "@/apis/hooks/session";
+import {
+  markSignedOut,
+  usePermissions,
+  useSession,
+} from "@/apis/hooks/session";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
@@ -92,7 +96,10 @@ export function useUiSettings() {
         ...(sessionUi?.general ?? {}),
         ...(adminData.general ?? {}),
       },
-      discover: adminDiscover,
+      discover: {
+        ...(sessionUi?.discover ?? {}),
+        ...(adminDiscover ?? {}),
+      },
       languages: {
         ...(sessionUi?.languages ?? {}),
         ...((adminData as { languages?: UiSettings["languages"] }).languages ??
@@ -651,6 +658,7 @@ export function useSystem({
     mutationFn: () => api.system.logout(),
 
     onSuccess: () => {
+      markSignedOut();
       setAuthenticated(false);
       // The cache is dropped one task later, on purpose. A clear that runs
       // here is observed by this mutation's own completion re-render, which

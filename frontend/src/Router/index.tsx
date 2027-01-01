@@ -3,6 +3,7 @@ import {
   FunctionComponent,
   lazy,
   useContext,
+  useEffect,
   useMemo,
 } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
@@ -1142,6 +1143,8 @@ export const Router: FunctionComponent = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [permissionsKey],
   );
+
+  useEffect(() => () => router.dispose(), [router]);
 
   return (
     <UnfilteredRouterItemContext.Provider value={unfiltered}>

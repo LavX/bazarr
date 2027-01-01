@@ -16,25 +16,48 @@ function readInitialSession(): SessionInfo | undefined {
   return isAuthenticatedSession(injected) ? injected : undefined;
 }
 
-export function useSession() {
-  const initialData = readInitialSession();
-  const isExplicitlySignedOut =
+function isExplicitlySignedOut(): boolean {
+  return (
     typeof Environment.session === "object" &&
     Environment.session !== null &&
-    (Environment.session as { authenticated?: unknown }).authenticated ===
-      false;
+    (Environment.session as { authenticated?: unknown }).authenticated === false
+  );
+}
+
+export function markSignedOut(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const existing = window.Bazarr;
+  if (existing) {
+    delete existing.apiKey;
+    existing.session = { authenticated: false, authType: "form" };
+  } else {
+    window.Bazarr = {
+      baseUrl: Environment.baseUrl,
+      canUpdate: false,
+      hasUpdate: false,
+      session: { authenticated: false, authType: "form" },
+    };
+  }
+}
+
+export function useSession() {
+  const initialData = readInitialSession();
+  const signedOut = isExplicitlySignedOut();
 
   return useQuery<SessionInfo>({
     queryKey: SESSION_QUERY_KEY,
     queryFn: () => api.system.session(),
     initialData,
-    enabled: !isExplicitlySignedOut,
+    enabled: !signedOut,
     staleTime: Infinity,
   });
 }
 
 export function usePermissions() {
   const query = useSession();
+  const signedOut = isExplicitlySignedOut();
   const permissions = useMemo(
     () => query.data?.permissions ?? [],
     [query.data?.permissions],
@@ -50,6 +73,7 @@ export function usePermissions() {
     can,
     permissions,
     loaded,
+    signedOut,
     session: query.data,
     query,
   };
