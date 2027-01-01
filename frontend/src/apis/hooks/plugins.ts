@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { usePermissions } from "@/apis/hooks/session";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { inlineWhen, withInlineErrors } from "@/apis/raw/inlineWrites";
@@ -127,10 +128,12 @@ export function usePluginInstallation(
 
 /** Active, enabled plugin sidebar pages and dashboard widgets. */
 export function usePluginUiSlots() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: uiSlotsQueryKey,
     queryFn: ({ signal }) =>
       withInlineErrors(() => api.plugins.fetchUiSlots(signal)),
+    enabled: can("admin"),
     staleTime: PLUGIN_UI_STALE_TIME,
     retry: false,
   });

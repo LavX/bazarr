@@ -528,3 +528,53 @@ describe("canceled requests", () => {
     });
   });
 });
+
+describe("403 forbidden vs 401 unauthorized handling", () => {
+  it("emits app-permission-denied on 403 forbidden without signing out, and signs out on 401", async () => {
+    const authEvents: boolean[] = [];
+    const deniedEvents: { permission: string | null; message: string }[] = [];
+    const onAuth = (ev: WindowEventMap["app-auth-changed"]) =>
+      authEvents.push(ev.detail.authenticated);
+    const onDenied = (ev: WindowEventMap["app-permission-denied"]) =>
+      deniedEvents.push(ev.detail);
+
+    window.addEventListener("app-auth-changed", onAuth);
+    window.addEventListener("app-permission-denied", onDenied);
+
+    try {
+      server.use(
+        http.get("/api/perm-probe/forbidden", () =>
+          HttpResponse.json(
+            {
+              reason: "forbidden",
+              permission: "library.read",
+              message: "Missing permission",
+            },
+            { status: 403 },
+          ),
+        ),
+        http.get("/api/perm-probe/unauth", () =>
+          HttpResponse.json({ message: "Sign in first" }, { status: 401 }),
+        ),
+      );
+
+      client.bIsAuthenticated = true;
+
+      await expect(client.axios.get("perm-probe/forbidden")).rejects.toThrow();
+      expect(deniedEvents).toEqual([
+        { permission: "library.read", message: "Missing permission" },
+      ]);
+      expect(authEvents).toEqual([]);
+      expect(client.bIsAuthenticated).toBe(true);
+
+      await expect(client.axios.get("perm-probe/unauth")).rejects.toThrow();
+      expect(authEvents).toEqual([false]);
+      expect(deniedEvents).toHaveLength(1);
+      expect(client.bIsAuthenticated).toBe(false);
+    } finally {
+      window.removeEventListener("app-auth-changed", onAuth);
+      window.removeEventListener("app-permission-denied", onDenied);
+      showNotification.mockClear();
+    }
+  });
+});

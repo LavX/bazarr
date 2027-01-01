@@ -13,9 +13,16 @@ import { useAppTitle } from "@/apis/hooks/site";
 
 const systemSettings = vi.fn();
 const systemStatus = vi.fn();
+const sessionHook = vi.fn();
+
+vi.mock("@/apis/hooks/session", () => ({
+  useSession: () => sessionHook(),
+  usePermissions: () => ({ can: () => true }),
+}));
 
 vi.mock("@/apis/hooks/system", () => ({
   useSystemSettings: () => systemSettings(),
+  useUiSettings: () => systemSettings(),
   useSystemStatus: () => systemStatus(),
 }));
 
@@ -29,6 +36,7 @@ const status = (version?: string) => ({
 
 describe("useAppTitle", () => {
   beforeEach(() => {
+    sessionHook.mockReturnValue({ data: undefined });
     systemSettings.mockReturnValue(settings("Bazarr+"));
     systemStatus.mockReturnValue(status("2.7.0"));
   });

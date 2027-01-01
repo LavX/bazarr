@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { pluginActionsQueryKey } from "@/apis/hooks/pluginTools";
+import { usePermissions } from "@/apis/hooks/session";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
@@ -27,9 +28,11 @@ export const SERVICE_STATUS_ACTION = "service_status";
 
 /** Every installed plugin that declares a settings page, in the order the server lists them. */
 export function usePluginSettingsPages() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: pagesKey,
     queryFn: () => quiet(() => api.pluginSettings.pages()),
+    enabled: can("admin"),
     staleTime: 30_000,
   });
 }

@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useSystemSettings } from "@/apis/hooks";
+import { useSession } from "@/apis/hooks";
 import { useOnboardingState } from "@/pages/Setup/useOnboardingState";
+import { useRouteItems } from "@/Router";
+import { CustomRouteObject } from "@/Router/type";
 import Redirector from "./Redirector";
 
-// Redirector only side-effects (navigates); we mock its inputs and assert where
-// each kind of install is sent.
 const navigate = vi.fn();
 
 vi.mock("react-router", () => ({
@@ -13,11 +13,15 @@ vi.mock("react-router", () => ({
 }));
 
 vi.mock("@/apis/hooks", () => ({
-  useSystemSettings: vi.fn(),
+  useSession: vi.fn(),
 }));
 
 vi.mock("@/pages/Setup/useOnboardingState", () => ({
   useOnboardingState: vi.fn(),
+}));
+
+vi.mock("@/Router", () => ({
+  useRouteItems: vi.fn(),
 }));
 
 vi.mock("@mantine/core", () => ({
@@ -39,28 +43,47 @@ vi.mock("@mantine/core", () => ({
   ),
 }));
 
-const mockedSettings = vi.mocked(useSystemSettings);
+const mockedSession = vi.mocked(useSession);
 const mockedOnboarding = vi.mocked(useOnboardingState);
+const mockedRoutes = vi.mocked(useRouteItems);
+
+const defaultRoutes: CustomRouteObject[] = [
+  {
+    path: "/",
+    children: [
+      { path: "discover", name: "Discover", element: "discover" },
+      {
+        path: "series",
+        name: "My series",
+        children: [{ index: true, element: "series" }],
+      },
+      { path: "account", hidden: true, element: "account" },
+    ],
+  },
+];
 
 function withState({
-  settings,
+  session,
   needsOnboarding,
   isLoading,
   isError = false,
+  routes = defaultRoutes,
 }: {
-  settings: unknown;
+  session: unknown;
   needsOnboarding: boolean;
   isLoading: boolean;
   isError?: boolean;
+  routes?: CustomRouteObject[];
 }) {
-  mockedSettings.mockReturnValue({
-    data: settings,
+  mockedSession.mockReturnValue({
+    data: session,
     isError,
     error: isError ? new Error("Network Error") : null,
     isFetching: false,
     refetch: vi.fn(),
-  } as unknown as ReturnType<typeof useSystemSettings>);
+  } as unknown as ReturnType<typeof useSession>);
   mockedOnboarding.mockReturnValue({ needsOnboarding, isLoading });
+  mockedRoutes.mockReturnValue(routes);
 }
 
 describe("Redirector", () => {
@@ -69,11 +92,8 @@ describe("Redirector", () => {
   });
 
   it("sends a fresh install to the first-run wizard", () => {
-    // Nothing configured anywhere, so the wizard is what this install is for.
-    // Discover still opens for every install that has something to show; this
-    // is the one case that has nothing at all.
     withState({
-      settings: { general: { use_sonarr: false, use_radarr: false } },
+      session: { authenticated: true, permissions: ["admin"] },
       needsOnboarding: true,
       isLoading: false,
     });
@@ -84,11 +104,20 @@ describe("Redirector", () => {
     expect(navigate).not.toHaveBeenCalledWith("/discover", { replace: true });
   });
 
-  it("opens Discover for an install that has been configured", () => {
+  it("opens Discover for a configured install or Searcher", () => {
     withState({
-      settings: { general: { use_sonarr: true, use_radarr: false } },
+      session: { authenticated: true, permissions: ["discover.search"] },
       needsOnboarding: false,
       isLoading: false,
+      routes: [
+        {
+          path: "/",
+          children: [
+            { path: "discover", name: "Discover", element: "discover" },
+            { path: "account", hidden: true, element: "account" },
+          ],
+        },
+      ],
     });
 
     render(<Redirector />);
@@ -97,12 +126,52 @@ describe("Redirector", () => {
     expect(navigate).not.toHaveBeenCalledWith("/setup", { replace: true });
   });
 
-  it("waits for both reads instead of deciding on one of them", () => {
-    // needsOnboarding defaults to true while the reads are in flight, so
-    // deciding early sends a configured install to the wizard. Deciding on
-    // settings alone sends a fresh one past it.
+  it("opens Series for a library.read-only role without Discover", () => {
     withState({
-      settings: { general: { use_sonarr: false, use_radarr: false } },
+      session: { authenticated: true, permissions: ["library.read"] },
+      needsOnboarding: false,
+      isLoading: false,
+      routes: [
+        {
+          path: "/",
+          children: [
+            {
+              path: "series",
+              name: "My series",
+              children: [{ index: true, element: "series" }],
+            },
+            { path: "account", hidden: true, element: "account" },
+          ],
+        },
+      ],
+    });
+
+    render(<Redirector />);
+
+    expect(navigate).toHaveBeenCalledWith("/series", { replace: true });
+  });
+
+  it("falls back to Account when the user has no permitted pages", () => {
+    withState({
+      session: { authenticated: true, permissions: [] },
+      needsOnboarding: false,
+      isLoading: false,
+      routes: [
+        {
+          path: "/",
+          children: [{ path: "account", hidden: true, element: "account" }],
+        },
+      ],
+    });
+
+    render(<Redirector />);
+
+    expect(navigate).toHaveBeenCalledWith("/account", { replace: true });
+  });
+
+  it("waits for both reads instead of deciding on one of them", () => {
+    withState({
+      session: { authenticated: true, permissions: ["admin"] },
       needsOnboarding: true,
       isLoading: true,
     });
@@ -110,12 +179,9 @@ describe("Redirector", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("says so instead of spinning for ever when settings will not answer", () => {
-    // The landing page of a Bazarr+ that cannot answer used to be a spinner
-    // with no message and nothing to press, which is the first thing a broken
-    // install shows its owner.
+  it("says so instead of spinning forever when session will not answer", () => {
     withState({
-      settings: undefined,
+      session: undefined,
       needsOnboarding: true,
       isLoading: false,
       isError: true,
@@ -123,16 +189,13 @@ describe("Redirector", () => {
 
     render(<Redirector />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent(/did not answer/i);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Bazarr\+ did not answer/i,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Network Error");
     expect(
       screen.getByRole("button", { name: /try again/i }),
     ).toBeInTheDocument();
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it("does not redirect before settings have answered", () => {
-    withState({ settings: undefined, needsOnboarding: true, isLoading: false });
-    render(<Redirector />);
-    expect(navigate).not.toHaveBeenCalled();
   });
 });

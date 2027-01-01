@@ -13,6 +13,8 @@ import {
 } from "@/modules/passwordConfirm";
 import { customRender, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
+import { useSessionFixture } from "@/tests/session";
+import { PERMISSIONS } from "@/types/session";
 
 const FORM_AUTH_SETTINGS = http.get("/api/system/settings", () =>
   HttpResponse.json({
@@ -59,6 +61,30 @@ describe("PasswordConfirmView", () => {
 
     await waitFor(() => expect(onConfirmed).toHaveBeenCalled());
     expect(bodies).toEqual([{ username: "admin", password: "hunter2" }]);
+    expect(passwordConfirmWindowLive()).toBe(true);
+  });
+
+  it("confirms with the signed-in session username for secondary admins", async () => {
+    const user = userEvent.setup();
+    const onConfirmed = vi.fn();
+    server.use(FORM_AUTH_SETTINGS);
+    useSessionFixture(PERMISSIONS, {
+      user: { id: 2, username: "alice" },
+    });
+    const bodies = mockConfirmEndpoint();
+
+    customRender(
+      <PasswordConfirmView
+        action="reset a password"
+        onConfirmed={onConfirmed}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Password"), "alice-secret");
+    await user.click(screen.getByRole("button", { name: /^confirm$/i }));
+
+    await waitFor(() => expect(onConfirmed).toHaveBeenCalled());
+    expect(bodies).toEqual([{ username: "alice", password: "alice-secret" }]);
     expect(passwordConfirmWindowLive()).toBe(true);
   });
 

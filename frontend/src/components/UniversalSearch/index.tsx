@@ -20,6 +20,7 @@ import {
   normalizeTitleQuery,
   useDiscoverMetadata,
 } from "@/apis/hooks/discover";
+import { usePermissions } from "@/apis/hooks/session";
 import { useSportsAvailability } from "@/apis/hooks/sports";
 import { useServerSearch } from "@/apis/hooks/system";
 import { sourceSearchRoute } from "@/apis/raw/system";
@@ -29,6 +30,7 @@ import MediaPoster from "@/pages/Discover/MediaPoster";
 import { discoverTitlePath } from "@/pages/Discover/navigation";
 import { useRouteItems } from "@/Router";
 import { CustomRouteObject } from "@/Router/type";
+import type { Permission } from "@/types/session";
 import { pathJoin } from "@/utilities";
 import styles from "./UniversalSearch.module.scss";
 
@@ -66,40 +68,44 @@ export default function UniversalSearch() {
     normalized === debounced &&
     localQuery === browsing.query.trim() &&
     !browsing.suggestionsClosed;
+  const { can } = usePermissions();
+  const canReadLibrary = can("library.read");
+  const canDiscover = can("discover.search");
   const movies = useDiscoverMetadata(
     "search",
     debounced,
-    searching && !shows,
+    searching && canDiscover && !shows,
     "movie",
     "all",
-    localQuery,
+    canReadLibrary ? localQuery : undefined,
   );
   const series = useDiscoverMetadata(
     "search",
     debounced,
-    searching && (allMedia || shows),
+    searching && canDiscover && (allMedia || shows),
     "show",
     "all",
-    localQuery,
+    canReadLibrary ? localQuery : undefined,
   );
-  const library = useServerSearch(localQuery, searching);
+  const library = useServerSearch(localQuery, searching && canReadLibrary);
   const sports = useSportsAvailability();
-  const localMatches = searching
-    ? (library.data ?? [])
-        .filter(
-          (item) =>
-            item.id != null &&
-            (item.origin === "source" ||
-              item.sonarrSeriesId != null ||
-              item.radarrId != null ||
-              (item.sportarrLeagueId != null &&
-                sports.enabled &&
-                sports.instances.some(
-                  (instance) => instance.id === item.arr_instance_id,
-                ))),
-        )
-        .slice(0, 6)
-    : [];
+  const localMatches =
+    searching && canReadLibrary
+      ? (library.data ?? [])
+          .filter(
+            (item) =>
+              item.id != null &&
+              (item.origin === "source" ||
+                item.sonarrSeriesId != null ||
+                item.radarrId != null ||
+                (item.sportarrLeagueId != null &&
+                  sports.enabled &&
+                  sports.instances.some(
+                    (instance) => instance.id === item.arr_instance_id,
+                  ))),
+          )
+          .slice(0, 6)
+      : [];
   const contextualMatches = sources.map((source) => ({
     ...source,
     matches: panelOpen ? source.search(browsing.query) : [],
@@ -135,23 +141,63 @@ export default function UniversalSearch() {
   }, [routes]);
   const appRoutes = routes.find((route) => route.path === "/")?.children ?? [];
   const libraryPage = (kind: string) =>
+    can("admin") &&
     appRoutes.some(
       (route: CustomRouteObject) => route.path === kind && route.hidden,
     )
       ? "/settings/connections"
       : `/${kind}`;
-  const pages = [
-    { title: "Discover", path: "/discover", terms: "browse catalog" },
-    { title: "Series", path: libraryPage("series"), terms: "shows library" },
-    { title: "Movies", path: libraryPage("movies"), terms: "films library" },
-    { title: "Sports", path: libraryPage("sports"), terms: "events library" },
-    { title: "Providers", path: "/subtitle-hub", terms: "subtitles providers" },
+  const staticPages: {
+    title: string;
+    path: string;
+    terms: string;
+    permission: Permission;
+  }[] = [
+    {
+      title: "Discover",
+      path: "/discover",
+      terms: "browse catalog",
+      permission: "discover.search",
+    },
+    {
+      title: "Series",
+      path: libraryPage("series"),
+      terms: "shows library",
+      permission: "library.read",
+    },
+    {
+      title: "Movies",
+      path: libraryPage("movies"),
+      terms: "films library",
+      permission: "library.read",
+    },
+    {
+      title: "Sports",
+      path: libraryPage("sports"),
+      terms: "events library",
+      permission: "library.read",
+    },
+    {
+      title: "Providers",
+      path: "/subtitle-hub",
+      terms: "subtitles providers",
+      permission: "admin",
+    },
     {
       title: "Settings",
       path: "/settings/general",
       terms: "preferences configuration",
+      permission: "admin",
     },
-    { title: "Activity", path: "/system/tasks", terms: "jobs tasks" },
+    {
+      title: "Activity",
+      path: "/system/tasks",
+      terms: "jobs tasks",
+      permission: "admin",
+    },
+  ];
+  const pages = [
+    ...staticPages.filter((page) => can(page.permission)),
     ...navigationPages.filter(
       (page) =>
         ![

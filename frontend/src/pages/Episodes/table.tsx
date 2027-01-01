@@ -30,7 +30,7 @@ import {
   useEmbeddedHiddenTracks,
   useEpisodeForcedSearch,
   useEpisodesProvider,
-  useSystemSettings,
+  useUiSettings,
 } from "@/apis/hooks";
 import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action, GroupTable } from "@/components";
@@ -716,7 +716,7 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
 
     const { mutateAsync } = useDownloadEpisodeSubtitles();
 
-    const { data: settings } = useSystemSettings();
+    const { data: settings } = useUiSettings();
     const embeddedAsDownloaded = settings?.general?.use_embedded_subs === true;
     const localScore = settings?.general?.local_subtitle_score ?? 0;
 

@@ -16,7 +16,7 @@ import {
   useArrInstances,
 } from "./arrInstances";
 import { useMediaSources } from "./mediaSources";
-import { useSystemSettings } from "./system";
+import { useUiSettings } from "./system";
 
 function isOwnerKey(value: string): value is MediaSourceKey {
   return (
@@ -30,7 +30,7 @@ function useLibraryScope(kind: LibraryKind) {
   const [params, setParams] = useSearchParams();
   const arrKind = kind === "series" ? "sonarr" : "radarr";
   const contentKind = kind === "series" ? "series" : "movie";
-  const { data: settings } = useSystemSettings();
+  const { data: settings } = useUiSettings();
   const { data: instances } = useArrInstances();
   const arr = useArrInstanceLabels(arrKind);
   const { data: sources } = useMediaSources();
@@ -46,7 +46,7 @@ function useLibraryScope(kind: LibraryKind) {
   const arrEnabled = isArrMediaRouteEnabled(arrKind, settings, instances);
   const arrAvailabilityKnown =
     settings !== undefined &&
-    (!settings.general[`use_${arrKind}`] || instances !== undefined);
+    (!settings.general?.[`use_${arrKind}`] || instances !== undefined);
   const sourceOnly =
     configuredSources.length > 0 && arrAvailabilityKnown && !arrEnabled;
   const selected = useMemo(() => {

@@ -1,4 +1,5 @@
 import { useArrInstances } from "@/apis/hooks/arrInstances";
+import { usePermissions } from "@/apis/hooks/session";
 import { useSystemSettings } from "@/apis/hooks/system";
 
 /**
@@ -8,18 +9,24 @@ import { useSystemSettings } from "@/apis/hooks/system";
  * setup is not marked complete, there are no arr instances, neither legacy
  * use_sonarr/use_radarr flag is set, and no subtitle provider is enabled. Any
  * single signal of prior configuration flips it to false so we never trap a
- * configured user on /setup.
+ * configured user on /setup. Non-admins never see onboarding.
  */
 export function useOnboardingState(): {
   needsOnboarding: boolean;
   isLoading: boolean;
 } {
+  const { can } = usePermissions();
+  const isAdmin = can("admin");
   const { data: settings, isLoading: settingsLoading } = useSystemSettings();
   const {
     data: arrInstances,
     isLoading: instancesLoading,
     isError: instancesFailed,
-  } = useArrInstances();
+  } = useArrInstances(isAdmin);
+
+  if (!isAdmin) {
+    return { needsOnboarding: false, isLoading: false };
+  }
 
   const isLoading = settingsLoading || instancesLoading;
 

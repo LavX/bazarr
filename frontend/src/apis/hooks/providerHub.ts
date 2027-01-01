@@ -1,5 +1,6 @@
 import { showNotification } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePermissions } from "@/apis/hooks/session";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
@@ -23,9 +24,11 @@ export function useProviderHubCatalog() {
 }
 
 export function useProviderHubProviders() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: providerHubKey,
     queryFn: () => api.providerHub.providers(),
+    enabled: can("admin"),
     refetchOnMount: "always",
     refetchInterval: 10_000,
   });

@@ -7,6 +7,8 @@ import { HttpResponse } from "msw";
 import { vi, vitest } from "vitest";
 import "@testing-library/jest-dom";
 import queryClient from "@/apis/queries";
+import { buildSessionFixture } from "@/tests/session";
+import { PERMISSIONS } from "@/types/session";
 import server from "./mocks/node";
 
 // Testing Library's async queries have their own 1s budget, separate from
@@ -64,7 +66,26 @@ beforeAll(() => {
 
 beforeEach(() => {
   server.resetHandlers();
+  const defaultSession = {
+    ...buildSessionFixture(PERMISSIONS, {
+      auth: { type: null, password_min_length: 8 },
+    }),
+    ui: {
+      general: {
+        theme: "auto",
+      },
+    },
+  };
+  window.Bazarr = {
+    baseUrl: "",
+    canUpdate: false,
+    hasUpdate: false,
+    session: defaultSession,
+  };
   server.use(
+    http.get("/api/system/session", () => {
+      return HttpResponse.json(defaultSession);
+    }),
     http.get("/api/system/settings", () => {
       return HttpResponse.json({
         general: {
@@ -96,6 +117,7 @@ afterEach(async () => {
   notifications.clean();
   await queryClient.cancelQueries();
   queryClient.clear();
+  delete (window as Partial<Window>).Bazarr;
   server.resetHandlers();
 });
 

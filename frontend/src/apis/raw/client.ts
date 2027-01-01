@@ -6,7 +6,7 @@ import { forgetPasswordConfirmation } from "@/modules/passwordConfirm";
 import socketio from "@/modules/socketio";
 import { Environment } from "@/utilities";
 import { LOG } from "@/utilities/console";
-import { setAuthenticated } from "@/utilities/event";
+import { emitPermissionDenied, setAuthenticated } from "@/utilities/event";
 import { inlineErrorsRequested } from "./inlineWrites";
 
 declare module "axios" {
@@ -156,6 +156,14 @@ class BazarrClient {
         };
 
         error.message = backendError.message;
+        const responseBody =
+          !isBlobBody && typeof data === "object" && data !== null
+            ? (data as {
+                code?: unknown;
+                reason?: unknown;
+                permission?: unknown;
+              })
+            : undefined;
         // A request flagged silentError owns its own user-facing failure for
         // these two statuses (the password confirm modal answers 403 and 429
         // inline), so the shared handler stays quiet rather than toasting on
@@ -164,9 +172,25 @@ class BazarrClient {
           (error.config as SilentRequestConfig | undefined)?.silentError ===
             true &&
           (backendError.code === 403 || backendError.code === 429);
+        const isPermissionRefusal =
+          backendError.code === 403 &&
+          responseBody?.code !== "confirm_password" &&
+          (responseBody?.reason === "forbidden" ||
+            responseBody?.permission !== undefined);
+        if (isPermissionRefusal && !silentByRequest) {
+          emitPermissionDenied(
+            typeof responseBody?.permission === "string"
+              ? responseBody.permission
+              : null,
+            backendError.message,
+          );
+        }
         this.handleError(
           backendError,
-          isBlobBody || error.config?.inlineErrors === true || silentByRequest,
+          isBlobBody ||
+            error.config?.inlineErrors === true ||
+            silentByRequest ||
+            isPermissionRefusal,
         );
 
         return Promise.reject(error);

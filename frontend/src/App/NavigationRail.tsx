@@ -189,7 +189,7 @@ export default function NavigationRail({
   return (
     <div className={styles.railContent}>
       <NavLink
-        to="/discover"
+        to="/"
         aria-label="Bazarr+ home"
         className={styles.logo}
         onClick={() => show(false)}

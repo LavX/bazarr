@@ -12,6 +12,7 @@ import { createSubtitleSearchSource } from "@/pages/SubtitleEditor/searchSource"
 import { AllProviders } from "@/providers";
 import { act, rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
+import { useSessionFixture } from "@/tests/session";
 import UniversalSearch from ".";
 
 beforeEach(() => {
@@ -608,4 +609,24 @@ it("hides Sports search matches while the master toggle is disabled", async () =
   expect(
     screen.queryByRole("link", { name: /Formula One/ }),
   ).not.toBeInTheDocument();
+});
+
+it("skips local library search and hides admin pages for a Searcher session", async () => {
+  useSessionFixture(["discover.search"]);
+  const searchRequests: string[] = [];
+  const listener = ({ request }: { request: Request }) => {
+    searchRequests.push(new URL(request.url).pathname);
+  };
+  server.events.on("request:start", listener);
+
+  try {
+    const { user } = mount();
+    await user.type(screen.getByLabelText("Search"), "Settings");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(searchRequests).not.toContain("/api/system/searches");
+  } finally {
+    server.events.removeListener("request:start", listener);
+  }
 });

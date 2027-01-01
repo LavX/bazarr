@@ -4,7 +4,7 @@ import {
   faTriangleExclamation,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSystemJobs } from "@/apis/hooks";
+import { usePermissions, useSystemJobs } from "@/apis/hooks";
 import styles from "./AppShell.module.scss";
 
 export default function JobsButton({
@@ -14,7 +14,11 @@ export default function JobsButton({
   onClick: () => void;
   expanded?: boolean;
 }) {
+  const { can } = usePermissions();
   const { data, isPending, isError } = useSystemJobs();
+  if (!can("library.read")) {
+    return null;
+  }
   const jobs = Array.isArray(data) ? data : [];
   const running = jobs.filter((job) => job.status === "running");
   const queued = jobs.filter((job) => job.status === "pending");

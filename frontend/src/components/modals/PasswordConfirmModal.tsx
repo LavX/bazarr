@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { Button, Group, PasswordInput, Stack, Text } from "@mantine/core";
-import { useSystemSettings } from "@/apis/hooks";
+import { useSession, useSystemSettings } from "@/apis/hooks";
 import api from "@/apis/raw";
 import { useModals, withModal } from "@/modules/modals";
 import {
@@ -27,6 +27,7 @@ export const PasswordConfirmView: FunctionComponent<
   PasswordConfirmViewProps
 > = ({ action, onConfirmed, initialError }) => {
   const { closeSelf } = useModals();
+  const { data: session } = useSession();
   const { data: settings } = useSystemSettings();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | undefined>(initialError);
@@ -45,7 +46,7 @@ export const PasswordConfirmView: FunctionComponent<
     setError(undefined);
     try {
       await api.system.confirmPassword(
-        settings?.auth?.username ?? "",
+        session?.user?.username ?? settings?.auth?.username ?? "",
         password,
       );
       markPasswordConfirmed();
