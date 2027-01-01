@@ -66,18 +66,25 @@ beforeAll(() => {
 
 beforeEach(() => {
   server.resetHandlers();
-  delete (window as Partial<Window>).Bazarr;
+  const defaultSession = {
+    ...buildSessionFixture(PERMISSIONS, {
+      auth: { type: null, password_min_length: 8 },
+    }),
+    ui: {
+      general: {
+        theme: "auto",
+      },
+    },
+  };
+  window.Bazarr = {
+    baseUrl: "",
+    canUpdate: false,
+    hasUpdate: false,
+    session: defaultSession,
+  };
   server.use(
     http.get("/api/system/session", () => {
-      return HttpResponse.json(
-        buildSessionFixture(PERMISSIONS, {
-          ui: {
-            general: {
-              theme: "auto",
-            },
-          },
-        }),
-      );
+      return HttpResponse.json(defaultSession);
     }),
     http.get("/api/system/settings", () => {
       return HttpResponse.json({

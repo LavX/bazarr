@@ -87,30 +87,38 @@ export function useUiSettings() {
   const adminData = isAdmin ? adminSettings.data : undefined;
 
   const data: UiSettings | undefined = useMemo(() => {
-    if (!sessionUi && !adminData) return undefined;
-    if (!adminData) return sessionUi;
-    const adminDiscover = (adminData as { discover?: UiSettings["discover"] })
-      .discover;
-    return {
-      general: {
-        ...(sessionUi?.general ?? {}),
-        ...(adminData.general ?? {}),
-      },
-      discover: {
-        ...(sessionUi?.discover ?? {}),
-        ...(adminDiscover ?? {}),
-      },
-      languages: {
-        ...(sessionUi?.languages ?? {}),
-        ...((adminData as { languages?: UiSettings["languages"] }).languages ??
-          {}),
-      },
-      subsync: {
-        ...(sessionUi?.subsync ?? {}),
-        ...(adminData.subsync ?? {}),
-      },
-    };
-  }, [sessionUi, adminData]);
+    if (isAdmin) {
+      if (!adminData) {
+        return adminSettings.isError ? sessionUi : undefined;
+      }
+      const adminDiscover = (adminData as { discover?: UiSettings["discover"] })
+        .discover;
+      const mergedDiscover =
+        sessionUi?.discover || adminDiscover
+          ? {
+              ...(sessionUi?.discover ?? {}),
+              ...(adminDiscover ?? {}),
+            }
+          : undefined;
+      return {
+        general: {
+          ...(sessionUi?.general ?? {}),
+          ...(adminData.general ?? {}),
+        },
+        ...(mergedDiscover ? { discover: mergedDiscover } : {}),
+        languages: {
+          ...(sessionUi?.languages ?? {}),
+          ...((adminData as { languages?: UiSettings["languages"] })
+            .languages ?? {}),
+        },
+        subsync: {
+          ...(sessionUi?.subsync ?? {}),
+          ...(adminData.subsync ?? {}),
+        },
+      };
+    }
+    return sessionUi;
+  }, [isAdmin, sessionUi, adminData, adminSettings.isError]);
 
   return {
     data,
