@@ -132,9 +132,24 @@ def test_postgres_embedded_track_hidden_migration():
         engine.dispose()
 
 
+def _stream_index_migration():
+    path = (
+        Path(__file__).parents[2]
+        / "migrations/versions/d1f5a9b3c204_embedded_track_stream_index.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "embedded_track_hidden_stream_index_migration", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_fresh_schema_matches_the_migration(tmp_path):
     """create_all and the migration must build the same table, or a fresh and
     an upgraded install disagree about what the indexers read."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
     from app.database import TableEmbeddedTrackHidden
 
     fresh = sa.create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
@@ -143,6 +158,10 @@ def test_fresh_schema_matches_the_migration(tmp_path):
         TableEmbeddedTrackHidden.__table__.create(fresh)
         with migrated.begin() as connection:
             _migration().create_embedded_track_hidden(connection)
+            ctx = MigrationContext.configure(connection)
+            with Operations.context(ctx):
+                _source_migration().upgrade()
+                _stream_index_migration().upgrade()
 
         def shape(engine):
             inspector = sa.inspect(engine)

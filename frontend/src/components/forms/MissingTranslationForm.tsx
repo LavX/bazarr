@@ -402,6 +402,11 @@ const MissingTranslationForm: FunctionComponent<
           from_forced: isEmbedded ? toPython(source.forced) : undefined,
           codec: isEmbedded ? (source.codec ?? undefined) : undefined,
           // eslint-disable-next-line camelcase
+          stream_index:
+            isEmbedded && source.stream_index != null
+              ? source.stream_index
+              : undefined,
+          // eslint-disable-next-line camelcase
           arr_instance_id: mediaType === "source" ? undefined : arrInstanceId,
           ...pickFields,
         },

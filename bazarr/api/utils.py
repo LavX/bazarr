@@ -27,7 +27,12 @@ from utilities.path_mappings import (
     _apply_mapping,
     _instance_path_mapping,
 )
-from subtitles.indexer.entries import entry_codec, entry_predates_codecs, entry_title
+from subtitles.indexer.entries import (
+    entry_codec,
+    entry_predates_codecs,
+    entry_stream_index,
+    entry_title,
+)
 from subtitles.score_override import MANUAL_SCORE_ACTION
 
 None_Keys = ["null", "undefined", "", None]
@@ -474,6 +479,9 @@ def postprocess(item, *, source=False):
             title = entry_title(subs)
             if title:
                 item["subtitles"][i]["title"] = title
+            stream_index = entry_stream_index(subs)
+            if stream_index is not None:
+                item["subtitles"][i]["stream_index"] = stream_index
             # Set only for an embedded entry stored before codecs were, which
             # one Scan Disk fills in; a codec of null on a current entry stays
             # null however often it is scanned.

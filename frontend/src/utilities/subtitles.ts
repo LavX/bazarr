@@ -64,14 +64,18 @@ export function embeddedTrackLabel(
 }
 
 /**
- * Every embedded track one Hide on `track` takes. Bazarr+ tells embedded
- * tracks apart by language, HI and forced only, so an SRT and a PGS English
- * track on one remux are hidden together.
+ * Every embedded track one Hide on `track` takes. When the row carries a
+ * container `stream_index`, hiding targets only that stream. Older rows
+ * without a `stream_index` fall back to hiding every embedded track sharing
+ * the language, HI and forced key.
  */
 export function embeddedTracksSharingKey(
   track: Subtitle,
   listing: Subtitle[],
 ): Subtitle[] {
+  if (track.stream_index != null) {
+    return [track];
+  }
   const same = listing.filter(
     (subtitle) =>
       !subtitle.path &&

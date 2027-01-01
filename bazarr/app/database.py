@@ -923,11 +923,16 @@ class TableEmbeddedTrackHidden(Base):
             "media_id",
             "arr_instance_id",
             "language",
+            "stream_index",
             unique=True,
         ),
         CheckConstraint(
             "media_type IN ('movie', 'episode', 'sports', 'source')",
             name="ck_embedded_track_hidden_media_type",
+        ),
+        CheckConstraint(
+            "stream_index >= -1",
+            name="ck_embedded_track_hidden_stream_index",
         ),
     )
 
@@ -938,6 +943,9 @@ class TableEmbeddedTrackHidden(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     language = mapped_column(Text, nullable=False)
+    stream_index = mapped_column(
+        Integer, nullable=False, default=-1, server_default="-1"
+    )
     codec = mapped_column(Text)
     hidden_at = mapped_column(DateTime, nullable=False, default=datetime.now)
 

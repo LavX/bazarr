@@ -81,6 +81,8 @@ declare namespace FormType {
     arr_instance_id?: number;
     /** Codec the embedded track's row shows; Extract to file picks the track by it. */
     codec?: string | null;
+    /** 0-based subtitle stream index within the container for embedded tracks. */
+    stream_index?: number | null;
   }
 
   interface DownloadSeries {

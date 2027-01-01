@@ -707,9 +707,10 @@ function subtitleContentQueryKey(
   arrInstanceId?: number,
   source?: SubtitleSource,
   codec?: string,
+  streamIndex?: number,
   subtitlesPath?: string,
 ) {
-  // The source and the row's codec go last, so invalidating the key without
+  // The source, codec and stream index go last, so invalidating the key without
   // them still reaches both the file and every embedded track of a language.
   return [
     QueryKeys.Subtitles,
@@ -720,6 +721,7 @@ function subtitleContentQueryKey(
     arrInstanceId,
     source ?? null,
     codec ?? null,
+    streamIndex ?? null,
     ...(subtitlesPath ? [subtitlesPath] : []),
   ] as const;
 }
@@ -732,6 +734,7 @@ export function useSubtitleContent(
   source?: SubtitleSource,
   codec?: string,
   validateSource?: () => Promise<void>,
+  streamIndex?: number,
   subtitlesPath?: string,
 ) {
   return useQuery({
@@ -742,6 +745,7 @@ export function useSubtitleContent(
       arrInstanceId,
       source,
       codec,
+      streamIndex,
       subtitlesPath,
     ),
     queryFn: async () => {
@@ -756,6 +760,7 @@ export function useSubtitleContent(
         arrInstanceId,
         source,
         codec,
+        streamIndex,
         subtitlesPath,
       );
     },
@@ -814,6 +819,7 @@ export function useSubtitleSave() {
         params.mediaId,
         params.language,
         params.arrInstanceId,
+        undefined,
         undefined,
         undefined,
         params.subtitlesPath,
@@ -1032,6 +1038,8 @@ export function useSubtitleFileDownload() {
     // The codec the embedded row showed, to pick between two text tracks of
     // one language key.
     codec?: string;
+    // 0-based subtitle stream index within the container.
+    streamIndex?: number;
   }
   return useMutation({
     mutationKey: [QueryKeys.Subtitles, "download-file"],
@@ -1043,6 +1051,7 @@ export function useSubtitleFileDownload() {
         param.arrInstanceId,
         param.source,
         param.codec,
+        param.streamIndex,
       );
       assertDownloadPayload(response.data);
       saveBlobAs(

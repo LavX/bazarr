@@ -68,13 +68,15 @@ export interface SportsEvent extends SportsEventReference {
   profileId: number | null;
   /** Audio languages the indexer read off the file, as bare codes. */
   audio_language: string[];
-  /** An embedded track carries a fourth element, its codec; rows indexed
-   * before the codec was stored, and every external file, have three. */
+  /** An embedded track carries codec, title, and 0-based stream_index in slots
+   * 3..5; legacy rows and external files carry fewer elements. */
   subtitles: [
     language: string,
     path: string | null,
     size: number | null,
     codec?: string | null,
+    title?: string | null,
+    stream_index?: number | null,
   ][];
   missing_subtitles: string[];
   sync_status?: Record<string, SubtitleSyncStatus>;

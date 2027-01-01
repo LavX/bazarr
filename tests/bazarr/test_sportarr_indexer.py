@@ -1966,7 +1966,7 @@ def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(
 
     stored = ast.literal_eval(row(session, 61).subtitles)
     assert stored == returned
-    assert ["fr", None, None, "subrip"] in stored
+    assert ["fr", None, None, "subrip", None, 0] in stored
     assert ["de", None, None, "pgs"] in stored
     assert ast.literal_eval(row(session, 61).missing_subtitles) == ["zh"]
     library.refresh_league_profiles([51], 1)

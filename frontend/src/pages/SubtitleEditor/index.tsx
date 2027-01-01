@@ -17,6 +17,7 @@ import {
   editorBreadcrumb,
   readEditorCodec,
   readEditorSource,
+  readEditorStreamIndex,
   readEditorSubtitlesPath,
 } from "./editorScope";
 import { getParser } from "./parsers";
@@ -39,6 +40,7 @@ export default function SubtitleEditor() {
   // text tracks that share a language key.
   const source = readEditorSource(searchParams);
   const codec = readEditorCodec(searchParams);
+  const streamIndex = readEditorStreamIndex(searchParams);
   const subtitlesPath = readEditorSubtitlesPath(searchParams);
 
   const {
@@ -53,6 +55,7 @@ export default function SubtitleEditor() {
     source,
     codec,
     undefined,
+    streamIndex,
     subtitlesPath,
   );
 

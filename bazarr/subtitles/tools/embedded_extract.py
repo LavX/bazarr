@@ -376,7 +376,7 @@ def refuse_taken_name(track, extensions):
         raise SubtitleFileExists(taken)
 
 
-def _extract_files(track, codec, work_dir, text_only=False):
+def _extract_files(track, codec, work_dir, text_only=False, *, stream_index=None):
     """(extensions, files) pulled out of the video for ``track``.
 
     Only the track the row names: its language with exactly its HI and forced
@@ -384,29 +384,26 @@ def _extract_files(track, codec, work_dir, text_only=False):
     text under this row's name (the full English track as Film.en.forced.srt,
     which players then show as forced subtitles), so it is off here.
 
-    A row that names an image-based codec gets its own family's track. A row
-    with no codec is ambiguous. Text rows without one are common (a WebVTT
-    track, or any row indexed before codecs were stored), but the default
-    ffprobe parser also never learns a DVB track's format, so a DVB row has
-    none either. When the video has a DVB track for the row's key, a row with
-    no codec therefore takes it, unless the caller needs text, and the text
-    track that shares the key is then reached only by a row that names its
-    codec. Without a DVB track the text track is tried first, and an
-    image-based track is the fallback. PGS and VobSub rows carry their own
-    codec and are never guessed. A copy that fails is an error: it never
-    falls through to another track of the key. An image copy reads the whole
-    container, and its files are never listed (so a second mass extract
-    collects the same track again): the names it would take are checked once
-    the track is chosen, before ffmpeg runs.
+    When ``stream_index`` is carried by the row and still matches that stream
+    in the container, extraction addresses that stream directly: a codec-less
+    WebVTT row beside a DVB track of the same language key extracts its own
+    text stream instead of taking the DVB track. When ``stream_index`` is
+    absent or its stream no longer matches the row (container replaced since
+    indexing), extraction falls back to the 2.8.0 rule: DVB wins for a
+    codec-less row unless text_only, then text, then image-based fallback.
     """
     from subtitles.tools.translate.batch import (
         BitmapCopyFailed,
+        embedded_track_family,
         extract_embedded_bitmap,
         extract_embedded_subtitle,
     )
 
-    def copy_bitmap(copy_codec):
+    def copy_bitmap(copy_codec, *, copy_stream_index=None):
         try:
+            kwargs = {}
+            if copy_stream_index is not None:
+                kwargs["stream_index"] = copy_stream_index
             return extract_embedded_bitmap(
                 track.video_path,
                 track.language,
@@ -419,11 +416,64 @@ def _extract_files(track, codec, work_dir, text_only=False):
                 before_copy=lambda family: refuse_taken_name(
                     track, OUTPUT_EXTENSIONS[family]
                 ),
+                **kwargs,
             )
         except BitmapCopyFailed as error:
             raise NotExtractable(
                 f"Could not extract the {track.label} track: ffmpeg could not copy it (see the log)."
             ) from error
+
+    if stream_index is not None:
+        identified_family = embedded_track_family(
+            track.video_path,
+            track.language,
+            track.media_type,
+            hi=track.hi,
+            forced=track.forced,
+            arr_instance_id=track.arr_instance_id,
+            stream_index=stream_index,
+            strict_stream_index=True,
+        )
+        expected_bitmap = bitmap_family(codec)
+        family_matches_codec = (
+            not codec
+            or (expected_bitmap is None and identified_family == "text")
+            or (expected_bitmap is not None and identified_family == expected_bitmap)
+        )
+        if not family_matches_codec:
+            identified_family = None
+        if identified_family == "text":
+            text = extract_embedded_subtitle(
+                track.video_path,
+                track.language,
+                track.media_type,
+                hi=track.hi,
+                forced=track.forced,
+                arr_instance_id=track.arr_instance_id,
+                exact=True,
+                codec=codec,
+                stream_index=stream_index,
+            )
+            if text:
+                return TEXT_OUTPUT_EXTENSIONS, [text]
+            raise NotExtractable(
+                f"Could not extract the {track.label} track: ffmpeg could not read it as text (see the log)."
+            )
+        elif identified_family is not None:
+            if text_only:
+                raise NotExtractable(
+                    f"The {track.label} track could not be read as text, and the tools need text. If it is "
+                    f"image-based, Extract to file copies it out as it is, for players."
+                )
+            bitmap_hint = codec or (
+                "dvb_subtitle" if identified_family == "dvb" else identified_family
+            )
+            files = copy_bitmap(bitmap_hint, copy_stream_index=stream_index)
+            if files:
+                return output_extensions(_family_of(files)), files
+            raise NotExtractable(
+                f"Could not extract the {track.label} track: ffmpeg could not copy it (see the log)."
+            )
 
     if not codec and not text_only:
         files = copy_bitmap("dvb_subtitle")
@@ -721,6 +771,7 @@ def materialise_embedded_track(
     *,
     text_only=False,
     cancel=None,
+    stream_index=None,
 ):
     """Extract one embedded track to a new subtitle file next to its video.
 
@@ -728,7 +779,9 @@ def materialise_embedded_track(
     ExtractionError or SubtitleFileExists, having written nothing.
     """
     track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
-    return materialise_track(track, codec, text_only=text_only, cancel=cancel)
+    return materialise_track(
+        track, codec, text_only=text_only, cancel=cancel, stream_index=stream_index
+    )
 
 
 @contextmanager
@@ -776,19 +829,30 @@ def publication_scope(track, cancel=None):
         yield replace(track, video_path=video_path), guard, context
 
 
-def materialise_track(track, codec=None, *, text_only=False, cancel=None):
+def materialise_track(
+    track, codec=None, *, text_only=False, cancel=None, stream_index=None
+):
     """materialise_embedded_track for a track already resolved."""
     with publication_scope(track, cancel) as (scoped_track, guard, sports_context):
-        return _materialise(scoped_track, codec, guard, sports_context, text_only)
+        return _materialise(
+            scoped_track,
+            codec,
+            guard,
+            sports_context,
+            text_only,
+            stream_index=stream_index,
+        )
 
 
-def _materialise(track, codec, guard, sports_context, text_only):
+def _materialise(track, codec, guard, sports_context, text_only, *, stream_index=None):
     from subtitles.tools.translate.batch import extracted_subtitles_dir
 
     os.makedirs(extracted_subtitles_dir(), exist_ok=True)
     work_dir = tempfile.mkdtemp(prefix=".bitmap-", dir=extracted_subtitles_dir())
     try:
-        extensions, files = _extract_files(track, codec, work_dir, text_only)
+        extensions, files = _extract_files(
+            track, codec, work_dir, text_only, stream_index=stream_index
+        )
         destinations = output_paths(
             track.video_path,
             track.language,
@@ -817,6 +881,7 @@ def extract_embedded_track(
     codec=None,
     label=None,
     job_id=None,
+    stream_index=None,
 ):
     """Extract to file, as a queued job. Returns the job id when it queues one."""
     if not job_id:
@@ -829,7 +894,14 @@ def extract_embedded_track(
         )
     try:
         written = materialise_embedded_track(
-            media_type, media_id, arr_instance_id, language, hi, forced, codec
+            media_type,
+            media_id,
+            arr_instance_id,
+            language,
+            hi,
+            forced,
+            codec,
+            stream_index=stream_index,
         )
     except (ExtractionError, SubtitleFileExists) as error:
         raise JobFailed(str(error)) from error
@@ -907,6 +979,7 @@ def run_tool_on_embedded_track(
     label=None,
     job_id=None,
     codec=None,
+    stream_index=None,
 ):
     """Extract a text track to a file, then run the tool the user picked on that file.
 
@@ -928,7 +1001,9 @@ def run_tool_on_embedded_track(
         track = resolve_track(
             media_type, media_id, arr_instance_id, language, hi, forced
         )
-        subtitle_path = materialise_track(track, codec, text_only=True)[0]
+        subtitle_path = materialise_track(
+            track, codec, text_only=True, stream_index=stream_index
+        )[0]
     except (ExtractionError, SubtitleFileExists) as error:
         raise JobFailed(str(error)) from error
     # The request checked this name; a file may have appeared since. The mod

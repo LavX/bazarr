@@ -24,6 +24,7 @@ from subtitles.tools.embedded_streams import (
     BITMAP_CONTAINERS,
     bitmap_family,
     is_bitmap_codec,
+    match_stream_index,
     select_subtitle_stream,
     track_codec,
 )
@@ -387,6 +388,7 @@ def extract_embedded_subtitle(
     arr_instance_id=None,
     exact=False,
     codec=None,
+    stream_index=None,
 ):
     """Extract an embedded subtitle track from a video file using ffmpeg.
 
@@ -433,16 +435,35 @@ def extract_embedded_subtitle(
     if not tracks:
         return None
 
-    # The track the row stands for: exact language, hi and forced first, then,
-    # unless ``exact``, the first text track in that language. Bitmap tracks
-    # are passed over here; extract_embedded_bitmap copies those out as they are.
+    # The track the row stands for: when stream_index is given and still matches
+    # the container stream, take that stream directly; otherwise fall back to
+    # exact language, hi and forced, then (unless ``exact``) the first text track
+    # in that language. Bitmap tracks are passed over here.
     und_setting = settings.general.default_und_embedded_subtitles_lang
     und_default_language = alpha3_from_alpha2(und_setting) if und_setting else None
     text_codec = normalize_codec(codec)
     if is_bitmap_codec(text_codec):
         text_codec = None
     found_track = None
-    if text_codec:
+    matched_by_stream_index = False
+    if stream_index is not None:
+        matched = match_stream_index(
+            tracks,
+            stream_index,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            und_default_language=und_default_language,
+            accept=(
+                (lambda found: found == text_codec)
+                if text_codec
+                else (lambda found: not is_bitmap_codec(found))
+            ),
+        )
+        if matched is not None:
+            found_track = matched
+            matched_by_stream_index = True
+    if found_track is None and text_codec:
         found_track = select_subtitle_stream(
             tracks,
             target_alpha3,
@@ -486,6 +507,9 @@ def extract_embedded_subtitle(
     if text_codec:
         # Another text track of the same key may be cached under the plain name.
         suffix += "." + re.sub(r"[^a-z0-9]+", "-", text_codec).strip("-")
+    if matched_by_stream_index:
+        # Two tracks of the same key and codec stay apart in the cache.
+        suffix += f".s{found_track}"
     output_path = os.path.join(
         extract_dir, f"{video_hash}.{language_code2}{suffix}.srt"
     )
@@ -647,15 +671,24 @@ class BitmapCopyFailed(Exception):
 
 
 def embedded_track_family(
-    video_path, language_code2, media_type, hi=False, forced=False, arr_instance_id=None
+    video_path,
+    language_code2,
+    media_type,
+    hi=False,
+    forced=False,
+    arr_instance_id=None,
+    *,
+    stream_index=None,
+    strict_stream_index=False,
 ):
     """What Extract to file writes for a row that stored no codec: "dvb", "text", "pgs" or "vobsub".
 
-    The same choice as the extraction makes. A DVB track of the row's key wins,
-    because its format is never stored under the default parser and its row is
-    otherwise indistinguishable from a text row. Then a text track of the key,
-    then any image-based track, as a row indexed before codecs were stored
-    may name one. None when the video has no track for the key.
+    When ``stream_index`` is given and that track in the video still matches the
+    row's language and flags, its own family is returned directly (so a
+    codec-less WebVTT track beside a DVB track reports "text", not "dvb").
+    When ``strict_stream_index=True``, returns None if ``stream_index`` does not
+    match so the caller can fall back to the 2.8.0 rule explicitly. Otherwise
+    falls back to the 2.8.0 rule: DVB first, then text, then any bitmap.
     """
     target_alpha3 = alpha3_from_alpha2(language_code2) if language_code2 else None
     tracks = (
@@ -667,6 +700,20 @@ def embedded_track_family(
         return None
     und_setting = settings.general.default_und_embedded_subtitles_lang
     und_default_language = alpha3_from_alpha2(und_setting) if und_setting else None
+
+    if stream_index is not None:
+        matched = match_stream_index(
+            tracks,
+            stream_index,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            und_default_language=und_default_language,
+        )
+        if matched is not None:
+            return bitmap_family(track_codec(tracks[matched])) or "text"
+        if strict_stream_index:
+            return None
 
     def found(accept):
         return select_subtitle_stream(
@@ -699,6 +746,7 @@ def extract_embedded_bitmap(
     arr_instance_id=None,
     codec=None,
     before_copy=None,
+    stream_index=None,
 ):
     """Copy an image-based embedded track out of the video as it is, into ``work_dir``.
 
@@ -733,6 +781,7 @@ def extract_embedded_bitmap(
         accept=(lambda found: bitmap_family(found) == wanted)
         if wanted
         else is_bitmap_codec,
+        stream_index=stream_index,
     )
     if index is None:
         return None

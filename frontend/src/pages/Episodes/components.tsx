@@ -404,7 +404,13 @@ export const Subtitle: FunctionComponent<Props> = ({
         }}
         selections={selections}
         embeddedTrack={
-          isEmbedded ? { codec: subtitle.codec ?? null } : undefined
+          isEmbedded
+            ? {
+                codec: subtitle.codec ?? null,
+                // eslint-disable-next-line camelcase
+                stream_index: subtitle.stream_index ?? null,
+              }
+            : undefined
         }
         trackLabel={embeddedTrackLabel(subtitle)}
         mediaLabel={
@@ -438,7 +444,14 @@ export const Subtitle: FunctionComponent<Props> = ({
                 "episode",
                 episodeId,
                 buildSubtitleLanguageKey(subtitle),
-                { arrInstanceId, source, codec },
+                {
+                  arrInstanceId,
+                  source,
+                  codec,
+                  streamIndex: source
+                    ? (subtitle.stream_index ?? undefined)
+                    : undefined,
+                },
               ),
             );
           } else if (action === "edit") {
@@ -448,7 +461,14 @@ export const Subtitle: FunctionComponent<Props> = ({
                 "episode",
                 episodeId,
                 buildSubtitleLanguageKey(subtitle),
-                { arrInstanceId, source, codec },
+                {
+                  arrInstanceId,
+                  source,
+                  codec,
+                  streamIndex: source
+                    ? (subtitle.stream_index ?? undefined)
+                    : undefined,
+                },
               ),
             );
           } else if (action === "search") {
@@ -504,6 +524,9 @@ export const Subtitle: FunctionComponent<Props> = ({
               arrInstanceId,
               source,
               codec,
+              streamIndex: source
+                ? (subtitle.stream_index ?? undefined)
+                : undefined,
             });
           } else if (action === "delete" && subtitle.path) {
             await remove.mutateAsync({
@@ -525,6 +548,9 @@ export const Subtitle: FunctionComponent<Props> = ({
               media_type: "episode",
               media_id: localEpisodeId,
               arr_instance_id: arrInstanceId,
+              ...(subtitle.stream_index != null
+                ? { stream_index: subtitle.stream_index }
+                : {}),
               /* eslint-enable camelcase */
               language: subtitle.code2,
               hi: toPython(subtitle.hi),

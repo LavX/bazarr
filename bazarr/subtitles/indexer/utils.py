@@ -16,7 +16,7 @@ from constants import MAXIMUM_SUBTITLE_SIZE
 from app.config import settings
 from utilities.path_mappings import path_mappings
 from languages.custom_lang import CustomLanguage
-from subtitles.indexer.entries import entry_codec, normalize_codec
+from subtitles.indexer.entries import entry_codec, entry_stream_index, normalize_codec
 from subtitles.tools.subsync_engines import (
     SYNC_ENGINES,
     SyncOutputOwnerIndex,
@@ -127,7 +127,7 @@ def embedded_codecs_by_language(stored):
     for entry in listing if isinstance(listing, list) else []:
         if (
             not isinstance(entry, (list, tuple))
-            or not entry
+            or len(entry) == 0
             or not isinstance(entry[0], str)
         ):
             continue
@@ -250,18 +250,20 @@ def partition_embedded_entries(stored, hidden=()):
         listing = ast.literal_eval(stored) if stored else []
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
         return [], []
+    from subtitles.embedded_hidden import is_track_hidden
+
     kept, dropped = [], []
     for entry in listing if isinstance(listing, list) else []:
         if (
             not isinstance(entry, (list, tuple))
-            or not entry
+            or len(entry) == 0
             or not isinstance(entry[0], str)
         ):
             continue
         if len(entry) > 1 and entry[1]:
             continue
         codec = entry_codec(entry)
-        if entry[0] in hidden or (
+        if is_track_hidden(hidden, entry[0], entry_stream_index(entry)) or (
             codec
             and (
                 (settings.general.ignore_pgs_subs and codec == "pgs")

@@ -1171,6 +1171,7 @@ def _extract_embedded_source(
     hi = bool(embedded_source.get("hi"))
     forced = bool(embedded_source.get("forced"))
     requested_codec = embedded_source.get("codec")
+    requested_stream_index = embedded_source.get("stream_index")
 
     if (
         requested_codec
@@ -1186,6 +1187,11 @@ def _extract_embedded_source(
         jobs_queue.update_job_progress(
             job_id=job_id, progress_message="Extracting the embedded subtitle track"
         )
+        extract_kw = {}
+        if requested_codec:
+            extract_kw["codec"] = requested_codec
+        if requested_stream_index is not None:
+            extract_kw["stream_index"] = requested_stream_index
         extracted = extract_embedded_subtitle(
             video_path,
             language,
@@ -1193,6 +1199,7 @@ def _extract_embedded_source(
             hi=hi,
             forced=forced,
             arr_instance_id=arr_instance_id,
+            **extract_kw,
         )
         if extracted:
             update_progress = getattr(jobs_queue, "update_job_progress", None)
@@ -1221,6 +1228,11 @@ def _extract_embedded_source(
     )
     ocr_phase_started(job_id)
     try:
+        ocr_kw = (
+            {"stream_index": requested_stream_index}
+            if requested_stream_index is not None
+            else {}
+        )
         path, _result = ocr_embedded(
             media_type,
             media_id,
@@ -1230,6 +1242,7 @@ def _extract_embedded_source(
             forced,
             codec=requested_codec,
             progress=job_progress(job_id, language),
+            **ocr_kw,
         )
     except SubtitleFileExists as error:
         # An SRT at this name may be a download, or OCR of another image track

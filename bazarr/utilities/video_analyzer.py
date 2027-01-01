@@ -159,6 +159,19 @@ def embedded_subs_reader(
     return embedded_subtitles_from_metadata(data)
 
 
+class EmbeddedSubtitleTrack(list):
+    """A 4- or 5-element embedded track entry that also carries its 0-based stream index.
+
+    Subclasses ``list`` so callers and tests comparing or unpacking the entry as
+    ``[language, forced, hi, codec]`` (or with trailing title) stay unchanged while
+    indexers read ``track.stream_index`` without changing the function signature.
+    """
+
+    def __init__(self, values, *, stream_index=None):
+        super().__init__(values)
+        self.stream_index = stream_index
+
+
 def embedded_subtitles_from_metadata(data):
     und_default_language = alpha3_from_alpha2(
         settings.general.default_und_embedded_subtitles_lang
@@ -176,7 +189,9 @@ def embedded_subtitles_from_metadata(data):
         cache_provider = "mediainfo"
 
     if cache_provider:
-        for detected_language in data[cache_provider]["subtitle"]:
+        for stream_index, detected_language in enumerate(
+            data[cache_provider]["subtitle"]
+        ):
             name = detected_language.get("name", "").lower()
             language = embedded_track_language(detected_language, und_default_language)
             if not language:
@@ -190,7 +205,9 @@ def embedded_subtitles_from_metadata(data):
             entry = [language, forced, hearing_impaired, codec]
             if title:
                 entry.append(title)
-            subtitles_list.append(entry)
+            subtitles_list.append(
+                EmbeddedSubtitleTrack(entry, stream_index=stream_index)
+            )
 
     return subtitles_list
 

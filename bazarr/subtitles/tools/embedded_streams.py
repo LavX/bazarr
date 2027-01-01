@@ -105,6 +105,42 @@ def codec_label(codec):
     return CODEC_LABELS.get(codec, codec.upper())
 
 
+def match_stream_index(
+    tracks,
+    stream_index,
+    target_alpha3,
+    *,
+    hi=False,
+    forced=False,
+    und_default_language=None,
+    accept=None,
+):
+    """Return ``stream_index`` when ``tracks[stream_index]`` still matches the row, else None.
+
+    Verifies bounds, language, HI and forced flags (and optional codec predicate)
+    so a replaced container whose stream layout shifted never extracts the wrong
+    language under this row's name.
+    """
+    if (
+        stream_index is None
+        or isinstance(stream_index, bool)
+        or not isinstance(stream_index, int)
+        or stream_index < 0
+        or stream_index >= len(tracks)
+    ):
+        return None
+    track = tracks[stream_index]
+    if accept is not None and not accept(track_codec(track)):
+        return None
+    language = embedded_track_language(track, und_default_language)
+    if language is None or language != target_alpha3:
+        return None
+    track_forced = track.get("forced", False) or _title_is_forced(track.get("name", ""))
+    if track.get("hearing_impaired", False) != hi or track_forced != forced:
+        return None
+    return stream_index
+
+
 def select_subtitle_stream(
     tracks,
     target_alpha3,
@@ -114,15 +150,30 @@ def select_subtitle_stream(
     und_default_language=None,
     accept=None,
     exact=False,
+    stream_index=None,
 ):
     """Index of the stream to use among ``tracks``, or None.
 
     ``accept`` filters on the codec string; streams it rejects still count
     towards the index, because ffmpeg numbers every subtitle stream.
     ``exact`` turns the language-only fallback off, for callers that must get
-    the track a row names or nothing.
+    the track a row names or nothing. When ``stream_index`` is given and that
+    track still matches the row, it is returned directly; otherwise selection
+    falls back to the language/flag scan.
     """
     accept = accept or (lambda codec: not is_bitmap_codec(codec))
+    if stream_index is not None:
+        matched = match_stream_index(
+            tracks,
+            stream_index,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            und_default_language=und_default_language,
+            accept=accept,
+        )
+        if matched is not None:
+            return matched
     fallback = None
     for index, track in enumerate(tracks):
         if not accept(track_codec(track)):

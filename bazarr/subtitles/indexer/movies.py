@@ -27,7 +27,7 @@ from subtitles.tools.subsync_engines import SyncOutputOwnerIndex, subtitle_write
 from utilities.path_mappings import path_mappings
 from utilities.video_analyzer import embedded_subs_reader
 from app.event_handler import event_stream
-from subtitles.indexer.entries import embedded_entry, entry_codec
+from subtitles.indexer.entries import embedded_entry, entry_codec, entry_stream_index
 from subtitles.indexer.utils import (
     add_sync_engine_outputs,
     add_combined_outputs,
@@ -48,7 +48,7 @@ from radarr.history import history_log_movie
 from app.jobs_queue import jobs_queue
 from subtitles.adaptive_searching import is_search_given_up
 from subtitles.mismatch import prune_mismatches_for_media
-from subtitles.embedded_hidden import hidden_languages
+from subtitles.embedded_hidden import hidden_languages, is_track_hidden
 from arr_instances.resolution import scoped
 
 gc.enable()
@@ -134,7 +134,11 @@ def store_subtitles_movie(
                 # Tracks the user hid on this movie are skipped, so they neither
                 # list nor satisfy their language, which makes it wanted again.
                 hidden = hidden_languages(
-                    database, "movie", [item.id], owner_instance_id
+                    database,
+                    "movie",
+                    [item.id],
+                    owner_instance_id,
+                    include_streams=True,
                 )
                 previous_embedded = embedded_codecs_by_language(item.subtitles)
                 try:
@@ -154,6 +158,9 @@ def store_subtitles_movie(
                         ) = subtitle_track[:4]
                         subtitle_title = (
                             subtitle_track[4] if len(subtitle_track) > 4 else None
+                        )
+                        subtitle_stream_index = getattr(
+                            subtitle_track, "stream_index", None
                         )
                         try:
                             # A track whose format the parser cannot name has no
@@ -225,7 +232,7 @@ def store_subtitles_movie(
                                     forced=subtitle_forced,
                                     hi=subtitle_hi,
                                 )
-                                if lang in hidden:
+                                if is_track_hidden(hidden, lang, subtitle_stream_index):
                                     logging.debug(
                                         "BAZARR skipping hidden embedded subtitles: %s",
                                         lang,
@@ -238,7 +245,12 @@ def store_subtitles_movie(
                                     f"BAZARR embedded subtitles detected: {lang}"  # noqa: G004
                                 )
                                 actual_subtitles.append(
-                                    embedded_entry(lang, subtitle_codec, subtitle_title)
+                                    embedded_entry(
+                                        lang,
+                                        subtitle_codec,
+                                        subtitle_title,
+                                        stream_index=subtitle_stream_index,
+                                    )
                                 )
                                 embedded_languages.append(lang)
                         except Exception as error:
@@ -266,7 +278,9 @@ def store_subtitles_movie(
                             uncounted_embedded,
                             entry[0],
                             entry_codec(entry),
-                            hidden=entry[0] in hidden,
+                            hidden=is_track_hidden(
+                                hidden, entry[0], entry_stream_index(entry)
+                            ),
                         )
                 # Before the new listing is stored, so a pass that fails here
                 # still finds the track in the old one and tries again. What the

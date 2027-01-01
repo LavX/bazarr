@@ -86,7 +86,7 @@ const HiddenTracks: FunctionComponent<Props> = ({
             const label = embeddedTrackLabel(track);
             return (
               <Group
-                key={`${track.media_id}:${track.language}`}
+                key={`${track.media_id}:${track.language}:${track.stream_index ?? "any"}`}
                 justify="space-between"
                 wrap="nowrap"
                 gap="sm"
@@ -118,6 +118,9 @@ const HiddenTracks: FunctionComponent<Props> = ({
                       media_type: track.media_type,
                       media_id: track.media_id,
                       arr_instance_id: track.arr_instance_id,
+                      ...(track.stream_index != null
+                        ? { stream_index: track.stream_index }
+                        : {}),
                       /* eslint-enable camelcase */
                       language: track.code2,
                       hi: toPython(track.hi),

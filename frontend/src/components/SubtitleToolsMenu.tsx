@@ -102,9 +102,10 @@ export interface ToolGroup {
   tools: ToolOptions[];
 }
 
-/** An embedded (in-container) track, and the codec its row shows. */
+/** An embedded (in-container) track, its codec and optional 0-based stream index. */
 export interface EmbeddedTrack {
   codec?: string | null;
+  stream_index?: number | null;
 }
 
 /**
@@ -318,17 +319,27 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   const { mutate } = useSubtitleAction();
   const extract = useEmbeddedTrackExtract();
   const ocr = useEmbeddedTrackOcr();
-  // An embedded row's codec travels with every action on it: two text tracks
-  // of one language with different codecs are two rows, and the backend picks
-  // the track by it.
+  // An embedded row's codec and stream index travel with every action on it:
+  // two tracks of one language stay distinct and the backend picks the exact stream.
   const rowCodec =
     missingLanguage || !embeddedTrack ? undefined : embeddedTrack.codec;
+  const rowStreamIndex =
+    missingLanguage || !embeddedTrack ? undefined : embeddedTrack.stream_index;
   const actionSelections = useMemo(
     () =>
-      rowCodec
-        ? selections.map((s) => ({ ...s, codec: rowCodec }))
+      rowCodec != null || rowStreamIndex != null
+        ? selections.map((s) => ({
+            ...s,
+            ...(rowCodec ? { codec: rowCodec } : {}),
+            ...(rowStreamIndex != null
+              ? {
+                  // eslint-disable-next-line camelcase
+                  stream_index: rowStreamIndex,
+                }
+              : {}),
+          }))
         : selections,
-    [rowCodec, selections],
+    [rowCodec, rowStreamIndex, selections],
   );
 
   const process = useCallback(
@@ -346,6 +357,8 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
           // eslint-disable-next-line camelcase
           arr_instance_id: s.arr_instance_id,
           codec: s.codec,
+          // eslint-disable-next-line camelcase
+          stream_index: s.stream_index,
         };
         mutate({ action, form: s.type === "source" ? s : form });
       });
@@ -649,6 +662,8 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
                 ocr.mutate({
                   ...selections[0],
                   codec: embeddedTrack?.codec ?? undefined,
+                  // eslint-disable-next-line camelcase
+                  stream_index: embeddedTrack?.stream_index ?? undefined,
                 });
               }}
             >

@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 # the unique index is what makes hiding idempotent, and NULL never equals NULL.
 # 0 is not a real instance id, they are assigned from 1.
 UNOWNED = 0
+# Stored where a hide covers every stream of a language key (legacy hides or
+# callers that do not pass a stream index). Real stream indices start at 0.
+ANY_STREAM = -1
 MEDIA_TYPES = ("movie", "episode", "sports", "source")
 
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
@@ -39,6 +42,36 @@ _LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
 
 def owner_key(arr_instance_id):
     return UNOWNED if arr_instance_id is None else int(arr_instance_id)
+
+
+def stream_key(stream_index):
+    """The stored stream_index column value: ANY_STREAM (-1) when unspecified."""
+    if stream_index is None or isinstance(stream_index, bool):
+        return ANY_STREAM
+    index = int(stream_index)
+    if index < 0:
+        raise ValueError(f"stream_index must be >= 0: {stream_index}")
+    return index
+
+
+def is_track_hidden(hidden, language, stream_index=None):
+    """Whether ``(language, stream_index)`` is covered by ``hidden``.
+
+    ``hidden`` may be a set of language strings (legacy) or a set of
+    ``(language, stream_index)`` tuples from ``hidden_languages(..., include_streams=True)``.
+    A record with ``ANY_STREAM`` (-1) hides every stream of that language key.
+    """
+    if not hidden:
+        return False
+    if language in hidden or (language, ANY_STREAM) in hidden:
+        return True
+    if (
+        stream_index is not None
+        and not isinstance(stream_index, bool)
+        and (language, int(stream_index)) in hidden
+    ):
+        return True
+    return False
 
 
 def applicable_owners(arr_instance_id):
@@ -65,9 +98,11 @@ def language_key(code2, hi=False, forced=False):
     return normalize_subtitle_language_variant(code2, forced=bool(forced), hi=bool(hi))
 
 
-def hidden_languages(session, media_type, media_ids, arr_instance_id):
-    """Language keys hidden on any of ``media_ids`` for this owner (see
-    ``applicable_owners``).
+def hidden_languages(
+    session, media_type, media_ids, arr_instance_id, *, include_streams=False
+):
+    """Language keys (or ``(language, stream_index)`` tuples when ``include_streams=True``)
+    hidden on any of ``media_ids`` for this owner (see ``applicable_owners``).
 
     Several episode rows can share one file and the indexer writes one listing
     to all of them, so the caller passes every row sharing the file and a track
@@ -80,19 +115,34 @@ def hidden_languages(session, media_type, media_ids, arr_instance_id):
     try:
         found = set()
         for chunk in in_chunks(ids):
-            found.update(
-                session.execute(
-                    select(TableEmbeddedTrackHidden.language).where(
+            if include_streams:
+                rows = session.execute(
+                    select(
+                        TableEmbeddedTrackHidden.language,
+                        TableEmbeddedTrackHidden.stream_index,
+                    ).where(
                         TableEmbeddedTrackHidden.media_type == media_type,
                         TableEmbeddedTrackHidden.media_id.in_(chunk),
                         TableEmbeddedTrackHidden.arr_instance_id.in_(
                             applicable_owners(arr_instance_id)
                         ),
                     )
+                ).all()
+                found.update((row[0], row[1]) for row in rows)
+            else:
+                found.update(
+                    session.execute(
+                        select(TableEmbeddedTrackHidden.language).where(
+                            TableEmbeddedTrackHidden.media_type == media_type,
+                            TableEmbeddedTrackHidden.media_id.in_(chunk),
+                            TableEmbeddedTrackHidden.arr_instance_id.in_(
+                                applicable_owners(arr_instance_id)
+                            ),
+                        )
+                    )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
         return found
     except Exception:
         logger.exception(
@@ -112,7 +162,15 @@ def _insert_ignoring_duplicates(session):
     return insert(TableEmbeddedTrackHidden)
 
 
-def hide_track(session, media_type, media_id, arr_instance_id, language, codec=None):
+def hide_track(
+    session,
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    codec=None,
+    stream_index=None,
+):
     """Record the track as hidden. True when this call recorded it, False when
     it was already hidden."""
     if media_type not in MEDIA_TYPES:
@@ -124,6 +182,7 @@ def hide_track(session, media_type, media_id, arr_instance_id, language, codec=N
             media_id=int(media_id),
             arr_instance_id=owner_key(arr_instance_id),
             language=language,
+            stream_index=stream_key(stream_index),
             codec=codec,
             hidden_at=datetime.now(),
         )
@@ -141,26 +200,33 @@ def hide_track(session, media_type, media_id, arr_instance_id, language, codec=N
     return bool(session.execute(statement).rowcount)
 
 
-def unhide_track(session, media_type, media_ids, arr_instance_id, language):
+def unhide_track(
+    session, media_type, media_ids, arr_instance_id, language, stream_index=None
+):
     """Forget the record on every row in ``media_ids``, under this owner or
-    the sentinel (see ``applicable_owners``). Returns how many went."""
+    the sentinel (see ``applicable_owners``). Returns how many went.
+
+    When ``stream_index`` is given, removes only the matching stream record
+    (leaving other streams of the same language hidden). When ``None``,
+    removes every hide for that language.
+    """
     removed = 0
     for chunk in in_chunks(
         [media_id for media_id in media_ids if media_id is not None]
     ):
-        removed += (
-            session.execute(
-                delete(TableEmbeddedTrackHidden).where(
-                    TableEmbeddedTrackHidden.media_type == media_type,
-                    TableEmbeddedTrackHidden.media_id.in_(chunk),
-                    TableEmbeddedTrackHidden.arr_instance_id.in_(
-                        applicable_owners(arr_instance_id)
-                    ),
-                    TableEmbeddedTrackHidden.language == language,
-                )
-            ).rowcount
-            or 0
+        stmt = delete(TableEmbeddedTrackHidden).where(
+            TableEmbeddedTrackHidden.media_type == media_type,
+            TableEmbeddedTrackHidden.media_id.in_(chunk),
+            TableEmbeddedTrackHidden.arr_instance_id.in_(
+                applicable_owners(arr_instance_id)
+            ),
+            TableEmbeddedTrackHidden.language == language,
         )
+        if stream_index is not None:
+            stmt = stmt.where(
+                TableEmbeddedTrackHidden.stream_index == stream_key(stream_index)
+            )
+        removed += session.execute(stmt).rowcount or 0
     return removed
 
 

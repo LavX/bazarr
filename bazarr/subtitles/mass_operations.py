@@ -36,7 +36,7 @@ from sportarr.workflows import upgrade_sports_subtitles
 from utilities.path_mappings import path_mappings
 from sqlalchemy import or_
 from subtitles.job_errors import describe_failures
-from subtitles.indexer.entries import entry_codec
+from subtitles.indexer.entries import entry_codec, entry_stream_index
 
 logger = logging.getLogger(__name__)
 
@@ -155,20 +155,28 @@ def _extract_sources(subtitles_raw):
     Read from the stored listing, which never holds a track the user hid, so a
     hidden track is never extracted. A track whose language key already has a
     subtitle file is left alone: the language is covered, and an extraction
-    would find its name taken. Returns ``([(language key, codec)], skipped)``.
+    would find its name taken. Returns ``([(language key, codec, stream_index)], skipped)``.
     """
-    entries = _parse_subtitles_column(
-        subtitles_raw, include_embedded=True, with_codec=True
-    )
-    files = {_subtitle_variant_key(lang) for lang, path, _codec in entries if path}
+    if not subtitles_raw:
+        return [], 0
+    try:
+        parsed = ast.literal_eval(subtitles_raw)
+    except (ValueError, SyntaxError):
+        return [], 0
+    files = {
+        _subtitle_variant_key(entry[0])
+        for entry in parsed
+        if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[1]
+    }
     sources, skipped = [], 0
-    for lang, path, codec in entries:
-        if path:
+    for entry in parsed:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2 or entry[1]:
             continue
+        lang = entry[0]
         if _subtitle_variant_key(lang) in files:
             skipped += 1
             continue
-        sources.append((lang, codec))
+        sources.append((lang, entry_codec(entry), entry_stream_index(entry)))
     return sources, skipped
 
 
@@ -176,7 +184,7 @@ def _extract_items(subtitles_raw, video_path, ids):
     """Mass extract items for one media row; ``ids`` are the item's id fields."""
     sources, skipped = _extract_sources(subtitles_raw)
     items = []
-    for lang, codec in sources:
+    for lang, codec, stream_index in sources:
         base, hi, forced = _subtitle_variant_key(lang)
         items.append(
             {
@@ -187,6 +195,7 @@ def _extract_items(subtitles_raw, video_path, ids):
                 "hi": hi,
                 "forced": forced,
                 "codec": codec,
+                "stream_index": stream_index,
                 "sonarr_series_id": None,
                 "sonarr_episode_id": None,
                 "radarr_id": None,
@@ -1583,6 +1592,11 @@ def _process_subtitle_item(
 
         media_type, media_id = _embedded_item_media(item)
         try:
+            stream_kw = (
+                {"stream_index": item["stream_index"]}
+                if item.get("stream_index") is not None
+                else {}
+            )
             materialise_embedded_track(
                 media_type,
                 media_id,
@@ -1591,6 +1605,7 @@ def _process_subtitle_item(
                 hi=item["hi"],
                 forced=item["forced"],
                 codec=item.get("codec"),
+                **stream_kw,
             )
         except SubtitleFileExists:
             # Written since the batch was collected: the language is covered.

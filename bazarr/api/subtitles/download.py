@@ -35,6 +35,7 @@ from .content import (
     _request_arr_instance_id,
     _request_codec,
     _request_source,
+    _request_stream_index,
     resolve_subtitle_path,
 )
 from ..utils import authenticate
@@ -467,7 +468,12 @@ def _ambiguous_media_error(media_type, media_id, arr_instance_id):
 
 
 def _embedded_track_download(
-    media_type, media_id, language_code, arr_instance_id, codec=None
+    media_type,
+    media_id,
+    language_code,
+    arr_instance_id,
+    codec=None,
+    stream_index=None,
 ):
     """(cache path, download name) for ``?source=embedded``, or an error tuple.
 
@@ -478,7 +484,12 @@ def _embedded_track_download(
     from .embedded_source import EmbeddedText, read_embedded_track
 
     track = read_embedded_track(
-        media_type, media_id, language_code, arr_instance_id, codec=codec
+        media_type,
+        media_id,
+        language_code,
+        arr_instance_id,
+        codec=codec,
+        stream_index=stream_index,
     )
     if not isinstance(track, EmbeddedText):
         return track
@@ -495,7 +506,12 @@ def _send_single_subtitle(media_type, media_id, language_code):
         return ambiguous
     if source == EMBEDDED_SOURCE:
         found = _embedded_track_download(
-            media_type, media_id, language_code, arr_instance_id, codec=_request_codec()
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id,
+            codec=_request_codec(),
+            stream_index=_request_stream_index(),
         )
         if isinstance(found[1], int):
             return found

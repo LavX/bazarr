@@ -80,6 +80,10 @@ interface Subtitle {
   /** Embedded tracks only: the track's own title, such as "English SDH" or
    *  "Signs and Songs", when the file names it. */
   title?: string | null;
+  /** Embedded tracks only: 0-based subtitle stream index within the container
+   *  (matching ffmpeg's 0:s:N). Null or omitted for older listings before
+   *  re-indexing. */
+  stream_index?: number | null;
 }
 
 interface AudioTrack {
