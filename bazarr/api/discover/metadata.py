@@ -1,12 +1,20 @@
-from flask import request
+from flask import g, request
 from flask_restx import Namespace, Resource
 
+from app.authz import is_allowed
 from discover import metadata
 from ..utils import authenticate
 
 api_ns_discover_metadata = Namespace(
     "Discover metadata", description="Global movie and show metadata"
 )
+
+
+def _can_read_library() -> bool:
+    principal = getattr(g, "principal", None)
+    if principal is None:
+        return False
+    return is_allowed(principal.permissions, {"library.read"})
 
 
 @api_ns_discover_metadata.route("discover/metadata/status")
@@ -58,11 +66,13 @@ class MetadataSearch(Resource):
         ):
             return {"message": "Enter a movie title."}, 400
         try:
+            include_local = _can_read_library()
             if request.args.get("source") == "all":
                 return metadata.candidates(
                     request.args.get("q"),
                     request.args.get("type", "movie"),
-                    request.args.get("local_q"),
+                    request.args.get("local_q") if include_local else None,
+                    include_local=include_local,
                 )
             loader = (
                 metadata.search_shows
@@ -79,6 +89,7 @@ class MetadataDetails(Resource):
     @authenticate
     def get(self, movie_id):
         try:
+            include_local = _can_read_library()
             if request.args:
                 if (
                     set(request.args) != {"source"}
@@ -86,7 +97,10 @@ class MetadataDetails(Resource):
                 ):
                     raise ValueError("Invalid metadata source.")
                 return metadata.title_details(
-                    movie_id, "movie", request.args.get("source")
+                    movie_id,
+                    "movie",
+                    str(request.args.get("source") or ""),
+                    include_local=include_local,
                 )
             return metadata.movie_details(movie_id)
         except ValueError as error:
@@ -98,6 +112,7 @@ class ShowDetails(Resource):
     @authenticate
     def get(self, show_id):
         try:
+            include_local = _can_read_library()
             if request.args:
                 if (
                     set(request.args) != {"source"}
@@ -105,7 +120,10 @@ class ShowDetails(Resource):
                 ):
                     raise ValueError("Invalid metadata source.")
                 return metadata.title_details(
-                    show_id, "show", request.args.get("source")
+                    show_id,
+                    "show",
+                    str(request.args.get("source") or ""),
+                    include_local=include_local,
                 )
             return metadata.show_details(show_id)
         except ValueError as error:

@@ -5,11 +5,11 @@ import hmac
 import logging
 import secrets
 
-from flask import request, send_file
+from flask import g, request, send_file
 from flask_restx import Namespace, Resource
 from werkzeug.exceptions import Unauthorized
 
-from app.config import settings
+from app.auth import store as auth_store
 from discover.download import (
     ExpiredResultError,
     ResultAuthority,
@@ -20,7 +20,7 @@ from discover.download import (
     preview_result,
 )
 from ..queued_job import queued_job_model, queued_job_response
-from ..utils import _safe_apikey_compare, authenticate
+from ..utils import authenticate
 
 api_ns_discover_download = Namespace(
     "Discover", description="Exact subtitle attachments and preview"
@@ -62,18 +62,28 @@ def _scope(api_key):
 
 
 def _authority():
-    expected = settings.auth.apikey
-    # Preserve the existing valid-header, valid-query, valid-form fallback.
-    presented = (
-        request.headers.get("X-API-KEY"),
-        request.args.get("apikey"),
-        request.form.get("apikey"),
-    )
-    if not any(_safe_apikey_compare(value, expected) for value in presented):
+    principal = getattr(g, "principal", None)
+    if principal is None:
         raise UnauthorizedResultError("Authentication changed")
-    captured = _scope(expected)
+    user_id = int(principal.user_id)
+    captured_epoch = int(principal.auth_epoch)
+    captured = _scope(f"{user_id}:{captured_epoch}")
+
+    def _is_current() -> bool:
+        if user_id > 0:
+            live = auth_store.resolve_user_id(user_id, via=principal.via)
+        else:
+            live = auth_store.bootstrap_principal(via=principal.via)
+        if live is None:
+            return False
+        return hmac.compare_digest(
+            captured, _scope(f"{int(live.user_id)}:{int(live.auth_epoch)}")
+        )
+
     authority = ResultAuthority(
-        captured, lambda: hmac.compare_digest(captured, _scope(settings.auth.apikey))
+        captured,
+        _is_current,
+        owner_id=user_id if user_id > 0 else None,
     )
     if not authority.is_current():
         raise UnauthorizedResultError("Authentication changed")

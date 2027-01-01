@@ -666,8 +666,14 @@ def test_distinct_handles_contexts_and_providers_never_share_bytes(
         .startswith("Hello")
     )
     # Even the identical mutable provider candidate under a different full context is separate.
+    from app.auth import store as auth_store
+
+    bootstrap = auth_store.bootstrap_principal()
+    owner_id = bootstrap.user_id if bootstrap is not None else None
     context = {**fixtures.CONTEXT, "episode": 2}
-    handle, _ = mint_result(choices[0][0], context, "another-context", 60)
+    handle, _ = mint_result(
+        choices[0][0], context, "another-context", 60, owner_id=owner_id
+    )
     third = {"id": handle, "search_id": "another-context"}
     assert preview(authenticated_client, third).status_code == 200
     assert choices[1] == ["full", "full"]
@@ -729,17 +735,19 @@ def test_rotation_while_capturing_validated_transport_never_adopts_new_key(
 
     route = importlib.import_module("api.discover.download")
     row = post(authenticated_client, fixtures.CONTEXT).json["results"][0]
-    compare = route._safe_apikey_compare
+    original_scope = route._scope
+    rotated = {"done": False}
 
-    def rotate(provided, expected):
-        result = compare(provided, expected)
-        if result:
+    def rotate_during_capture(value):
+        result = original_scope(value)
+        if not rotated["done"]:
+            rotated["done"] = True
             from auth_test_helpers import rotate_bootstrap_admin_key
 
             rotate_bootstrap_admin_key(monkeypatch, "capture-rotation-fixture")
         return result
 
-    monkeypatch.setattr(route, "_safe_apikey_compare", rotate)
+    monkeypatch.setattr(route, "_scope", rotate_during_capture)
     assert preview(authenticated_client, row).status_code == 401
     assert choices[1] == []
 

@@ -1,6 +1,7 @@
-from flask import request
+from flask import g, request
 from flask_restx import Namespace, Resource
 
+from app.authz import is_allowed
 from discover.library import CopyUnavailable
 from discover.search import queue_search, validate_context
 from ..queued_job import queued_job_model, queued_job_response
@@ -32,8 +33,21 @@ class DiscoverSearch(Resource):
         The context is validated here, so a bad request answers at once. The search itself runs as a job
         that publishes the providers heard from and the rows built so far while it works, and the whole
         snapshot at the end: read it from system/jobs/result."""
+        principal = getattr(g, "principal", None)
+        allow_local = principal is not None and is_allowed(
+            principal.permissions, {"library.read"}
+        )
+        owner_id = (
+            principal.user_id
+            if principal is not None and principal.user_id > 0
+            else None
+        )
         try:
-            prepared = validate_context(request.get_json(silent=True))
+            prepared = validate_context(
+                request.get_json(silent=True),
+                allow_local=allow_local,
+                owner_id=owner_id,
+            )
         except CopyUnavailable as error:
             # Recoverable by an explicit new choice, never by substitution.
             return {

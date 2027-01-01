@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime
 from threading import Lock
 from typing import Any
@@ -29,6 +30,7 @@ _LAST_USED_MIN_INTERVAL = 60.0
 
 _cache_lock = Lock()
 _cache: dict[str, tuple[float, Principal | None]] = {}
+_id_cache: dict[int, tuple[float, Principal | None]] = {}
 _basic_cache: dict[str, tuple[float, Principal]] = {}
 
 _last_used_lock = Lock()
@@ -64,9 +66,10 @@ def _row_to_principal(user_row, role_row, *, via: str) -> Principal:
 
 
 def invalidate_cache() -> None:
-    """Drop all cached API-key and Basic credential resolutions."""
+    """Drop all cached API-key, user-id, and Basic credential resolutions."""
     with _cache_lock:
         _cache.clear()
+        _id_cache.clear()
         _basic_cache.clear()
     try:
         from utilities.helper import clear_verified_credentials_cache
@@ -141,13 +144,31 @@ def resolve_api_key(key: str | None) -> Principal | None:
 
 def resolve_user_id(user_id: int, *, via: str = "session") -> Principal | None:
     """Resolve a user id to an enabled user's Principal, or None."""
-    pair = _query_user_with_role_by_id(user_id)
-    if pair is None:
-        return None
-    user_row, role_row = pair
-    if int(user_row.enabled) != 1:
-        return None
-    return _row_to_principal(user_row, role_row, via=via)
+    uid = int(user_id)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _id_cache.get(uid)
+        if hit is not None and hit[0] > now:
+            cached = hit[1]
+            return None if cached is None else replace(cached, via=via)
+
+    pair = _query_user_with_role_by_id(uid)
+    principal: Principal | None = None
+    if pair is not None:
+        user_row, role_row = pair
+        if int(user_row.enabled) == 1:
+            principal = _row_to_principal(user_row, role_row, via=via)
+
+    with _cache_lock:
+        if len(_id_cache) >= _MAX_CACHE_ENTRIES:
+            expired = [k for k, (exp, _) in _id_cache.items() if exp <= now]
+            for k in expired:
+                del _id_cache[k]
+            if len(_id_cache) >= _MAX_CACHE_ENTRIES:
+                _id_cache.clear()
+        _id_cache[uid] = (now + _CACHE_TTL, principal)
+
+    return principal
 
 
 def bootstrap_principal(*, via: str = "implicit") -> Principal | None:

@@ -136,6 +136,8 @@ class SearchRequest:
     copy: dict | None = field(default=None, repr=False)
     # Retain the catalog identity before the local association adds an IMDb.
     linked_show: dict | None = field(default=None, repr=False)
+    # User id that owns the minted result handles for this search.
+    owner_id: int | None = None
 
 
 class SearchAdmissionExpired(ValueError):
@@ -185,9 +187,13 @@ def _language(code):
         return Language.fromalpha3b(code)
 
 
-def validate_context(payload) -> SearchRequest:
+def validate_context(
+    payload, *, allow_local: bool = True, owner_id: int | None = None
+) -> SearchRequest:
     if not isinstance(payload, dict):
         raise ValueError("A search context is required.")
+    if not allow_local and payload.get("copy_id") is not None:
+        raise ValueError("Library copies are not permitted for this account.")
     mode = payload.get("mode", "title")
     if mode not in ("title", "release"):
         raise ValueError(
@@ -268,6 +274,7 @@ def validate_context(payload) -> SearchRequest:
                 "matching_mode": "release",
             },
             refresh,
+            owner_id=owner_id,
         )
     context = {
         "media_type": media_type,
@@ -304,14 +311,16 @@ def validate_context(payload) -> SearchRequest:
     linked_show = linked_groups = None
     if media_type == "episode":
         metadata_valid_until, linked_show, linked_groups = _reconcile_episode(
-            payload, context
+            payload, context, allow_local=allow_local
         )
     elif any(
         key in payload for key in ("episode_identity", "manual_confirmed", "show_id")
     ):
         raise ValueError("Movie searches cannot contain episode identity.")
     facts = _reconcile_copy(payload, context, linked_groups)
-    return SearchRequest(context, refresh, metadata_valid_until, facts, linked_show)
+    return SearchRequest(
+        context, refresh, metadata_valid_until, facts, linked_show, owner_id=owner_id
+    )
 
 
 def _reconcile_copy(payload, context, linked_groups):
@@ -357,7 +366,7 @@ def _reconcile_copy(payload, context, linked_groups):
     return facts
 
 
-def _reconcile_episode(payload, context):
+def _reconcile_episode(payload, context, *, allow_local: bool = True):
     from . import metadata
 
     manual = payload.get("manual_confirmed", False)
@@ -439,7 +448,8 @@ def _reconcile_episode(payload, context):
             raise ValueError(show_error)
         if context["imdb_id"] != show["imdb_id"]:
             if (
-                not manual
+                not allow_local
+                or not manual
                 or show["imdb_id"] is not None
                 or context.get("tmdb_id") != show_id
             ):
@@ -716,13 +726,22 @@ def _source_archive_context(context, facts):
 
 
 def _result(
-    sub, video, context, search_id, checked_at, ttl, parsed=None, archive_context=None
+    sub,
+    video,
+    context,
+    search_id,
+    checked_at,
+    ttl,
+    parsed=None,
+    archive_context=None,
+    *,
+    owner_id: int | None = None,
 ):
     stored = sub
     if archive_context and hasattr(sub, "_requested_archive_context"):
         stored = copy.copy(sub)
         stored._requested_archive_context = archive_context
-    result_id, expires = mint_result(stored, context, search_id, ttl)
+    result_id, expires = mint_result(stored, context, search_id, ttl, owner_id=owner_id)
     language = sub.language
     matches = None
     if context.get("mode") != "release":
@@ -811,12 +830,15 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
             requested_languages=[context["language"]],
         )
     )
+    owner_id = request.owner_id
     key += (
         ":"
         + hashlib.sha256(
             json.dumps(context, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
     )
+    if owner_id is not None:
+        key += f":u{owner_id}"
     previous = cache.compat_region.get(key, ignore_expiration=True)
     # Provider eligibility changes, including catalog removal and throttling,
     # must not reuse a cached claim of complete coverage.
@@ -828,7 +850,8 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
     if previous_exists and previous.get("_eligibility") != eligibility:
         refresh = True
     if previous_exists and any(
-        resolve_result(row["id"]) is None for row in previous["results"]
+        resolve_result(row["id"], owner_id=owner_id) is None
+        for row in previous["results"]
     ):
         refresh = True
     ttl = max(
@@ -970,6 +993,7 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
                     live_ttl,
                     parsed,
                     archive_context,
+                    owner_id=owner_id,
                 )
                 built[id(sub)] = (sub, row)
                 live_rows.append(row)
@@ -1040,7 +1064,7 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
             # before anyone is served them.
             existing = built.get(id(sub))
             renewed = (
-                renew_result(existing[1]["id"], ttl, shorten=True)
+                renew_result(existing[1]["id"], ttl, shorten=True, owner_id=owner_id)
                 if existing is not None and existing[0] is sub
                 else None
             )
@@ -1056,6 +1080,7 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
                     ttl,
                     parsed,
                     archive_context,
+                    owner_id=owner_id,
                 )
             )
         # Failed refreshes retain usable rows only for providers that failed.
@@ -1068,7 +1093,7 @@ def search(request: SearchRequest, on_progress=None, *, observed: bool = True) -
                 if row["provider"] in outcomes and outcomes[row["provider"]][
                     "status"
                 ] not in _COMPLETE | {"skipped"}:
-                    renewed = renew_result(row["id"], ttl)
+                    renewed = renew_result(row["id"], ttl, owner_id=owner_id)
                     if renewed is not None:
                         rows.append({**row, "stale": True, "expires_at": _iso(renewed)})
         completed = sum(item["status"] in _COMPLETE for item in outcomes.values())
