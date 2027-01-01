@@ -102,10 +102,6 @@ export function useUiSettings() {
         ...(sessionUi?.subsync ?? {}),
         ...(adminData.subsync ?? {}),
       },
-      translator: {
-        ...(sessionUi?.translator ?? {}),
-        ...(adminData.translator ?? {}),
-      },
     };
   }, [sessionUi, adminData]);
 

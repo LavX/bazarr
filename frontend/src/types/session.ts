@@ -24,21 +24,6 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
     "Full access to settings, users, roles, backups, logs, system status, integrations, hubs and service controls. Includes all other permissions.",
 };
 
-export const PERMISSION_IMPLIES: Record<Permission, readonly Permission[]> = {
-  "discover.search": [],
-  "library.read": [],
-  "subtitles.write": ["library.read"],
-  "subtitles.translate": ["subtitles.write", "library.read"],
-  "library.manage": ["subtitles.write", "library.read"],
-  admin: [
-    "discover.search",
-    "library.read",
-    "subtitles.write",
-    "subtitles.translate",
-    "library.manage",
-  ],
-};
-
 export interface UiSettingsGeneral {
   instance_name?: string;
   base_url?: string;
@@ -77,18 +62,11 @@ export interface UiSettingsSubsync {
   output_mode?: string;
 }
 
-export interface UiSettingsTranslator {
-  translator_type?: string;
-  gemini_model?: string;
-  openrouter_model?: string;
-}
-
 export interface UiSettings {
   general?: UiSettingsGeneral;
   discover?: UiSettingsDiscover;
   languages?: UiSettingsLanguages;
   subsync?: UiSettingsSubsync;
-  translator?: UiSettingsTranslator;
 }
 
 export interface SessionUser {
@@ -119,13 +97,6 @@ export interface SessionInfo {
   version: string;
   instance_name: string;
 }
-
-export interface UnauthenticatedSessionInfo {
-  authenticated: false;
-  authType: "form" | "basic" | null;
-}
-
-export type InjectedSession = SessionInfo | UnauthenticatedSessionInfo;
 
 export function isAuthenticatedSession(value: unknown): value is SessionInfo {
   if (typeof value !== "object" || value === null) return false;

@@ -52,9 +52,6 @@ export function buildSessionFixture(
       subsync: {
         ...(overrides.ui?.subsync ?? {}),
       },
-      translator: {
-        ...(overrides.ui?.translator ?? {}),
-      },
     },
     version: overrides.version ?? "2.9.0",
     instance_name: overrides.instance_name ?? "Bazarr+",
