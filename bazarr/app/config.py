@@ -628,6 +628,36 @@ validators = [
     Validator("general.subfolder", must_exist=True, default="current", is_type_of=str),
     Validator("general.subfolder_custom", must_exist=True, default="", is_type_of=str),
     Validator(
+        "general.subtitle_trash_enabled",
+        must_exist=True,
+        default=True,
+        is_type_of=bool,
+    ),
+    Validator(
+        "general.subtitle_trash_dir",
+        must_exist=True,
+        default="",
+        is_type_of=str,
+    ),
+    Validator(
+        "general.subtitle_trash_retention_days",
+        must_exist=True,
+        default=30,
+        is_type_of=int,
+        gte=1,
+        lte=365,
+        condition=is_not_bool,
+    ),
+    Validator(
+        "general.subtitle_trash_max_size_mb",
+        must_exist=True,
+        default=256,
+        is_type_of=int,
+        gte=10,
+        lte=10240,
+        condition=is_not_bool,
+    ),
+    Validator(
         "general.use_whisper_fallback", must_exist=True, default=False, is_type_of=bool
     ),
     Validator(
@@ -2351,6 +2381,7 @@ str_keys = [
     "password",
     "f_password",
     "hashed_password",
+    "subtitle_trash_dir",
 ]
 
 # Increase Sonarr and Radarr sync interval since we now use SignalR feed to update in real time

@@ -66,13 +66,16 @@ api_ns_system_settings = Namespace(
 # leaked key that could switch login off would switch the gate off with it.
 # The trusted proxy decides whose forwarded address the login throttle counts,
 # so a key holder who could change it could pick the address that is counted.
-# Disabling the Provider Hub sandbox lowers worker isolation live, and enabling
-# wildcard CORS opens the API to cross-origin callers after restart.
+# Disabling the Provider Hub sandbox lowers worker isolation live, enabling
+# wildcard CORS opens the API to cross-origin callers after restart, and
+# retargeting the subtitle Trash directory directs chmod/mkdir/purge operations
+# at a host path.
 GATED_SETTINGS_KEYS = frozenset(
     {
         "settings-general-postprocessing_cmd",
         "settings-general-use_postprocessing",
         "settings-subsync-lapse_path",
+        "settings-general-subtitle_trash_dir",
         "settings-auth-type",
         "settings-auth-username",
         "settings-auth-password",

@@ -124,6 +124,16 @@ def _process_due_translation_retries():
         logging.exception("BAZARR failed to process due translation retries")
 
 
+def _purge_subtitle_trash():
+    """Purge expired or over-cap subtitle sidecars from Trash."""
+    try:
+        from subtitles.tools.trash import purge_trashed_subtitles
+
+        purge_trashed_subtitles(mode="expired")
+    except Exception:
+        logging.exception("BAZARR failed to purge subtitle trash")
+
+
 class Scheduler:
     def __init__(self):
         self.__running_tasks = []
@@ -170,6 +180,7 @@ class Scheduler:
         self.__cache_cleanup_task()
         self.__provider_hub_worker_reaper_task()
         self.__translation_retry_pump_task()
+        self.__subtitle_trash_purge_task()
         self.__compat_usage_prune_task()
         self.__check_health_task()
         self.update_configurable_tasks()
@@ -447,6 +458,18 @@ class Scheduler:
             misfire_grace_time=60,
             id="translation_due_retries",
             name="Translation Due Retries and Cleanup",
+        )
+
+    def __subtitle_trash_purge_task(self):
+        self.aps_scheduler.add_job(
+            _purge_subtitle_trash,
+            "interval",
+            hours=24,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+            id="subtitle_trash_purge",
+            name="Subtitle Trash Retention Purge",
         )
 
     def __cache_cleanup_task(self):

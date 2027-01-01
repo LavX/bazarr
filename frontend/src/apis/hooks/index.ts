@@ -12,6 +12,7 @@ export * from "./providerHub";
 export * from "./series";
 export * from "./status";
 export * from "./subtitles";
+export * from "./subtitleTrash";
 export * from "./system";
 export * from "./discover";
 export * from "./mediaServers";

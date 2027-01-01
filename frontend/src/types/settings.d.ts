@@ -97,6 +97,10 @@ declare namespace Settings {
     single_language: boolean;
     subfolder: string;
     subfolder_custom?: string;
+    subtitle_trash_enabled?: boolean;
+    subtitle_trash_dir?: string;
+    subtitle_trash_retention_days?: number;
+    subtitle_trash_max_size_mb?: number;
     subzero_mods?: string[];
     subzero_mods_keep_lyrics?: boolean;
     subzero_color_selection?: string;

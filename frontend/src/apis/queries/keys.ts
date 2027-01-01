@@ -9,6 +9,7 @@ export enum QueryKeys {
   System = "system",
   Settings = "settings",
   Subtitles = "subtitles",
+  SubtitleTrash = "subtitle-trash",
   Contents = "contents",
   EmbeddedHidden = "embedded-hidden",
   Providers = "providers",

@@ -67,6 +67,7 @@ const GATED_SETTINGS_KEYS = new Set([
   "settings-general-postprocessing_cmd",
   "settings-general-use_postprocessing",
   "settings-subsync-lapse_path",
+  "settings-general-subtitle_trash_dir",
   "settings-auth-type",
   "settings-auth-username",
   "settings-auth-password",
