@@ -434,6 +434,14 @@ def _extract_files(track, codec, work_dir, text_only=False, *, stream_index=None
             stream_index=stream_index,
             strict_stream_index=True,
         )
+        expected_bitmap = bitmap_family(codec)
+        family_matches_codec = (
+            not codec
+            or (expected_bitmap is None and identified_family == "text")
+            or (expected_bitmap is not None and identified_family == expected_bitmap)
+        )
+        if not family_matches_codec:
+            identified_family = None
         if identified_family == "text":
             text = extract_embedded_subtitle(
                 track.video_path,

@@ -628,3 +628,65 @@ def test_extract_embedded_subtitle_validates_codec_before_trusting_stream_index(
     )
     assert extracted is not None
     assert seen_cmds and "0:s:1" in seen_cmds[0]
+
+
+def test_extract_files_falls_back_when_replaced_container_changes_codec_family(
+    monkeypatch, tmp_path
+):
+    from subtitles.tools import embedded_extract
+    from subtitles.tools.translate import batch as translate_batch
+
+    video = tmp_path / "Replaced.mkv"
+    video.write_bytes(b"v")
+    track = embedded_extract.EmbeddedTrack(
+        media_type="movie",
+        media_id=10,
+        arr_instance_id=1,
+        language="en",
+        hi=False,
+        forced=False,
+        video_path=str(video),
+        db_path=str(video),
+        series_id=None,
+        title="Replaced",
+        local_id=1,
+    )
+
+    # Row was indexed as codec="ass", stream_index=0; container was replaced so
+    # stream 0 is now PGS bitmap while ASS moved to stream 1.
+    monkeypatch.setattr(
+        translate_batch, "embedded_track_family", lambda *a, **kw: "pgs"
+    )
+    bitmap_calls = []
+    monkeypatch.setattr(
+        translate_batch,
+        "extract_embedded_bitmap",
+        lambda *a, **kw: bitmap_calls.append((a, kw)),
+    )
+    text_calls = []
+    extracted_srt = tmp_path / "extracted.srt"
+    extracted_srt.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nASS fallback\n", encoding="utf-8"
+    )
+
+    def _fake_extract_text(*args, **kwargs):
+        text_calls.append(kwargs)
+        return str(extracted_srt)
+
+    monkeypatch.setattr(
+        translate_batch, "extract_embedded_subtitle", _fake_extract_text
+    )
+
+    exts, files = embedded_extract._extract_files(
+        track,
+        "ass",
+        str(tmp_path),
+        text_only=False,
+        stream_index=0,
+    )
+    assert exts == embedded_extract.TEXT_OUTPUT_EXTENSIONS
+    assert files == [str(extracted_srt)]
+    assert bitmap_calls == []
+    assert len(text_calls) == 1
+    assert text_calls[0]["codec"] == "ass"
+    assert "stream_index" not in text_calls[0]
