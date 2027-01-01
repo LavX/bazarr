@@ -3009,22 +3009,6 @@
                 "code": "reportAttributeAccessIssue",
                 "range": {
                     "startColumn": 13,
-                    "endColumn": 21,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 34,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 13,
                     "endColumn": 22,
                     "lineCount": 1
                 }

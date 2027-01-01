@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
-from flask import request
+from flask import g, request
 from flask_restx import Namespace, Resource
+
+from app.authz import is_allowed
 
 from subtitles.inventory import (
     inventory_capabilities,
@@ -65,6 +67,14 @@ class SubtitlesInventoryBulk(Resource):
             return {"message": "Provide either 'ids' or 'filter'."}, 400
 
         also_block = bool(body.get("also_block_provider_mt", False))
+        if also_block:
+            principal = getattr(g, "principal", None)
+            if principal is not None and not is_allowed(
+                principal.permissions, {"admin"}
+            ):
+                return {
+                    "message": "Admin permission is required to enable global MT blocking."
+                }, 403
         note = body.get("note")
         job_id = run_inventory_bulk_job(
             action=action,
