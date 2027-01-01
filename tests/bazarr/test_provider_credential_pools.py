@@ -133,13 +133,25 @@ def test_credential_pool_crud_encryption_redaction_and_duplicate_409(
         assert patched["priority"] == 2
         assert patched["state"] == "active"
 
-        # POST /test runs isolated check and returns 200.
-        resp_test = client.post(
-            f"/api/providers/subdl/credentials/{created['id']}/test",
-            headers=headers,
-        )
+        # POST /test runs isolated check against SDK 'test' op and returns 200.
+        fake_ctx = SimpleNamespace(page=None)
+        with (
+            patch(
+                "provider_hub.plugin_host.optional_context_config",
+                return_value=(fake_ctx, {}, {}),
+            ),
+            patch(
+                "provider_hub.plugin_host.call_plugin",
+                return_value={"ok": True},
+            ) as mock_call,
+        ):
+            resp_test = client.post(
+                f"/api/providers/subdl/credentials/{created['id']}/test",
+                headers=headers,
+            )
         assert resp_test.status_code == 200
         assert resp_test.get_json()["ok"] is True
+        assert mock_call.call_args.args[1] == "test"
 
         # DELETE removes entry -> 204; second delete -> 404.
         resp_del = client.delete(
@@ -403,3 +415,302 @@ def test_provider_credential_pool_alembic_migration_roundtrip(tmp_path):
             with engine.begin() as conn:
                 conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{pg_schema}" CASCADE'))
         engine.dispose()
+
+
+def test_v1_hub_proxy_provider_search_and_download_failover(pool_session):
+    """Verify v1 catalog HubProxyProvider overlays pooled credentials and fails over on search/download."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from provider_hub import credential_pool
+    from provider_hub.registry import HubProxyProvider
+    from subliminal.exceptions import DownloadLimitExceeded
+    from subliminal_patch.exceptions import TooManyRequests
+
+    with patch.object(credential_pool, "database", pool_session):
+        e1 = credential_pool.create_entry(
+            "opensubtitlescom",
+            label="Primary Account",
+            priority=0,
+            secrets={"password": "pw-1", "apikey": "ak-1"},
+            non_secret_overrides={"username": "user_one"},
+            session=pool_session,
+        )
+        e2 = credential_pool.create_entry(
+            "opensubtitlescom",
+            label="Backup Account",
+            priority=1,
+            secrets={"password": "pw-2", "apikey": "ak-2"},
+            non_secret_overrides={"username": "user_two"},
+            session=pool_session,
+        )
+
+    class _FakeV1Provider(HubProxyProvider):
+        provider_name = "opensubtitlescom"
+        manifest = SimpleNamespace(
+            raw={"permissions": ["network"]},
+            secret_fields=("username", "password", "apikey"),
+        )
+
+        def __init__(self):
+            self.config = {"use_hash": True}
+            self.timeout = 30
+            self.seen_search_configs: list[dict] = []
+            self.seen_download_configs: list[dict] = []
+            self.fail_first_search = True
+            self.fail_first_download = True
+
+        @contextmanager
+        def _operation(self):
+            yield SimpleNamespace(config=lambda cfg: dict(cfg))
+
+        def _worker(self):
+            return SimpleNamespace(outcome_recorded=lambda: None)
+
+        def _allows_alt_title_fallback(self):
+            return False
+
+        def _search_once(
+            self, config, video_payload, lang_payloads, timeout, source_context
+        ):
+            self.seen_search_configs.append(dict(config))
+            if self.fail_first_search:
+                self.fail_first_search = False
+                exc = TooManyRequests("429")
+                setattr(exc, "retry_after", 60)
+                raise exc
+            return SimpleNamespace(payload={"candidates": []}, events=[]), 0, 0
+
+        def _gated_request(self, op, request, timeout, **_kwargs):
+            self.seen_download_configs.append(dict(request["config"]))
+            if self.fail_first_download:
+                self.fail_first_download = False
+                raise DownloadLimitExceeded("Daily cap")
+            return SimpleNamespace(payload={"content_b64": ""}, events=[])
+
+    prov = _FakeV1Provider()
+    fake_video = SimpleNamespace(
+        name="/media/Example.2026.mkv",
+        original_path="/media/Example.2026.mkv",
+        title="Example",
+        year=2026,
+        size=1024,
+        hashes={},
+    )
+    fake_sub = SimpleNamespace(
+        provider_payload={"id": "sub-1"},
+        language=SimpleNamespace(alpha3="eng", country=None, hi=False, forced=False),
+        source_context=None,
+    )
+
+    with (
+        patch.object(credential_pool, "database", pool_session),
+        patch(
+            "provider_hub.registry.video_to_payload",
+            return_value={
+                "title": "Example",
+                "season": None,
+                "episode": None,
+                "absolute_episode": None,
+            },
+        ),
+        patch(
+            "provider_hub.registry.language_to_payload",
+            return_value={"alpha3": "eng", "hi": False, "forced": False},
+        ),
+        patch("provider_hub.registry._consume_runtime_events"),
+        patch("provider_hub.registry.worker_download_to_content"),
+    ):
+        # Search fails over from Primary (429) to Backup.
+        prov.list_subtitles(fake_video, [fake_sub.language])
+        assert len(prov.seen_search_configs) == 2
+        assert prov.seen_search_configs[0]["username"] == "user_one"
+        assert prov.seen_search_configs[0]["apikey"] == "ak-1"
+        assert prov.seen_search_configs[0]["use_hash"] is True
+        assert prov.seen_search_configs[1]["username"] == "user_two"
+        assert prov.seen_search_configs[1]["apikey"] == "ak-2"
+        assert (
+            prov.seen_search_configs[0]["credential_slot_id"]
+            != prov.seen_search_configs[1]["credential_slot_id"]
+        )
+
+        # Reset Primary, then download fails over from Primary (DownloadLimitExceeded) to Backup and increments Backup daily_used.
+        credential_pool.update_entry(
+            "opensubtitlescom", e1["id"], reset_cooldown=True, session=pool_session
+        )
+        assert prov._download_subtitle(fake_sub) is True
+        assert len(prov.seen_download_configs) == 2
+        assert prov.seen_download_configs[0]["username"] == "user_one"
+        assert prov.seen_download_configs[1]["username"] == "user_two"
+
+        by_id = {
+            row["id"]: row
+            for row in credential_pool.list_entries(
+                "opensubtitlescom", session=pool_session
+            )
+        }
+        assert by_id[e1["id"]]["state"] == "exhausted"
+        assert by_id[e2["id"]]["state"] == "active"
+        assert by_id[e2["id"]]["daily_used"] == 1
+
+
+def test_provider_schema_fields_sdk_and_v1_manifest():
+    """Verify _provider_schema_fields resolves both SDK PluginContext dict fields and v1 catalog manifests."""
+    from types import SimpleNamespace
+
+    from api.providers import credentials as creds_api
+    from provider_hub import plugin_host
+
+    # 1. SDK PluginContext with dict[str, FieldSpec] page.fields (including host_only and secret).
+    sdk_ctx = SimpleNamespace(
+        page=SimpleNamespace(
+            fields={
+                "api_key": SimpleNamespace(secret=True, host_only=False),
+                "username": SimpleNamespace(secret=False, host_only=False),
+                "internal_flag": SimpleNamespace(secret=False, host_only=True),
+                "token": SimpleNamespace(secret=False, host_only=False),
+            }
+        )
+    )
+    with patch.object(
+        plugin_host, "optional_context_config", return_value=(sdk_ctx, {}, {})
+    ):
+        sdk_secrets, sdk_overrides = creds_api._provider_schema_fields("custom_sdk")
+    assert sdk_secrets == {"api_key", "token"}
+    assert sdk_overrides == {"username"}
+
+    # 2. v1 catalog provider (e.g. opensubtitlescom: username listed in secret_fields + config_schema).
+    v1_cls = SimpleNamespace(
+        manifest=SimpleNamespace(
+            secret_fields=("username", "password", "apikey"),
+            config_schema={
+                "properties": {
+                    "username": {"type": "string"},
+                    "password": {"type": "string"},
+                    "apikey": {"type": "string"},
+                    "use_hash": {"type": "boolean"},
+                }
+            },
+        )
+    )
+    with (
+        patch.object(
+            plugin_host, "optional_context_config", return_value=(None, {}, {})
+        ),
+        patch(
+            "subliminal_patch.extensions.provider_registry",
+            {"opensubtitlescom": v1_cls},
+        ),
+    ):
+        v1_secrets, v1_overrides = creds_api._provider_schema_fields("opensubtitlescom")
+    assert v1_secrets == {"username", "password", "apikey"}
+    assert v1_overrides == {"username", "use_hash"}
+    assert "password" not in (v1_overrides or set())
+    assert "apikey" not in (v1_overrides or set())
+
+
+def test_credential_pool_security_and_edge_case_guards(pool_session):
+    """Verify sensitive-override rejection, clear_secrets validation, empty-update guard, stale daily reset, and non-mutating /test."""
+    from api.providers import credentials as creds_api
+    from app.database import TableProviderCredentialPools
+    from provider_hub import credential_pool, plugin_host
+
+    base_now = datetime(2027, 1, 2, 10, 0, 0)
+
+    # Sensitive keys in non_secret_overrides must be rejected on create.
+    with pytest.raises(credential_pool.CredentialPoolError):
+        credential_pool.create_entry(
+            "subdl",
+            label="Bad Plaintext",
+            non_secret_overrides={"api_key": "plaintext-leak"},
+            session=pool_session,
+        )
+
+    entry = credential_pool.create_entry(
+        "subdl",
+        label="Valid Key",
+        secrets={"api_key": "secret-1"},
+        now=base_now,
+        session=pool_session,
+    )
+
+    # Bare string clear_secrets must be rejected.
+    with pytest.raises(credential_pool.CredentialPoolError):
+        credential_pool.update_entry(
+            "subdl",
+            entry["id"],
+            clear_secrets="api_key",  # type: ignore[arg-type]
+            session=pool_session,
+        )
+
+    # Clearing the last remaining secret with no overrides must be rejected.
+    with pytest.raises(credential_pool.CredentialPoolError):
+        credential_pool.update_entry(
+            "subdl",
+            entry["id"],
+            clear_secrets=["api_key"],
+            session=pool_session,
+        )
+
+    # Record a download then a non-download success after daily_reset_at -> DB daily_used resets to 0.
+    credential_pool.record_call_success(
+        entry["id"], is_download=True, now=base_now, session=pool_session
+    )
+    credential_pool.record_call_success(
+        entry["id"],
+        is_download=False,
+        now=base_now + timedelta(days=2),
+        session=pool_session,
+    )
+    row = pool_session.execute(
+        select(TableProviderCredentialPools).where(
+            TableProviderCredentialPools.id == entry["id"]
+        )
+    ).scalar_one()
+    assert row.daily_used == 0
+    assert row.daily_reset_at is None
+
+    # Mark entry auth_failed, then run _run_entry_test when no live test is supported -> must stay auth_failed!
+    credential_pool.record_call_failure(
+        "subdl",
+        entry["id"],
+        error_kind="auth_failed",
+        error_code="auth_required",
+        now=base_now + timedelta(days=2),
+        session=pool_session,
+    )
+    with (
+        patch.object(credential_pool, "database", pool_session),
+        patch.object(
+            plugin_host, "optional_context_config", return_value=(None, {}, {})
+        ),
+    ):
+        ok, msg = creds_api._run_entry_test("subdl", entry["id"])
+    assert ok is False
+    assert "not supported" in msg.lower()
+    entries_after = credential_pool.list_entries(
+        "subdl", now=base_now + timedelta(days=2, seconds=5), session=pool_session
+    )
+    assert entries_after[0]["state"] == "auth_failed"
+
+    # translate_worker_error preserves retry_after on RequestFailed.
+    from provider_hub.runtime.errors import RequestFailed
+
+    translated = plugin_host.translate_worker_error(
+        RequestFailed("429", code="rate_limited", retry_after=45.0)
+    )
+    assert translated.code == "rate_limited"
+    assert translated.retry_after == 45.0
+
+    # SDK page with 0 secret fields preserves empty set() (not unrestricted None).
+    no_secret_ctx = SimpleNamespace(
+        page=SimpleNamespace(
+            fields={"username": SimpleNamespace(secret=False, host_only=False)}
+        )
+    )
+    with patch.object(
+        plugin_host, "optional_context_config", return_value=(no_secret_ctx, {}, {})
+    ):
+        s_fields, o_fields = creds_api._provider_schema_fields("no_secret_sdk")
+    assert s_fields == set()
+    assert o_fields == {"username"}

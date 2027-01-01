@@ -409,6 +409,19 @@ def get_providers(include_throttled=False):
         if reason and not include_throttled:
             now = datetime.datetime.now()
             if now < until:
+                recovered_by_pool = False
+                try:
+                    from provider_hub.credential_pool import (
+                        has_healthy_pooled_credential,
+                    )
+
+                    if has_healthy_pooled_credential(provider):
+                        forget_provider_throttle(provider)
+                        recovered_by_pool = True
+                except Exception:
+                    pass
+                if recovered_by_pool:
+                    continue
                 # INFO rather than DEBUG: a provider being skipped until a later
                 # hour is a decision about what the reader gets, and it is the
                 # line a report about a provider that "does nothing" needs.

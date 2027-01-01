@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Collection, Mapping
 
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 
 from app.database import TableProviderCredentialPools, database
 from secret_store.crypto import decrypt_secret, encrypt_secret, persist_master_key
@@ -28,7 +28,13 @@ logger = logging.getLogger(__name__)
 VALID_POOL_STATES = frozenset({"active", "throttled", "exhausted", "auth_failed"})
 _PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _FIELD_KEY_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$")
-_RESERVED_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+_RESERVED_KEYS = frozenset(
+    {"__proto__", "constructor", "prototype", "credential_slot_id"}
+)
+SENSITIVE_CREDENTIAL_KEYS = frozenset(
+    {"apikey", "api_key", "token", "passkey", "secret", "password", "cookies"}
+)
+NON_SECRET_ACCOUNT_KEYS = frozenset({"username", "user", "email", "account"})
 
 DEFAULT_THROTTLED_SECONDS = 900.0
 DEFAULT_AUTH_FAILED_SECONDS = 86400.0
@@ -90,6 +96,7 @@ def _validate_field_map(
     name: str,
     allowed_keys: Collection[str] | None = None,
     strings_only: bool = False,
+    forbid_sensitive: bool = False,
 ) -> dict[str, Any]:
     if raw is None:
         return {}
@@ -100,6 +107,10 @@ def _validate_field_map(
     for k, v in raw.items():
         if not isinstance(k, str) or not _FIELD_KEY_RE.match(k) or k in _RESERVED_KEYS:
             raise CredentialPoolError(f"Invalid key in {name}: {k!r}")
+        if forbid_sensitive and k.lower() in SENSITIVE_CREDENTIAL_KEYS:
+            raise CredentialPoolError(
+                f"Sensitive field {k!r} must be stored in secrets, not {name}"
+            )
         if allowed_set is not None and k not in allowed_set:
             raise CredentialPoolError(f"Unsupported field in {name}: {k!r}")
         if strings_only:
@@ -291,6 +302,7 @@ def create_entry(
         name="non_secret_overrides",
         allowed_keys=allowed_override_fields,
         strings_only=False,
+        forbid_sensitive=True,
     )
     non_empty_secrets = {k: v for k, v in clean_secrets.items() if v}
     if not non_empty_secrets and not clean_overrides:
@@ -397,12 +409,21 @@ def update_entry(
             became_healthy = True
 
     new_plaintext_to_scrub: list[str] = []
+    final_secrets = decrypt_secret_map(getattr(row, "encrypted_secrets_json", None))
+    final_overrides = _parse_overrides(getattr(row, "non_secret_overrides_json", None))
+
     if secrets is not None or clear_secrets is not None:
-        current_plain = decrypt_secret_map(getattr(row, "encrypted_secrets_json", None))
         if clear_secrets is not None:
+            if isinstance(clear_secrets, (str, bytes)) or not isinstance(
+                clear_secrets, (list, tuple, set, frozenset)
+            ):
+                raise CredentialPoolError("clear_secrets must be a list of field names")
             for key in clear_secrets:
-                if isinstance(key, str):
-                    current_plain.pop(key, None)
+                if not isinstance(key, str):
+                    raise CredentialPoolError(
+                        "clear_secrets must contain only string field names"
+                    )
+                final_secrets.pop(key, None)
         if secrets is not None:
             validated_secrets = _validate_field_map(
                 secrets,
@@ -412,11 +433,11 @@ def update_entry(
             )
             for k, v in validated_secrets.items():
                 if v == "":
-                    current_plain.pop(k, None)
+                    final_secrets.pop(k, None)
                 else:
-                    current_plain[k] = v
+                    final_secrets[k] = v
                     new_plaintext_to_scrub.append(v)
-        values["encrypted_secrets_json"] = encrypt_secret_map(current_plain)
+        values["encrypted_secrets_json"] = encrypt_secret_map(final_secrets)
         # Updating secrets on an auth-failed entry resets its auth failure state.
         if getattr(row, "state", None) == "auth_failed":
             values["state"] = "active"
@@ -425,16 +446,24 @@ def update_entry(
             became_healthy = True
 
     if non_secret_overrides is not None:
-        validated_overrides = _validate_field_map(
+        final_overrides = _validate_field_map(
             non_secret_overrides,
             name="non_secret_overrides",
             allowed_keys=allowed_override_fields,
             strings_only=False,
+            forbid_sensitive=True,
         )
         values["non_secret_overrides_json"] = (
-            json.dumps(validated_overrides, sort_keys=True)
-            if validated_overrides
-            else None
+            json.dumps(final_overrides, sort_keys=True) if final_overrides else None
+        )
+
+    if (
+        secrets is not None
+        or clear_secrets is not None
+        or non_secret_overrides is not None
+    ) and (not final_secrets and not final_overrides):
+        raise CredentialPoolError(
+            "At least one credential secret or account field is required"
         )
 
     if reset_cooldown:
@@ -700,15 +729,32 @@ def record_call_success(
         "last_used_at": ts,
         "updated_at": ts,
     }
-    daily_used = int(getattr(row, "daily_used", 0) or 0)
-    daily_reset_at = getattr(row, "daily_reset_at", None)
-    if daily_reset_at is not None and daily_reset_at <= ts:
-        daily_used = 0
-        daily_reset_at = None
+    reset_expired = and_(
+        TableProviderCredentialPools.daily_reset_at.is_not(None),
+        TableProviderCredentialPools.daily_reset_at <= ts,
+    )
     if is_download:
-        values["daily_used"] = daily_used + 1
-        if daily_reset_at is None:
-            values["daily_reset_at"] = next_utc_midnight(ts)
+        next_midnight = next_utc_midnight(ts)
+        values["daily_used"] = case(
+            (reset_expired, 1),
+            else_=func.coalesce(TableProviderCredentialPools.daily_used, 0) + 1,
+        )
+        values["daily_reset_at"] = case(
+            (
+                reset_expired | TableProviderCredentialPools.daily_reset_at.is_(None),
+                next_midnight,
+            ),
+            else_=TableProviderCredentialPools.daily_reset_at,
+        )
+    else:
+        values["daily_used"] = case(
+            (reset_expired, 0),
+            else_=func.coalesce(TableProviderCredentialPools.daily_used, 0),
+        )
+        values["daily_reset_at"] = case(
+            (reset_expired, None),
+            else_=TableProviderCredentialPools.daily_reset_at,
+        )
 
     if isinstance(quota_headers, Mapping):
         lowered = {str(k).lower(): v for k, v in quota_headers.items()}

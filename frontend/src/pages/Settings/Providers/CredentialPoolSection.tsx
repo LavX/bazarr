@@ -27,15 +27,17 @@ import type {
 } from "@/apis/raw/providers";
 import type { AvailableInput } from "./list";
 
-const ACCOUNT_TEXT_KEYS = new Set([
-  "username",
-  "user",
-  "email",
+const SENSITIVE_CREDENTIAL_KEYS = new Set([
   "apikey",
   "api_key",
   "token",
-  "account",
+  "passkey",
+  "secret",
+  "password",
+  "cookies",
 ]);
+
+const ACCOUNT_TEXT_KEYS = new Set(["username", "user", "email", "account"]);
 
 export function extractPoolableFields(inputs?: AvailableInput[]): {
   secretFields: { key: string; label: string }[];
@@ -45,12 +47,10 @@ export function extractPoolableFields(inputs?: AvailableInput[]): {
   const overrideFields: { key: string; label: string }[] = [];
   for (const input of inputs ?? []) {
     const label = input.name ?? capitalize(input.key);
-    if (input.type === "password") {
+    const lowered = input.key.toLowerCase();
+    if (input.type === "password" || SENSITIVE_CREDENTIAL_KEYS.has(lowered)) {
       secretFields.push({ key: input.key, label });
-    } else if (
-      input.type === "text" &&
-      ACCOUNT_TEXT_KEYS.has(input.key.toLowerCase())
-    ) {
+    } else if (input.type === "text" && ACCOUNT_TEXT_KEYS.has(lowered)) {
       overrideFields.push({ key: input.key, label });
     }
   }
@@ -303,12 +303,20 @@ export const CredentialPoolSection: FunctionComponent<
                 variant="default"
                 disabled={busy}
                 onClick={async () => {
-                  const res = await testMutation.mutateAsync(entry.id);
-                  setTestNotice({
-                    entryId: entry.id,
-                    ok: res.ok,
-                    message: res.message,
-                  });
+                  try {
+                    const res = await testMutation.mutateAsync(entry.id);
+                    setTestNotice({
+                      entryId: entry.id,
+                      ok: res.ok,
+                      message: res.message,
+                    });
+                  } catch (err) {
+                    setTestNotice({
+                      entryId: entry.id,
+                      ok: false,
+                      message: errorMessageOf(err),
+                    });
+                  }
                 }}
               >
                 Test

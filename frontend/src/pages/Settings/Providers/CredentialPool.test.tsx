@@ -169,4 +169,74 @@ describe("CredentialPoolSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deletedId).toBe(10));
   });
+
+  it("classifies text apikey/token inputs as secrets and handles test errors cleanly", async () => {
+    let postedBody: Record<string, unknown> | null = null;
+    server.use(
+      http.get("/api/providers/customprov/credentials", () =>
+        HttpResponse.json({ data: [SEED_ENTRIES[0]] }),
+      ),
+      http.post(
+        "/api/providers/customprov/credentials",
+        async ({ request }) => {
+          postedBody = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ data: SEED_ENTRIES[0] }, { status: 201 });
+        },
+      ),
+      http.post("/api/providers/customprov/credentials/1/test", () =>
+        HttpResponse.json({ error: "Provider unreachable" }, { status: 502 }),
+      ),
+    );
+
+    customRender(
+      <CredentialPoolSection
+        providerId="customprov"
+        inputs={[
+          { type: "text", key: "username", name: "Username" },
+          { type: "text", key: "apikey", name: "API Key" },
+          { type: "text", key: "token", name: "Auth Token" },
+        ]}
+      />,
+    );
+
+    // Click Test -> surfaces server error cleanly in alert instead of unhandled rejection.
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    expect(await screen.findByText("Provider unreachable")).toBeInTheDocument();
+
+    // Open Add form -> apikey and token must be password inputs sent in secrets, not non_secret_overrides.
+    fireEvent.click(screen.getByRole("button", { name: "Add credential" }));
+    expect(screen.getByLabelText("API Key")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    expect(screen.getByLabelText("Auth Token")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    expect(screen.getByLabelText("Username")).not.toHaveAttribute(
+      "type",
+      "password",
+    );
+
+    fireEvent.change(screen.getByLabelText("Label"), {
+      target: { value: "Account 2" },
+    });
+    fireEvent.change(screen.getByLabelText("Username"), {
+      target: { value: "alice" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "secret-key-xyz" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save credential" }));
+
+    await waitFor(() =>
+      expect(postedBody).toEqual({
+        label: "Account 2",
+        priority: 0,
+        enabled: true,
+        secrets: { apikey: "secret-key-xyz" },
+        non_secret_overrides: { username: "alice" },
+      }),
+    );
+  });
 });

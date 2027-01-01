@@ -828,6 +828,79 @@ class HubProxyProvider(Provider):
             )
         return _deduplicate_subtitles(wrapped)
 
+    def _run_with_credential_pool(self, base_config, *, is_download: bool, invoke):
+        """Overlay pooled credentials onto *base_config* with 1-retry failover when configured.
+
+        Zero-overhead fast path when the provider has no enabled credential pool rows.
+        """
+        from subliminal.exceptions import AuthenticationError, DownloadLimitExceeded
+        from subliminal_patch.exceptions import APIThrottled, TooManyRequests
+
+        from . import credential_pool
+
+        if not credential_pool.has_configured_pool(self.provider_name):
+            return invoke(base_config)
+
+        attempted_ids: list[int] = []
+        last_exc: Exception | None = None
+        for _attempt in range(2):
+            selected = credential_pool.select_credential(
+                self.provider_name, exclude_entry_ids=attempted_ids
+            )
+            if selected is None:
+                if last_exc is not None:
+                    raise last_exc
+                raise TooManyRequests(
+                    f"All pooled credentials for {self.provider_name} are currently unavailable"
+                )
+            attempted_ids.append(selected.entry_id)
+            merged_config = (
+                dict(base_config) if isinstance(base_config, Mapping) else {}
+            )
+            if selected.non_secret_overrides:
+                merged_config.update(selected.non_secret_overrides)
+            if selected.secrets:
+                merged_config.update(selected.secrets)
+            merged_config["credential_slot_id"] = selected.slot_id
+            try:
+                outcome = invoke(merged_config)
+            except (
+                TooManyRequests,
+                APIThrottled,
+                DownloadLimitExceeded,
+                AuthenticationError,
+            ) as exc:
+                if isinstance(exc, AuthenticationError):
+                    error_kind, error_code = "auth_failed", "auth_required"
+                elif isinstance(exc, DownloadLimitExceeded):
+                    error_kind, error_code = "exhausted", "download_limit"
+                else:
+                    error_kind, error_code = "throttled", "rate_limited"
+                credential_pool.record_call_failure(
+                    self.provider_name,
+                    selected.entry_id,
+                    error_kind=error_kind,
+                    retry_after=getattr(exc, "retry_after", None),
+                    error_code=error_code,
+                )
+                last_exc = exc
+                if len(
+                    attempted_ids
+                ) < 2 and credential_pool.has_healthy_pooled_credential(
+                    self.provider_name, exclude_entry_ids=attempted_ids
+                ):
+                    recorded = getattr(self._worker(), "outcome_recorded", None)
+                    if recorded is not None:
+                        recorded()
+                    continue
+                raise
+            credential_pool.record_call_success(
+                selected.entry_id, is_download=is_download
+            )
+            return outcome
+        assert last_exc is not None
+        raise last_exc
+
     def _search_once(
         self, config, video_payload, lang_payloads, timeout, source_context
     ):
@@ -870,47 +943,54 @@ class HubProxyProvider(Provider):
             host_ops.provider_no_subtitle_write(),
         ):
             effective_config = call.config(self.config)
-            result, gen, cfg_gen = self._search_once(
-                effective_config,
-                video_payload,
-                lang_payloads,
-                timeout,
-                source_context,
+
+            def _do_search(run_config):
+                result, gen, cfg_gen = self._search_once(
+                    run_config,
+                    video_payload,
+                    lang_payloads,
+                    timeout,
+                    source_context,
+                )
+                _consume_runtime_events(
+                    self.provider_name,
+                    result,
+                    gen,
+                    cfg_gen,
+                )
+                candidates = list(result.payload.get("candidates", []))
+                if not candidates and self._allows_alt_title_fallback():
+                    for fallback_title in _fallback_titles_for_payload(video_payload):
+                        # Release the completed empty request's admission latch on the
+                        # worker before issuing the next gated fallback search.
+                        recorded = getattr(self._worker(), "outcome_recorded", None)
+                        if recorded is not None:
+                            recorded()
+                        fb_payload = _payload_with_fallback_title(
+                            video_payload, fallback_title
+                        )
+                        fb_result, fb_gen, fb_cfg_gen = self._search_once(
+                            run_config,
+                            fb_payload,
+                            lang_payloads,
+                            timeout,
+                            source_context,
+                        )
+                        _consume_runtime_events(
+                            self.provider_name,
+                            fb_result,
+                            fb_gen,
+                            fb_cfg_gen,
+                        )
+                        fb_candidates = list(fb_result.payload.get("candidates", []))
+                        if fb_candidates:
+                            candidates = fb_candidates
+                            break
+                return candidates
+
+            raw_candidates = self._run_with_credential_pool(
+                effective_config, is_download=False, invoke=_do_search
             )
-            _consume_runtime_events(
-                self.provider_name,
-                result,
-                gen,
-                cfg_gen,
-            )
-            raw_candidates = list(result.payload.get("candidates", []))
-            if not raw_candidates and self._allows_alt_title_fallback():
-                for fallback_title in _fallback_titles_for_payload(video_payload):
-                    # Release the completed empty request's admission latch on the
-                    # worker before issuing the next gated fallback search.
-                    recorded = getattr(self._worker(), "outcome_recorded", None)
-                    if recorded is not None:
-                        recorded()
-                    fb_payload = _payload_with_fallback_title(
-                        video_payload, fallback_title
-                    )
-                    fb_result, fb_gen, fb_cfg_gen = self._search_once(
-                        effective_config,
-                        fb_payload,
-                        lang_payloads,
-                        timeout,
-                        source_context,
-                    )
-                    _consume_runtime_events(
-                        self.provider_name,
-                        fb_result,
-                        fb_gen,
-                        fb_cfg_gen,
-                    )
-                    fb_candidates = list(fb_result.payload.get("candidates", []))
-                    if fb_candidates:
-                        raw_candidates = fb_candidates
-                        break
         return self._wrap_candidates(
             raw_candidates, video, video_ownership, video_payload
         )
@@ -929,46 +1009,7 @@ class HubProxyProvider(Provider):
         status_configuration_generation = runtime_status.configuration_generation(
             self.provider_name
         )
-        request = {
-            "provider": self.provider_name,
-            "provider_payload": subtitle.provider_payload,
-            "language": language_to_payload(subtitle.language),
-            "config": call.config(self.config) if call is not None else self.config,
-        }
-
-        def build_selector_payload(members):
-            context = getattr(subtitle, "_requested_archive_context", {})
-            selector_payload = {
-                "provider": self.provider_name,
-                "provider_payload": subtitle.provider_payload,
-                "language": language_to_payload(subtitle.language),
-                "members": members,
-                "season": context.get("season", getattr(subtitle, "season", None)),
-                "episode": context.get("episode", getattr(subtitle, "episode", None)),
-                "config": request["config"],
-            }
-            if "absolute_episode" in context:
-                selector_payload["absolute_episode"] = context["absolute_episode"]
-            elif hasattr(subtitle, "absolute_episode"):
-                selector_payload["absolute_episode"] = subtitle.absolute_episode
-            return selector_payload
-
-        def consume(result, select_member):
-            _consume_runtime_events(
-                self.provider_name,
-                result,
-                status_generation,
-                status_configuration_generation,
-            )
-            worker_download_to_content(
-                subtitle,
-                result.payload,
-                select_member_cb=lambda members: (
-                    select_member(
-                        build_selector_payload(members), timeout=timeout
-                    ).payload
-                ),
-            )
+        base_config = call.config(self.config) if call is not None else self.config
 
         from . import host_ops
         from .capabilities import host_video_ownership
@@ -983,10 +1024,51 @@ class HubProxyProvider(Provider):
                 video_ownership["arr_instance_id"] = None
             elif getattr(subtitle, "arr_instance_id", None) is not None:
                 video_ownership["arr_instance_id"] = subtitle.arr_instance_id
-        with (
-            host_video_ownership(video_ownership),
-            host_ops.provider_no_subtitle_write(),
-        ):
+
+        def _do_download(run_config):
+            request = {
+                "provider": self.provider_name,
+                "provider_payload": subtitle.provider_payload,
+                "language": language_to_payload(subtitle.language),
+                "config": run_config,
+            }
+
+            def build_selector_payload(members):
+                context = getattr(subtitle, "_requested_archive_context", {})
+                selector_payload = {
+                    "provider": self.provider_name,
+                    "provider_payload": subtitle.provider_payload,
+                    "language": language_to_payload(subtitle.language),
+                    "members": members,
+                    "season": context.get("season", getattr(subtitle, "season", None)),
+                    "episode": context.get(
+                        "episode", getattr(subtitle, "episode", None)
+                    ),
+                    "config": request["config"],
+                }
+                if "absolute_episode" in context:
+                    selector_payload["absolute_episode"] = context["absolute_episode"]
+                elif hasattr(subtitle, "absolute_episode"):
+                    selector_payload["absolute_episode"] = subtitle.absolute_episode
+                return selector_payload
+
+            def consume(result, select_member):
+                _consume_runtime_events(
+                    self.provider_name,
+                    result,
+                    status_generation,
+                    status_configuration_generation,
+                )
+                worker_download_to_content(
+                    subtitle,
+                    result.payload,
+                    select_member_cb=lambda members: (
+                        select_member(
+                            build_selector_payload(members), timeout=timeout
+                        ).payload
+                    ),
+                )
+
             if (
                 source_context is not None
                 and self._source_media_permission() is not None
@@ -1006,7 +1088,15 @@ class HubProxyProvider(Provider):
                         payload, timeout=timeout
                     ),
                 )
-        return True
+            return True
+
+        with (
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
+            return self._run_with_credential_pool(
+                base_config, is_download=True, invoke=_do_download
+            )
 
 
 def _normalize_sdk_candidate(item):
