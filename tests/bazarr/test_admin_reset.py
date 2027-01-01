@@ -187,14 +187,32 @@ def test_reset_env_resets_once_bumps_epoch_and_is_idempotent_on_second_boot(
     )
 
 
-def test_master_key_change_boot_marks_users_and_allows_rotation(auth_db, caplog):
+def test_master_key_change_boot_marks_users_and_allows_rotation(
+    auth_db, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    from secret_store import crypto as secret_crypto
+
     session, _engine = auth_db
+    old_admin_key = "a" * 32
+    new_admin_key = "b" * 32
+    old_master = "master-key-before-rotation-111"
+    new_master = "master-key-after-rotation-222"
+    active_mk = [old_master]
+    monkeypatch.setattr(
+        secret_crypto, "get_master_key", lambda _settings=None: active_mk[0]
+    )
     cfg_old = _make_settings(
         password=hash_password("AdminPass#1"),
-        master_key="master-key-before-rotation-111",
+        apikey=old_admin_key,
+        master_key=old_master,
     )
     backfill_users(session, cfg_old)
     session.commit()
+
+    admin_before = session.execute(
+        select(TableUsers).where(TableUsers.is_bootstrap == 1)
+    ).scalar_one()
+    epoch_before = int(admin_before.auth_epoch)
 
     roles = auth_service.list_roles(session=session)
     viewer_role_id = next(r["id"] for r in roles if r["slug"] == "viewer")
@@ -208,10 +226,14 @@ def test_master_key_change_boot_marks_users_and_allows_rotation(auth_db, caplog)
     session.commit()
     assert created["needs_key_rotation"] is False
 
-    # Simulate master-key change on next boot.
+    # Simulate a real master-key change on next boot: config.py cannot decrypt
+    # the old settings.auth.apikey either, so startup mints a fresh key with a
+    # different prefix before backfill_users() runs.
+    active_mk[0] = new_master
     cfg_new = _make_settings(
         password="",
-        master_key="master-key-after-rotation-222",
+        apikey=new_admin_key,
+        master_key=new_master,
     )
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="app.auth.backfill"):
@@ -225,9 +247,18 @@ def test_master_key_change_boot_marks_users_and_allows_rotation(auth_db, caplog)
     admin = next(u for u in users if u["is_bootstrap"])
     bob = next(u for u in users if u["username"] == "bob")
     assert admin["needs_key_rotation"] is False
+    assert admin["api_key_prefix"] == "bbbbbbbb"
     assert bob["needs_key_rotation"] is True
 
-    # Old key cannot authenticate.
+    # Bootstrap admin's newly minted key authenticates and bumped auth_epoch;
+    # old admin key and bob's undecryptable key are both refused.
+    admin_after = session.execute(
+        select(TableUsers).where(TableUsers.is_bootstrap == 1)
+    ).scalar_one()
+    assert int(admin_after.auth_epoch) == epoch_before + 1
+    resolved_admin = auth_store.resolve_api_key(new_admin_key)
+    assert resolved_admin is not None and resolved_admin.is_bootstrap is True
+    assert auth_store.resolve_api_key(old_admin_key) is None
     assert auth_store.resolve_api_key(old_key) is None
 
     # Admin rotates bob's key under the new master key.
@@ -237,6 +268,27 @@ def test_master_key_change_boot_marks_users_and_allows_rotation(auth_db, caplog)
     session.commit()
     assert rotated_user["needs_key_rotation"] is False
     assert new_key != old_key
+
+
+def test_reset_env_revokes_legacy_session_generation(
+    auth_db, monkeypatch: pytest.MonkeyPatch
+):
+    from app.auth import generation as auth_generation
+    from app.auth.backfill import apply_admin_password_reset
+
+    session, _engine = auth_db
+    cfg = _make_settings(password=hash_password("OldPassword#1"))
+    backfill_users(session, cfg)
+    session.commit()
+
+    revoked = []
+    monkeypatch.setattr(
+        auth_generation, "revoke_all_sessions", lambda: revoked.append(True) or 2
+    )
+    assert apply_admin_password_reset(
+        session, settings_obj=None, reset_password="FreshRecovery#123"
+    )
+    assert revoked == [True]
 
 
 def test_audit_log_lines_for_user_lifecycle_and_signin_slowdown(auth_db, caplog):

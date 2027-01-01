@@ -105,10 +105,11 @@ def _check_undecryptable_keys(session, master_key: str, settings_obj=None) -> No
     """Invalidate and log any user whose encrypted API key cannot be decrypted.
 
     For the bootstrap administrator, re-wraps the configured ``settings.auth.apikey``
-    under the active master key when its prefix matches so the admin can still
-    sign in and rotate affected users. Other rows are marked with
-    ``api_key_hash = ''`` so the broken key cannot match any request and the
-    user is flagged for rotation. Never aborts boot.
+    under the active master key whenever the stored key cannot be decrypted (or
+    its hash is empty), even when startup minted a fresh key with a different
+    prefix, so the admin can still sign in and rotate affected users. Other rows
+    are marked with ``api_key_hash = ''`` so the broken key cannot match any
+    request and the user is flagged for rotation. Never aborts boot.
     """
     configured_key = (
         str(getattr(getattr(settings_obj, "auth", None), "apikey", "") or "").strip()
@@ -121,41 +122,60 @@ def _check_undecryptable_keys(session, master_key: str, settings_obj=None) -> No
             TableUsers.username,
             TableUsers.is_bootstrap,
             TableUsers.api_key_enc,
+            TableUsers.api_key_hash,
             TableUsers.api_key_prefix,
+            TableUsers.auth_epoch,
         ).where(
-            TableUsers.api_key_enc != "",
-            TableUsers.api_key_hash != "",
+            (TableUsers.api_key_enc != "") | (TableUsers.is_bootstrap == 1),
         )
     ).all()
     marked = 0
-    for user_id, username, is_bootstrap, api_key_enc, api_key_prefix in rows:
-        try:
-            decrypt_key(api_key_enc, master_key=master_key)
-        except ValueError:
-            if (
-                bool(is_bootstrap)
-                and configured_key
-                and (not api_key_prefix or api_key_prefix == key_prefix(configured_key))
-            ):
-                session.execute(
-                    sa_update(TableUsers)
-                    .where(TableUsers.id == int(user_id))
-                    .values(
-                        api_key_hash=hash_key(configured_key, master_key=master_key),
-                        api_key_enc=encrypt_key(configured_key, master_key=master_key),
-                        api_key_prefix=key_prefix(configured_key),
-                        updated_at=datetime.now(),
-                    )
-                )
-                logger.warning(
-                    "Bootstrap administrator %r (id=%s) API key could not be "
-                    "decrypted under the current master key; re-wrapped from "
-                    "configured apikey",
-                    username,
-                    user_id,
-                )
-                marked += 1
-                continue
+    for (
+        user_id,
+        username,
+        is_bootstrap,
+        api_key_enc,
+        api_key_hash,
+        api_key_prefix,
+        auth_epoch,
+    ) in rows:
+        if not bool(is_bootstrap) and (not api_key_enc or not api_key_hash):
+            continue
+        needs_rewrap = not api_key_hash or not api_key_enc
+        if not needs_rewrap:
+            try:
+                decrypt_key(api_key_enc, master_key=master_key)
+            except ValueError:
+                needs_rewrap = True
+        if not needs_rewrap:
+            continue
+
+        if bool(is_bootstrap) and configured_key:
+            new_prefix = key_prefix(configured_key)
+            updates: dict[str, object] = {
+                "api_key_hash": hash_key(configured_key, master_key=master_key),
+                "api_key_enc": encrypt_key(configured_key, master_key=master_key),
+                "api_key_prefix": new_prefix,
+                "updated_at": datetime.now(),
+            }
+            if api_key_prefix != new_prefix:
+                updates["auth_epoch"] = int(auth_epoch) + 1
+            session.execute(
+                sa_update(TableUsers)
+                .where(TableUsers.id == int(user_id))
+                .values(**updates)
+            )
+            logger.warning(
+                "Bootstrap administrator %r (id=%s) API key could not be "
+                "decrypted under the current master key; re-wrapped from "
+                "configured apikey",
+                username,
+                user_id,
+            )
+            marked += 1
+            continue
+
+        if api_key_hash:
             session.execute(
                 sa_update(TableUsers)
                 .where(TableUsers.id == int(user_id))
@@ -260,6 +280,18 @@ def apply_admin_password_reset(
                 .values(admin_reset_hash=digest)
             )
     invalidate_cache()
+    from app.config import settings as live_settings
+
+    if settings_obj is None or settings_obj is live_settings:
+        try:
+            from app.auth.generation import revoke_all_sessions
+
+            revoke_all_sessions()
+        except Exception:
+            logger.debug(
+                "Could not advance session generation during admin password reset",
+                exc_info=True,
+            )
     logger.warning(
         "Reset password for bootstrap administrator %r via %s and revoked "
         "existing sessions. Unset %s after signing in.",
