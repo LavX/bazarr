@@ -175,7 +175,7 @@ describe("RestrictedShell", () => {
     renderRestrictedShell("/account", []);
 
     expect(
-      await screen.findByRole("heading", { name: "Account" }),
+      await screen.findByRole("heading", { name: "Account", level: 2 }),
     ).toBeInTheDocument();
     expect(screen.getByText(/emptyuser \(Guest\)/)).toBeInTheDocument();
     expect(
