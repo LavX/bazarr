@@ -79,6 +79,7 @@ import {
 import { BuildKey } from "@/utilities";
 import { ASSERT } from "@/utilities/console";
 import { getAvatarPaletteIndex } from "./avatar-palette";
+import { CredentialPoolSection } from "./CredentialPoolSection";
 import { ProviderInfo, ProviderList } from "./list";
 import {
   ALL_LANGUAGE_OPTIONS,
@@ -1592,6 +1593,13 @@ const ProviderTool: FunctionComponent<ProviderToolProps> = ({
                   </MantineText>
                   {inputs}
                 </Stack>
+              )}
+
+              {info && settingsKey === "settings-general-enabled_providers" && (
+                <CredentialPoolSection
+                  providerId={info.key}
+                  inputs={info.inputs}
+                />
               )}
 
               {info &&

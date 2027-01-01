@@ -589,6 +589,12 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "whisper/settings": {"GET": _ADMIN, "POST": _ADMIN},
     "whisper/test": {"POST": _ADMIN},
     "providers": {"GET": _ADMIN, "POST": _ADMIN},
+    "providers/<string:provider_id>/credentials": {"GET": _ADMIN, "POST": _ADMIN},
+    "providers/<string:provider_id>/credentials/<int:entry_id>": {
+        "PATCH": _ADMIN,
+        "DELETE": _ADMIN,
+    },
+    "providers/<string:provider_id>/credentials/<int:entry_id>/test": {"POST": _ADMIN},
     "providers/priorities": {"GET": _ADMIN, "POST": _ADMIN},
     "providers/flaresolverr": {"GET": _ADMIN, "POST": _ADMIN},
     "providers/flaresolverr/test": {"POST": _ADMIN},

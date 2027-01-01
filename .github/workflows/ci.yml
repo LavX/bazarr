@@ -583,6 +583,7 @@ jobs:
             tests/bazarr/test_anime_scoring_and_tracks.py \
             tests/bazarr/test_subtitle_trash.py \
             tests/bazarr/test_provisional_ai_upgrade.py \
+            tests/bazarr/test_provider_credential_pools.py \
             tests/subliminal_patch/test_ass_scoring.py \
             tests/subliminal_patch/test_subliminal_rebase.py \
             tests/subliminal_patch/test_filebot_refiner.py \

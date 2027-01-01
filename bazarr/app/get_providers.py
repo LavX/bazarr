@@ -955,6 +955,28 @@ def provider_throttle(
             if issubclass(cls, valid_cls):
                 cls = valid_cls
 
+    # When a provider has a multi-account credential pool with at least one
+    # healthy entry remaining, isolate credential/quota failures per entry
+    # rather than stalling the entire provider.
+    if cls in (
+        TooManyRequests,
+        APIThrottled,
+        DownloadLimitExceeded,
+        AuthenticationError,
+    ):
+        try:
+            from provider_hub.credential_pool import has_healthy_pooled_credential
+
+            if has_healthy_pooled_credential(name):
+                logging.debug(
+                    "BAZARR skipping provider-wide throttle for %s (%s): healthy pooled credentials remain",
+                    name,
+                    cls_name,
+                )
+                return False
+        except Exception:
+            pass
+
     throttle_data = provider_throttle_map().get(
         name, provider_throttle_map()["default"]
     ).get(cls, None) or provider_throttle_map()["default"].get(cls, None)

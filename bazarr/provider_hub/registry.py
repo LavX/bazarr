@@ -1113,9 +1113,10 @@ class SdkHubProxyProvider(HubProxyProvider):
             ProviderCallInterruptedError,
             ProviderExcludedWhileQueuedError,
         )
+        from subliminal.exceptions import DownloadLimitExceeded
         from subliminal_patch.exceptions import TooManyRequests
 
-        from . import host_ops, plugin_host
+        from . import credential_pool, host_ops, plugin_host
 
         if self.admit is not None and not self.admit():
             raise ProviderExcludedWhileQueuedError(self.provider_name)
@@ -1125,44 +1126,42 @@ class SdkHubProxyProvider(HubProxyProvider):
             raw_manifest.get("permissions") if isinstance(raw_manifest, Mapping) else ()
         )
         allow_network = isinstance(perms, list) and "network" in perms
-        try:
-            ctx, sdk_cfg, sdk_secrets = plugin_host.optional_context_config(
-                self.provider_name
-            )
-            merged_cfg = {**dict(self.config), **dict(sdk_cfg)}
-            if call is not None:
-                merged_cfg = call.config(merged_cfg)
-            call_secrets: dict[str, str] = {}
-            legacy_secrets: dict[str, str] = {}
-            for key in getattr(manifest, "secret_fields", ()) or ():
-                val = merged_cfg.pop(key, None)
-                if isinstance(val, str) and val:
-                    legacy_secrets[key] = val
-            if ctx is not None:
-                filtered = plugin_host._secrets_for(ctx, merged_cfg, sdk_secrets)
-                if filtered:
-                    call_secrets.update(filtered)
-            else:
-                call_secrets.update(legacy_secrets)
-            from .capabilities import cancel_event_for, current_search_context
 
-            search_ctx = current_search_context()
-            job_id = (
-                search_ctx.get("job_id") if isinstance(search_ctx, Mapping) else None
-            )
-            cancel_event = (
-                search_ctx.get("cancel_event")
-                if isinstance(search_ctx, Mapping)
-                else None
-            )
-            if cancel_event is None and job_id is not None:
-                cancel_event = cancel_event_for(job_id=job_id)
+        ctx, sdk_cfg, sdk_secrets = plugin_host.optional_context_config(
+            self.provider_name
+        )
+        base_cfg = {**dict(self.config), **dict(sdk_cfg)}
+        if call is not None:
+            base_cfg = call.config(base_cfg)
+        base_secrets: dict[str, str] = {}
+        legacy_secrets: dict[str, str] = {}
+        for key in getattr(manifest, "secret_fields", ()) or ():
+            val = base_cfg.pop(key, None)
+            if isinstance(val, str) and val:
+                legacy_secrets[key] = val
+        if ctx is not None:
+            filtered = plugin_host._secrets_for(ctx, base_cfg, sdk_secrets)
+            if filtered:
+                base_secrets.update(filtered)
+        else:
+            base_secrets.update(legacy_secrets)
 
-            def _is_cancelled() -> bool:
-                if cancel_event is not None and cancel_event.is_set():
-                    return True
-                return bool(self._stopping)
+        from .capabilities import cancel_event_for, current_search_context
 
+        search_ctx = current_search_context()
+        job_id = search_ctx.get("job_id") if isinstance(search_ctx, Mapping) else None
+        cancel_event = (
+            search_ctx.get("cancel_event") if isinstance(search_ctx, Mapping) else None
+        )
+        if cancel_event is None and job_id is not None:
+            cancel_event = cancel_event_for(job_id=job_id)
+
+        def _is_cancelled() -> bool:
+            if cancel_event is not None and cancel_event.is_set():
+                return True
+            return bool(self._stopping)
+
+        def _invoke_once(merged_cfg: dict[str, Any], call_secrets: dict[str, str]):
             with host_ops.provider_no_subtitle_write():
                 return plugin_host.call_plugin(
                     self.provider_name,
@@ -1177,16 +1176,90 @@ class SdkHubProxyProvider(HubProxyProvider):
                     job_id=job_id,
                     spillover_io=True,
                 )
-        except plugin_host.PluginHostError as exc:
+
+        def _map_host_error(exc: plugin_host.PluginHostError):
             if exc.code == "cancelled":
-                raise ProviderCallInterruptedError(self.provider_name) from exc
+                return ProviderCallInterruptedError(self.provider_name)
             if exc.code == "auth_required":
-                raise AuthenticationError(exc.message) from exc
+                return AuthenticationError(exc.message)
+            if exc.code == "download_limit":
+                return DownloadLimitExceeded(exc.message)
             if exc.code == "rate_limited":
-                raise TooManyRequests(exc.message) from exc
+                return TooManyRequests(exc.message)
             if exc.code in ("dependency_unavailable", "unavailable", "not_configured"):
-                raise ServiceUnavailable(exc.message) from exc
-            raise WorkerError(exc.message) from exc
+                return ServiceUnavailable(exc.message)
+            return WorkerError(exc.message)
+
+        use_pool = credential_pool.has_configured_pool(self.provider_name)
+        if not use_pool:
+            try:
+                return _invoke_once(base_cfg, base_secrets)
+            except plugin_host.PluginHostError as exc:
+                raise _map_host_error(exc) from exc
+
+        tried_ids: set[int] = set()
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            cred = credential_pool.select_credential(
+                self.provider_name, exclude_entry_ids=tried_ids
+            )
+            if cred is None:
+                if last_exc is not None:
+                    raise last_exc
+                raise TooManyRequests(
+                    f"All pooled credentials for {self.provider_name} are currently cooling down"
+                )
+            tried_ids.add(cred.entry_id)
+            call_cfg = dict(base_cfg)
+            if cred.non_secret_overrides:
+                call_cfg.update(cred.non_secret_overrides)
+            call_cfg["credential_slot_id"] = cred.slot_id
+            call_secrets = {**base_secrets, **cred.secrets}
+            try:
+                response = _invoke_once(call_cfg, call_secrets)
+            except plugin_host.PluginHostError as exc:
+                mapped = _map_host_error(exc)
+                if exc.code in ("rate_limited", "download_limit", "auth_required"):
+                    error_kind = (
+                        "exhausted"
+                        if exc.code == "download_limit"
+                        else (
+                            "auth_failed"
+                            if exc.code == "auth_required"
+                            else "throttled"
+                        )
+                    )
+                    has_peer = credential_pool.record_call_failure(
+                        self.provider_name,
+                        cred.entry_id,
+                        error_kind=error_kind,
+                        retry_after=getattr(exc, "retry_after", None),
+                        error_code=exc.code,
+                    )
+                    last_exc = mapped
+                    if has_peer and attempt == 0:
+                        logger.info(
+                            "Provider %s credential '%s' hit %s; failing over to next healthy entry",
+                            self.provider_name,
+                            cred.label,
+                            exc.code,
+                        )
+                        continue
+                raise mapped from exc
+            quota_meta = (
+                response.get("quota")
+                if isinstance(response, Mapping)
+                and isinstance(response.get("quota"), Mapping)
+                else None
+            )
+            credential_pool.record_call_success(
+                cred.entry_id,
+                is_download=(op == "download"),
+                quota_headers=quota_meta,
+            )
+            return response
+        assert last_exc is not None
+        raise last_exc
 
     def list_subtitles(self, video, languages):
         from . import host_ops
