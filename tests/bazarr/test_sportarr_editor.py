@@ -222,12 +222,16 @@ def embedded_translate(sports_event, schema_session, monkeypatch, tmp_path):
         hi=False,
         forced=False,
         arr_instance_id=None,
+        codec=None,
+        stream_index=None,
     ):
         recorded["extracted"] = {
             "video_path": video_path,
             "language_code2": language_code2,
             "media_type": media_type,
             "arr_instance_id": arr_instance_id,
+            "codec": codec,
+            "stream_index": stream_index,
         }
         return str(extracted)
 
@@ -297,6 +301,16 @@ def test_the_embedded_branch_reads_the_owner_off_the_row(embedded_translate):
 
     assert call(arr_instance_id=None) == ("", 204)
     assert recorded["extracted"]["arr_instance_id"] == 42
+
+
+def test_the_embedded_sports_branch_forwards_codec_and_stream_index(
+    embedded_translate,
+):
+    call, recorded = embedded_translate
+
+    assert call(codec="ass", stream_index="2") == ("", 204)
+    assert recorded["extracted"]["codec"] == "ass"
+    assert recorded["extracted"]["stream_index"] == 2
 
 
 def test_an_unknown_sports_event_is_not_reported_as_a_missing_movie(embedded_translate):
