@@ -1,14 +1,14 @@
 """Add stream_index identity column to table_embedded_track_hidden.
 
 Revision ID: d1f5a9b3c204
-Revises: b8e3f1a4c920
+Revises: e2a6c9d4b317
 """
 
 from alembic import op
 import sqlalchemy as sa
 
 revision = "d1f5a9b3c204"
-down_revision = "b8e3f1a4c920"
+down_revision = "e2a6c9d4b317"
 branch_labels = None
 depends_on = None
 
