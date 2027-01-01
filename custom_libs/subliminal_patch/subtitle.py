@@ -170,6 +170,7 @@ class Subtitle(Subtitle_):
         self._is_valid = False
         self.use_original_format = original_format
         self._og_format = subtitle_format
+        self._og_content = None
         self.matches = set()
 
     @property
@@ -473,6 +474,7 @@ class Subtitle(Subtitle_):
                 subs = pysubs2.SSAFile.from_string(text, fps=sub_fps)
 
             if not self.use_original_format:
+                self._og_content = self.content
                 serialized = (
                     to_subrip(subs)
                     if subs.format == "srt"

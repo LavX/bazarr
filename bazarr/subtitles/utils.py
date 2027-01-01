@@ -105,8 +105,12 @@ def _get_source_video(path, title, sceneName, providers, source):
                 )
         video.source_context = source
         refine_from_source(path, video, source)
+        if source.kind != "sports_event":
+            plugin_refiner = registered_refiners.get("plugin_metadata")
+            if plugin_refiner is not None:
+                plugin_refiner(path, video)
         if is_episode and video.episode is not None:
-            for key in ("plugin_metadata", "anidb", "anilist"):
+            for key in ("anidb", "anilist"):
                 refiner = registered_refiners.get(key)
                 if refiner is not None:
                     refiner(path, video)

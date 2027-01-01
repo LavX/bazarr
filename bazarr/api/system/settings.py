@@ -24,6 +24,7 @@ from app.event_handler import event_stream
 from app.host_policy import trusted_proxy_error
 from app.proxy_monitor import reset_scheme_mismatch_count
 from app.config import (
+    settings,
     save_settings,
     get_settings,
     validate_metadata_settings,
@@ -32,7 +33,10 @@ from app.config import (
     SettingsFollowupError,
 )
 from app.scheduler import scheduler  # noqa: F401
-from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
+from subtitles.indexer.missing_refresh import (
+    queue_embedded_reindex_for_profiles,
+    queue_missing_subtitles_recalculation,
+)
 from subtitles.language_profiles import (
     validate_combine_rule,
     CombineRuleError,
@@ -129,6 +133,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
             )
 
     deleted_profile_ids = []
+    signs_only_changed_profile_ids = []
     if profiles is not None:
         existing_ids = database.execute(select(TableLanguagesProfiles.profileId)).all()
         existing = [x.profileId for x in existing_ids]
@@ -161,6 +166,10 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                 )
                 merged_anime_prefs = dict(prior_anime_prefs)
                 merged_anime_prefs.update(validated_anime_prefs)
+                if item["profileId"] in existing and bool(
+                    prior_anime_prefs.get("ignore_signs_only_tracks")
+                ) != bool(merged_anime_prefs.get("ignore_signs_only_tracks")):
+                    signs_only_changed_profile_ids.append(int(item["profileId"]))
                 plugin_options_value = encode_profile_storage_options(
                     merged_plugin_opts, merged_anime_prefs
                 )
@@ -249,6 +258,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
     # and the untouched enable checkbox is not in the form to turn it
     # back on.
     forget_deleted_language_profiles(deleted_profile_ids)
+    return signs_only_changed_profile_ids
 
 
 def _best_effort(action, *args):
@@ -268,7 +278,14 @@ def _queue_recalculation():
     return queue_missing_subtitles_recalculation() is not None
 
 
-def _after_settings_rows(enabled_languages, profiles):
+def _queue_embedded_reindex_for_profiles(profile_ids):
+    """Queue embedded-subtitle reindexing for profiles whose signs-only filter changed."""
+    return queue_embedded_reindex_for_profiles(profile_ids) is not None
+
+
+def _after_settings_rows(
+    enabled_languages, profiles, signs_only_changed_profile_ids=None
+):
     """Announce a save whose configuration and rows are written, and queue its work.
 
     Every step runs whichever other one fails, and none raises: the save is kept
@@ -287,6 +304,13 @@ def _after_settings_rows(enabled_languages, profiles):
     # changed. The response does not wait for it.
     if profiles is not None:
         done.append(_best_effort(_queue_recalculation))
+    if signs_only_changed_profile_ids and settings.general.use_embedded_subs:
+        done.append(
+            _best_effort(
+                _queue_embedded_reindex_for_profiles,
+                signs_only_changed_profile_ids,
+            )
+        )
 
     # Other open pages reload the settings, as they do after any written save.
     done.append(_best_effort(event_stream, "settings"))
@@ -424,8 +448,14 @@ class SystemSettings(Resource):
         if trusted_proxy_updated:
             reset_scheme_mismatch_count()
 
-        _write_settings_rows(enabled_languages, profiles, notifications)
-        applied = _after_settings_rows(enabled_languages, profiles)
+        signs_only_changed_profile_ids = _write_settings_rows(
+            enabled_languages, profiles, notifications
+        )
+        applied = _after_settings_rows(
+            enabled_languages,
+            profiles,
+            signs_only_changed_profile_ids=signs_only_changed_profile_ids,
+        )
         if isinstance(refresh_error, MetadataFollowupError):
             return {
                 "code": "discover_settings_refresh_failed",

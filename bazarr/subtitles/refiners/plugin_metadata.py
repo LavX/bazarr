@@ -35,21 +35,26 @@ _POSITIVE_INT_FIELDS = frozenset(
 def _positive_int(value: Any) -> int | None:
     if isinstance(value, bool) or value is None:
         return None
-    try:
-        num = int(value)
-    except (TypeError, ValueError):
-        return None
-    return num if num > 0 else None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit():
+            num = int(text)
+            return num if num > 0 else None
+    return None
 
 
 def _non_negative_int(value: Any) -> int | None:
     if isinstance(value, bool) or value is None:
         return None
-    try:
-        num = int(value)
-    except (TypeError, ValueError):
-        return None
-    return num if num >= 0 else None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit():
+            return int(text)
+    return None
 
 
 def _active_metadata_refiner_plugins() -> list[tuple[str, bool]]:
@@ -134,22 +139,33 @@ def _apply_identifiers(video: Any, identifiers: Mapping[str, Any]) -> bool:
         video.absolute_episode = identifiers["absolute_episode"]
         applied = True
 
+    is_episode = hasattr(video, "series")
     if (
         "tvdb_id" in identifiers
         and not getattr(video, "series_tvdb_id", None)
         and not getattr(video, "tvdb_id", None)
     ):
-        if hasattr(video, "series"):
+        if is_episode:
             video.series_tvdb_id = identifiers["tvdb_id"]
         else:
             video.tvdb_id = identifiers["tvdb_id"]
         applied = True
-    if "tmdb_id" in identifiers and not getattr(video, "tmdb_id", None):
-        video.tmdb_id = identifiers["tmdb_id"]
-        applied = True
-    if "imdb_id" in identifiers and not getattr(video, "imdb_id", None):
-        video.imdb_id = identifiers["imdb_id"]
-        applied = True
+    if "tmdb_id" in identifiers:
+        if is_episode:
+            if not getattr(video, "series_tmdb_id", None):
+                video.series_tmdb_id = identifiers["tmdb_id"]
+                applied = True
+        elif not getattr(video, "tmdb_id", None):
+            video.tmdb_id = identifiers["tmdb_id"]
+            applied = True
+    if "imdb_id" in identifiers:
+        if is_episode:
+            if not getattr(video, "series_imdb_id", None):
+                video.series_imdb_id = identifiers["imdb_id"]
+                applied = True
+        elif not getattr(video, "imdb_id", None):
+            video.imdb_id = identifiers["imdb_id"]
+            applied = True
     return applied
 
 
@@ -174,7 +190,9 @@ def _build_media_payload(path: str, video: Any) -> dict[str, Any]:
         "tvdb_id": _positive_int(
             getattr(video, "series_tvdb_id", None) or getattr(video, "tvdb_id", None)
         ),
-        "tmdb_id": _positive_int(getattr(video, "tmdb_id", None)),
+        "tmdb_id": _positive_int(
+            getattr(video, "series_tmdb_id", None) or getattr(video, "tmdb_id", None)
+        ),
         "imdb_id": getattr(video, "series_imdb_id", None)
         or getattr(video, "imdb_id", None),
     }

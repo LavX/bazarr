@@ -734,7 +734,23 @@ def _missing(item, listing, audio_language, target):
     )
 
 
-def _embedded_listing(data, hidden=()):
+def _ignore_signs_only_for_item(item, connection) -> bool:
+    """Return True if *item*'s effective language profile opts into ignoring signs-only tracks."""
+    group = repository.get_item_group(item, connection)
+    library = repository.get_library(item.library_id, connection)
+    profile_id = effective_profile_id(item, group, library)
+    if profile_id is None:
+        return False
+    from subtitles.language_profiles import extract_profile_anime_prefs
+
+    return bool(
+        extract_profile_anime_prefs(get_profiles_list(profile_id=profile_id)).get(
+            "ignore_signs_only_tracks"
+        )
+    )
+
+
+def _embedded_listing(data, hidden=(), *, ignore_signs_only=False):
     if not settings.general.use_embedded_subs:
         return []
     ignored = {
@@ -747,6 +763,14 @@ def _embedded_listing(data, hidden=()):
     for language, forced, hi, codec, *title in embedded_subtitles_from_metadata(data):
         code = alpha2_from_alpha3(language)
         if code and not ignored.get(normalize_codec(codec)):
+            track_title = title[0] if title else None
+            if ignore_signs_only and not forced and track_title:
+                from subtitles.anime_tracks import classify_track_metadata
+
+                if classify_track_metadata(title=track_title, forced=False)[
+                    "is_signs_only"
+                ]:
+                    continue
             code = normalize_subtitle_language_variant(code, forced=forced, hi=hi)
             if code in hidden_set:
                 continue
@@ -952,7 +976,13 @@ def index_item(
             from subtitles.embedded_hidden import hidden_languages
 
             hidden = hidden_languages(connection, "source", [item_id], None)
-            listing = _embedded_listing(data, hidden=hidden) + external
+            ignore_signs_only = _ignore_signs_only_for_item(current, connection)
+            listing = (
+                _embedded_listing(
+                    data, hidden=hidden, ignore_signs_only=ignore_signs_only
+                )
+                + external
+            )
             values = {}
             audio_language = current.audio_language
             if blob is not None:
@@ -1148,14 +1178,29 @@ def recalculate_missing_subtitles(
                 from subtitles.embedded_hidden import hidden_languages
 
                 hidden = hidden_languages(connection, "source", [current_id], None)
+                ignore_signs_only = _ignore_signs_only_for_item(item, connection)
                 if data:
-                    embedded = _embedded_listing(data, hidden=hidden)
+                    embedded = _embedded_listing(
+                        data, hidden=hidden, ignore_signs_only=ignore_signs_only
+                    )
                 else:
-                    embedded = [
-                        entry
-                        for entry in partition_embedded_entries(item.subtitles)[0]
-                        if entry[0] not in hidden
-                    ]
+                    embedded = []
+                    for entry in partition_embedded_entries(item.subtitles)[0]:
+                        if entry[0] in hidden:
+                            continue
+                        if (
+                            ignore_signs_only
+                            and len(entry) > 4
+                            and entry[4]
+                            and ":forced" not in str(entry[0])
+                        ):
+                            from subtitles.anime_tracks import classify_track_metadata
+
+                            if classify_track_metadata(title=entry[4], forced=False)[
+                                "is_signs_only"
+                            ]:
+                                continue
+                        embedded.append(entry)
             listing = embedded + external
             subtitles = str(listing)
             missing = str(_missing(item, listing, item.audio_language, connection))

@@ -2045,7 +2045,7 @@ class SZProviderPool(ProviderPool):
 
     def download_best_subtitles(self, subtitles, video, languages, min_score=0, hearing_impaired=False, only_one=False,
                                 use_original_format=False, fallback_allowed=False, candidate_sink=None,
-                                defer_fallback_providers=False):
+                                defer_fallback_providers=False, candidate_guard=None):
         """Download the best matching subtitles.
 
         patch:
@@ -2103,6 +2103,7 @@ class SZProviderPool(ProviderPool):
         # not one per candidate, and a concurrent search may still use it.
         skip_reasons = {}
         skipped_providers = set()
+        rejected_by_guard = {}
 
         def _try_tier(tier_candidates):
             for subtitle, score, _score_without_hash, matches, orig_matches in tier_candidates:
@@ -2153,10 +2154,31 @@ class SZProviderPool(ProviderPool):
                 # make sure to preserve original subtitles format if requested
                 subtitle.use_original_format = use_original_format
 
+                if candidate_guard is not None:
+                    pre_reason = candidate_guard(subtitle, downloaded=False)
+                    if pre_reason:
+                        logger.info(
+                            "%r: Skipping subtitle candidate before download (%s)",
+                            subtitle,
+                            pre_reason,
+                        )
+                        rejected_by_guard[id(subtitle)] = pre_reason
+                        continue
+
                 # download
                 logger.debug("%r: Trying to download subtitle with matches %s, score: %s; release(s): %s", subtitle,
                              matches, score, subtitle.release_info)
                 if self.download_subtitle(subtitle):
+                    if candidate_guard is not None:
+                        post_reason = candidate_guard(subtitle, downloaded=True)
+                        if post_reason:
+                            logger.info(
+                                "%r: Skipping downloaded subtitle candidate (%s)",
+                                subtitle,
+                                post_reason,
+                            )
+                            rejected_by_guard[id(subtitle)] = post_reason
+                            continue
                     subtitle.score = score
                     downloaded_subtitles.append(subtitle)
 
@@ -2218,7 +2240,7 @@ class SZProviderPool(ProviderPool):
             # two distinct candidates can compare equal.
             downloaded_ids = {id(s) for s in downloaded_subtitles}
             for subtitle, score, _score_without_hash, matches, orig_matches in scored_subtitles:
-                candidate_sink.append({
+                record = {
                     'provider_name': subtitle.provider_name,
                     'release_info': getattr(subtitle, 'release_info', None),
                     'score': score,
@@ -2234,7 +2256,10 @@ class SZProviderPool(ProviderPool):
                     # what this subtitle would score under other circumstances
                     # cannot tell that from the pre-score matches.
                     'scored_matches': sorted(matches or ()),
-                })
+                }
+                if id(subtitle) in rejected_by_guard:
+                    record['rejected_reason'] = rejected_by_guard[id(subtitle)]
+                candidate_sink.append(record)
             for subtitle, _reason in rejected_wrong_episode:
                 candidate_sink.append({
                     'provider_name': subtitle.provider_name,

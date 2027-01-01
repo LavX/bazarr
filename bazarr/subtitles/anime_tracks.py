@@ -274,6 +274,30 @@ def compute_anime_score_modifier(
     return max(-100, min(100, delta))
 
 
+def is_effective_ass_output(
+    subtitle: Any, *, use_original_format: bool | None = None
+) -> bool:
+    """Return True if *subtitle* will actually be saved as `.ass` or `.ssa`.
+
+    When ``original_format`` is disabled on a profile, ``Subtitle.is_valid()``
+    converts ASS/SSA candidates to SRT before saving, so ``is_ass_subtitle()``
+    (which checks source filenames and release metadata) would over-report ASS.
+    """
+    if subtitle is None:
+        return False
+    effective_original = (
+        use_original_format
+        if use_original_format is not None
+        else getattr(subtitle, "use_original_format", None)
+    )
+    if effective_original is False:
+        return False
+    fmt = getattr(subtitle, "format", None)
+    if isinstance(fmt, str) and fmt.strip():
+        return fmt.strip().lower().lstrip(".") in ASS_FORMATS
+    return is_ass_subtitle(subtitle)
+
+
 def check_anime_candidate_guard(
     subtitle: Any,
     anime_prefs: Mapping[str, bool] | None,
@@ -282,6 +306,8 @@ def check_anime_candidate_guard(
     existing_subtitle_path: str | None = None,
     target_forced: bool = False,
     duration_seconds: float | None = None,
+    downloaded: bool = True,
+    use_original_format: bool | None = None,
 ) -> str | None:
     """Return a rejection reason string if opt-in anime profile guards block *subtitle*."""
     if not anime_prefs:
@@ -299,33 +325,56 @@ def check_anime_candidate_guard(
     if ignore_signs and not target_forced:
         if flags["is_signs_only"]:
             return "signs_only_metadata"
-        content = getattr(subtitle, "content", None)
-        fmt = getattr(subtitle, "format", None)
-        if content and is_signs_only_content(
-            content, fmt, duration_seconds=duration_seconds
-        ):
-            return "signs_only_content"
+        if downloaded:
+            # Inspect raw pre-conversion bytes when original_format=False
+            # caused Subtitle.is_valid() to convert ASS/SSA into SRT.
+            raw_content = getattr(subtitle, "_og_content", None)
+            if raw_content is None:
+                raw_content = getattr(subtitle, "content", None)
+            raw_fmt = getattr(subtitle, "_og_format", None) or getattr(
+                subtitle, "format", None
+            )
+            if not raw_fmt and is_ass_subtitle(subtitle):
+                raw_fmt = "ass"
+            if raw_content and is_signs_only_content(
+                raw_content, raw_fmt, duration_seconds=duration_seconds
+            ):
+                return "signs_only_content"
 
     if (
         is_upgrade
         and prefer_ass
         and existing_subtitle_path
         and is_ass_path(existing_subtitle_path)
-        and not is_ass_subtitle(subtitle)
     ):
-        existing_is_signs = False
-        try:
-            if os.path.isfile(existing_subtitle_path):
-                with open(existing_subtitle_path, "rb") as fh:
-                    raw_existing = fh.read(2 * 1024 * 1024)
-                existing_is_signs = is_signs_only_content(
-                    raw_existing,
-                    os.path.splitext(existing_subtitle_path)[1],
-                    duration_seconds=duration_seconds,
-                )
-        except OSError:
+        effective_original = (
+            use_original_format
+            if use_original_format is not None
+            else getattr(subtitle, "use_original_format", None)
+        )
+        # Pre-download, only reject if original_format is off (guaranteed SRT output).
+        # Otherwise defer format verification until after download/is_valid() sets format.
+        will_downgrade = (
+            effective_original is False
+            if not downloaded
+            else not is_effective_ass_output(
+                subtitle, use_original_format=use_original_format
+            )
+        )
+        if will_downgrade:
             existing_is_signs = False
-        if not existing_is_signs:
-            return "prefer_ass_no_downgrade"
+            try:
+                if os.path.isfile(existing_subtitle_path):
+                    with open(existing_subtitle_path, "rb") as fh:
+                        raw_existing = fh.read(2 * 1024 * 1024)
+                    existing_is_signs = is_signs_only_content(
+                        raw_existing,
+                        os.path.splitext(existing_subtitle_path)[1],
+                        duration_seconds=duration_seconds,
+                    )
+            except OSError:
+                existing_is_signs = False
+            if not existing_is_signs:
+                return "prefer_ass_no_downgrade"
 
     return None

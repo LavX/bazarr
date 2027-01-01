@@ -547,7 +547,10 @@ def get_anime_format_score_modifier(subtitle):
     if not anime_prefs:
         return 0
     target_lang = ctx.get("target_language")
-    target_forced = bool(getattr(target_lang, "forced", False))
+    target_forced = bool(
+        getattr(target_lang, "forced", False)
+        or getattr(getattr(subtitle, "language", None), "forced", False)
+    )
     return compute_anime_score_modifier(
         subtitle,
         anime_prefs,
