@@ -18,6 +18,8 @@ describe("App", () => {
       }),
     );
 
+    delete (window as Partial<Window>).Bazarr;
+
     customRender(<App />);
 
     expect(screen.getByText("Bazarr+ is starting up")).toBeInTheDocument();
