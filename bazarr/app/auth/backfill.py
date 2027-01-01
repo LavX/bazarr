@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -192,10 +191,6 @@ def _check_undecryptable_keys(session, master_key: str, settings_obj=None) -> No
         invalidate_cache()
 
 
-def _reset_password_digest(value: str) -> str:
-    return hashlib.sha256(f"bazarr-admin-reset:{value}".encode("utf-8")).hexdigest()
-
-
 def _system_has_reset_hash_column(session) -> bool:
     try:
         bind = session.get_bind()
@@ -219,9 +214,10 @@ def apply_admin_password_reset(
 ) -> bool:
     """Apply ``BAZARR_RESET_ADMIN_PASSWORD`` once per distinct non-empty value.
 
-    Stores a SHA-256 digest of the last applied value in ``system.admin_reset_hash``
-    so leaving the environment variable set across restarts does not clobber a
-    later password change or re-revoke sessions. Never logs the password value.
+    Stores a salted PBKDF2 verifier of the last applied value in
+    ``system.admin_reset_hash`` so leaving the environment variable set across
+    restarts does not clobber a later password change or re-revoke sessions,
+    without weakening offline cracking resistance. Never logs the password value.
     """
     raw = (
         os.environ.get(RESET_ADMIN_PASSWORD_ENV, "")
@@ -240,10 +236,18 @@ def apply_admin_password_reset(
                 )
         return False
 
-    digest = _reset_password_digest(raw)
+    from utilities.helper import _verify_password, hash_password
+
     if has_system_col:
         sys_row = session.execute(select(System).limit(1)).scalar_one_or_none()
-        if sys_row is not None and str(sys_row.admin_reset_hash or "") == digest:
+        stored_reset = (
+            str(sys_row.admin_reset_hash or "") if sys_row is not None else ""
+        )
+        if (
+            stored_reset
+            and stored_reset.startswith("pbkdf2:")
+            and _verify_password(raw, stored_reset)
+        ):
             return False
 
     admin = session.execute(
@@ -252,14 +256,14 @@ def apply_admin_password_reset(
     if admin is None:
         return False
 
-    from utilities.helper import hash_password
-
     now = datetime.now()
+    pw_hash = hash_password(raw)
+    reset_verifier = hash_password(raw)
     session.execute(
         sa_update(TableUsers)
         .where(TableUsers.id == int(admin.id))
         .values(
-            password_hash=hash_password(raw),
+            password_hash=pw_hash,
             enabled=1,
             auth_epoch=int(admin.auth_epoch) + 1,
             updated_at=now,
@@ -270,14 +274,14 @@ def apply_admin_password_reset(
         if sys_row is None:
             session.execute(
                 insert(System).values(
-                    configured="0", updated="0", admin_reset_hash=digest
+                    configured="0", updated="0", admin_reset_hash=reset_verifier
                 )
             )
         else:
             session.execute(
                 sa_update(System)
                 .where(System.id == int(sys_row.id))
-                .values(admin_reset_hash=digest)
+                .values(admin_reset_hash=reset_verifier)
             )
     invalidate_cache()
     from app.config import settings as live_settings

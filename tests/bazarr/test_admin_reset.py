@@ -132,6 +132,9 @@ def test_reset_env_resets_once_bumps_epoch_and_is_idempotent_on_second_boot(
     admin1 = session.execute(
         select(TableUsers).where(TableUsers.is_bootstrap == 1)
     ).scalar_one()
+    sys1 = session.execute(select(System).limit(1)).scalar_one()
+    assert str(sys1.admin_reset_hash or "").startswith("pbkdf2:")
+    assert sys1.admin_reset_hash != admin1.password_hash
     assert int(admin1.auth_epoch) == 2
     assert _verify_password(recovery_pw, str(admin1.password_hash))
     assert not _verify_password("OldPassword#1", str(admin1.password_hash))
