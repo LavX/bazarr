@@ -81,6 +81,7 @@ const UsersPanel: FunctionComponent<UsersPanelProps> = ({
   const [editing, setEditing] = useState<UserAccount | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [revealToken, setRevealToken] = useState<string | null>(null);
+  const [reloadAfterReveal, setReloadAfterReveal] = useState(false);
   const [confirmRotate, setConfirmRotate] = useState<UserAccount | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<UserAccount | null>(null);
 
@@ -175,6 +176,7 @@ const UsersPanel: FunctionComponent<UsersPanelProps> = ({
         {
           onSuccess: (created) => {
             setEditorOpen(false);
+            setReloadAfterReveal(false);
             setRevealToken(created.api_key ?? null);
           },
           onError: (err) =>
@@ -443,9 +445,11 @@ const UsersPanel: FunctionComponent<UsersPanelProps> = ({
               loading={rotateKey.isPending}
               onClick={() => {
                 if (!confirmRotate) return;
+                const isSelf = confirmRotate.id === currentUserId;
                 rotateKey.mutate(confirmRotate.id, {
                   onSuccess: (res) => {
                     setConfirmRotate(null);
+                    setReloadAfterReveal(isSelf);
                     setRevealToken(res.api_key ?? null);
                   },
                 });
@@ -535,7 +539,14 @@ const UsersPanel: FunctionComponent<UsersPanelProps> = ({
 
       <TokenRevealModal
         token={revealToken}
-        onClose={() => setRevealToken(null)}
+        onClose={() => {
+          const shouldReload = reloadAfterReveal;
+          setRevealToken(null);
+          setReloadAfterReveal(false);
+          if (shouldReload) {
+            onReload();
+          }
+        }}
         title="Copy user API key"
       />
     </QueryOverlay>

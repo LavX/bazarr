@@ -286,6 +286,41 @@ describe("Settings > UsersPanel", () => {
     });
     expect(confirmCount).toBe(1);
   });
+
+  it("reloads after closing TokenRevealModal when rotating the signed-in admin's own API key", async () => {
+    useSessionFixture(PERMISSIONS, {
+      user: { id: 1, username: "admin", is_bootstrap: true },
+      auth: { type: "form", password_min_length: 8 },
+    });
+    setupUsersHandlers();
+    server.use(
+      http.post("/api/system/users/1/api-key/rotate", () =>
+        HttpResponse.json({
+          data: { ...ADMIN_USER, api_key_prefix: "rot1" },
+          api_key: "rotated-self-key-xyz",
+        }),
+      ),
+    );
+
+    const onReload = vi.fn();
+    const user = userEvent.setup();
+    customRender(<UsersPanel onReload={onReload} />);
+
+    expect(await screen.findByText("admin")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Actions for admin" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /rotate api key/i }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /^rotate key$/i }),
+    );
+
+    expect(await screen.findByText("rotated-self-key-xyz")).toBeInTheDocument();
+    expect(onReload).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: /done/i }));
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Settings > RolesPanel", () => {
