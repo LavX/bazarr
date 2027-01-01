@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import datetime
 
-from sqlalchemy import insert, select, update as sa_update
+from sqlalchemy import inspect as sa_inspect, insert, select, update as sa_update
 
-from app.database import TableRoles, TableUsers
+from app.database import System, TableRoles, TableUsers
 from secret_store import crypto as _secret_crypto
 
 from .keys import (
@@ -23,6 +24,8 @@ from .keys import (
 from .store import PERMISSIONS, invalidate_cache
 
 logger = logging.getLogger(__name__)
+
+RESET_ADMIN_PASSWORD_ENV = "BAZARR_RESET_ADMIN_PASSWORD"
 
 STARTER_ROLES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
     ("administrator", "Administrator", PERMISSIONS, 1),
@@ -97,23 +100,81 @@ def _ensure_roles(session, *, seed_starters: bool) -> int:
     return int(admin_id)
 
 
-def _check_undecryptable_keys(session, master_key: str) -> None:
+def _check_undecryptable_keys(session, master_key: str, settings_obj=None) -> None:
     """Invalidate and log any user whose encrypted API key cannot be decrypted.
 
-    Marks the row with ``api_key_hash = ''`` so the broken key cannot match any
+    For the bootstrap administrator, re-wraps the configured ``settings.auth.apikey``
+    under the active master key whenever the stored key cannot be decrypted (or
+    its hash is empty), even when startup minted a fresh key with a different
+    prefix, so the admin can still sign in and rotate affected users. Other rows
+    are marked with ``api_key_hash = ''`` so the broken key cannot match any
     request and the user is flagged for rotation. Never aborts boot.
     """
+    configured_key = (
+        str(getattr(getattr(settings_obj, "auth", None), "apikey", "") or "").strip()
+        if settings_obj is not None
+        else ""
+    )
     rows = session.execute(
-        select(TableUsers.id, TableUsers.username, TableUsers.api_key_enc).where(
-            TableUsers.api_key_enc != "",
-            TableUsers.api_key_hash != "",
+        select(
+            TableUsers.id,
+            TableUsers.username,
+            TableUsers.is_bootstrap,
+            TableUsers.api_key_enc,
+            TableUsers.api_key_hash,
+            TableUsers.api_key_prefix,
+            TableUsers.auth_epoch,
+        ).where(
+            (TableUsers.api_key_enc != "") | (TableUsers.is_bootstrap == 1),
         )
     ).all()
     marked = 0
-    for user_id, username, api_key_enc in rows:
-        try:
-            decrypt_key(api_key_enc, master_key=master_key)
-        except ValueError:
+    for (
+        user_id,
+        username,
+        is_bootstrap,
+        api_key_enc,
+        api_key_hash,
+        api_key_prefix,
+        auth_epoch,
+    ) in rows:
+        if not bool(is_bootstrap) and (not api_key_enc or not api_key_hash):
+            continue
+        needs_rewrap = not api_key_hash or not api_key_enc
+        if not needs_rewrap:
+            try:
+                decrypt_key(api_key_enc, master_key=master_key)
+            except ValueError:
+                needs_rewrap = True
+        if not needs_rewrap:
+            continue
+
+        if bool(is_bootstrap) and configured_key:
+            new_prefix = key_prefix(configured_key)
+            updates: dict[str, object] = {
+                "api_key_hash": hash_key(configured_key, master_key=master_key),
+                "api_key_enc": encrypt_key(configured_key, master_key=master_key),
+                "api_key_prefix": new_prefix,
+                "updated_at": datetime.now(),
+            }
+            if api_key_prefix != new_prefix:
+                updates["auth_epoch"] = int(auth_epoch) + 1
+            session.execute(
+                sa_update(TableUsers)
+                .where(TableUsers.id == int(user_id))
+                .values(**updates)
+            )
+            logger.warning(
+                "Bootstrap administrator %r (id=%s) API key could not be "
+                "decrypted under the current master key; re-wrapped from "
+                "configured apikey",
+                username,
+                user_id,
+            )
+            marked += 1
+            continue
+
+        if api_key_hash:
             session.execute(
                 sa_update(TableUsers)
                 .where(TableUsers.id == int(user_id))
@@ -128,6 +189,121 @@ def _check_undecryptable_keys(session, master_key: str) -> None:
             marked += 1
     if marked:
         invalidate_cache()
+
+
+def _system_has_reset_hash_column(session) -> bool:
+    try:
+        conn = session.connection()
+    except Exception:
+        return False
+    if conn is None:
+        return False
+    inspector = sa_inspect(conn)
+    if not inspector.has_table("system"):
+        return False
+    return any(
+        col["name"] == "admin_reset_hash" for col in inspector.get_columns("system")
+    )
+
+
+def apply_admin_password_reset(
+    session,
+    settings_obj=None,
+    *,
+    reset_password: str | None = None,
+) -> bool:
+    """Apply ``BAZARR_RESET_ADMIN_PASSWORD`` once per distinct non-empty value.
+
+    Stores a salted PBKDF2 verifier of the last applied value in
+    ``system.admin_reset_hash`` so leaving the environment variable set across
+    restarts does not clobber a later password change or re-revoke sessions,
+    without weakening offline cracking resistance. Never logs the password value.
+    """
+    raw = (
+        os.environ.get(RESET_ADMIN_PASSWORD_ENV, "")
+        if reset_password is None
+        else reset_password
+    )
+    has_system_col = _system_has_reset_hash_column(session)
+    if not isinstance(raw, str) or not raw.strip():
+        if has_system_col:
+            sys_row = session.execute(select(System).limit(1)).scalar_one_or_none()
+            if sys_row is not None and sys_row.admin_reset_hash is not None:
+                session.execute(
+                    sa_update(System)
+                    .where(System.id == int(sys_row.id))
+                    .values(admin_reset_hash=None)
+                )
+        return False
+
+    from utilities.helper import _verify_password, hash_password
+
+    if has_system_col:
+        sys_row = session.execute(select(System).limit(1)).scalar_one_or_none()
+        stored_reset = (
+            str(sys_row.admin_reset_hash or "") if sys_row is not None else ""
+        )
+        if (
+            stored_reset
+            and stored_reset.startswith("pbkdf2:")
+            and _verify_password(raw, stored_reset)
+        ):
+            return False
+
+    admin = session.execute(
+        select(TableUsers).where(TableUsers.is_bootstrap == 1).limit(1)
+    ).scalar_one_or_none()
+    if admin is None:
+        return False
+
+    now = datetime.now()
+    pw_hash = hash_password(raw)
+    reset_verifier = hash_password(raw)
+    session.execute(
+        sa_update(TableUsers)
+        .where(TableUsers.id == int(admin.id))
+        .values(
+            password_hash=pw_hash,
+            enabled=1,
+            auth_epoch=int(admin.auth_epoch) + 1,
+            updated_at=now,
+        )
+    )
+    if has_system_col:
+        sys_row = session.execute(select(System).limit(1)).scalar_one_or_none()
+        if sys_row is None:
+            session.execute(
+                insert(System).values(
+                    configured="0", updated="0", admin_reset_hash=reset_verifier
+                )
+            )
+        else:
+            session.execute(
+                sa_update(System)
+                .where(System.id == int(sys_row.id))
+                .values(admin_reset_hash=reset_verifier)
+            )
+    invalidate_cache()
+    from app.config import settings as live_settings
+
+    if settings_obj is None or settings_obj is live_settings:
+        try:
+            from app.auth.generation import revoke_all_sessions
+
+            revoke_all_sessions()
+        except Exception:
+            logger.debug(
+                "Could not advance session generation during admin password reset",
+                exc_info=True,
+            )
+    logger.warning(
+        "Reset password for bootstrap administrator %r via %s and revoked "
+        "existing sessions. Unset %s after signing in.",
+        admin.username,
+        RESET_ADMIN_PASSWORD_ENV,
+        RESET_ADMIN_PASSWORD_ENV,
+    )
+    return True
 
 
 def backfill_users(session, settings_obj) -> None:
@@ -203,4 +379,6 @@ def backfill_users(session, settings_obj) -> None:
 
             write_config()
     else:
-        _check_undecryptable_keys(session, master_key)
+        _check_undecryptable_keys(session, master_key, settings_obj)
+
+    apply_admin_password_reset(session, settings_obj)

@@ -267,7 +267,12 @@ def test_backfill_marks_undecryptable_keys_without_failing_boot(backfill_db, cap
         .all()
     )
     assert len(rows) == 2
-    assert all(row.api_key_hash == "" for row in rows)
+    bootstrap_row = next(row for row in rows if row.is_bootstrap == 1)
+    reader_row = next(row for row in rows if row.is_bootstrap == 0)
+    assert bootstrap_row.api_key_hash == hash_key(
+        cfg_rotated.auth.apikey, master_key=new_master
+    )
+    assert reader_row.api_key_hash == ""
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 2
     assert all(second_key not in msg for msg in warnings)

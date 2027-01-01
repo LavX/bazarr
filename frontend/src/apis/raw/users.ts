@@ -13,6 +13,7 @@ export interface UserAccount {
   is_bootstrap: boolean;
   has_password: boolean;
   api_key_prefix: string;
+  needs_key_rotation?: boolean;
   created_at: string | null;
   updated_at: string | null;
   last_used_at: string | null;
