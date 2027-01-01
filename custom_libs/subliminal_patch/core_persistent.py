@@ -140,6 +140,7 @@ def download_best_subtitles(
     use_provider_priority=True,
     fallback_allowed=False,
     candidate_sink=None,
+    candidate_guard=None,
     **kwargs
 ):
     """``candidate_sink``, when given, is a list that receives one record per
@@ -169,6 +170,7 @@ def download_best_subtitles(
                 video, languages, pool_instance, min_score=min_score, hearing_impaired=hearing_impaired,
                 only_one=only_one, use_original_format=use_original_format,
                 fallback_allowed=fallback_allowed, candidate_sink=candidate_sink,
+                candidate_guard=candidate_guard,
             )
         else:
             to_list = languages - video.subtitle_languages
@@ -178,6 +180,7 @@ def download_best_subtitles(
             listed = pool_instance.list_subtitles(
                 video, to_list, exclude_providers=("whisperai",)
             )
+            guard_kwargs = {"candidate_guard": candidate_guard} if candidate_guard is not None else {}
             subtitles = pool_instance.download_best_subtitles(
                 listed,
                 video,
@@ -189,6 +192,7 @@ def download_best_subtitles(
                 fallback_allowed=False,
                 candidate_sink=candidate_sink,
                 defer_fallback_providers=True,
+                **guard_kwargs,
             )
             if (
                 not subtitles
@@ -219,7 +223,7 @@ def download_best_subtitles(
 
 
 def _download_prioritized(video, languages, pool_instance, min_score, hearing_impaired, only_one,
-                          use_original_format, fallback_allowed, candidate_sink):
+                          use_original_format, fallback_allowed, candidate_sink, candidate_guard=None):
     """The priority waterfall: list until every language is satisfied, then
     download, and when a language is still missing afterwards carry on from
     the provider after the one the listing stopped at.
@@ -256,6 +260,7 @@ def _download_prioritized(video, languages, pool_instance, min_score, hearing_im
                        else remaining[:remaining.index(stopped_at) + 1])
         # Whisper is the costliest source and runs only once the whole
         # waterfall has come up empty, never between two rounds.
+        guard_kwargs = {"candidate_guard": candidate_guard} if candidate_guard is not None else {}
         downloaded.extend(pool_instance.download_best_subtitles(
             listed,
             video,
@@ -266,6 +271,7 @@ def _download_prioritized(video, languages, pool_instance, min_score, hearing_im
             use_original_format=use_original_format,
             fallback_allowed=False,
             candidate_sink=candidate_sink,
+            **guard_kwargs,
         ))
         if only_one and downloaded:
             break

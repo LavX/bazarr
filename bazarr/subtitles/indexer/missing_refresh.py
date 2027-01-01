@@ -20,6 +20,8 @@ from app.jobs_queue import jobs_queue
 JOB_LABEL = "Recalculating missing subtitles"
 JOB_MODULE = "subtitles.indexer.missing_refresh"
 JOB_FUNC = "recalculate_missing_subtitles"
+EMBEDDED_REINDEX_LABEL = "Refreshing embedded subtitles for updated profiles"
+EMBEDDED_REINDEX_FUNC = "reindex_embedded_subtitles_for_profiles"
 
 
 def _normalise(items):
@@ -252,3 +254,155 @@ def recalculate_missing_subtitles(
         raise JobFailed(
             f"Recalculating missing subtitles failed for {', '.join(failures)}"
         )
+
+
+def queue_embedded_reindex_for_profiles(profile_ids):
+    """Queue an embedded-subtitle reindex for Sonarr/Radarr media on *profile_ids*.
+
+    Used when a profile's ``ignore_signs_only_tracks`` preference changes so cached
+    embedded track listings are refreshed from ffprobe cache without waiting for
+    a full disk scan. Never raises.
+    """
+    try:
+        normalized = sorted({int(pid) for pid in (profile_ids or [])})
+        if not normalized or not settings.general.use_embedded_subs:
+            return None
+        for job in list(jobs_queue.jobs_pending_queue):
+            if (
+                job.module == JOB_MODULE
+                and job.func == EMBEDDED_REINDEX_FUNC
+                and job.status == "pending"
+                and set(normalized).issubset(set(job.kwargs.get("profile_ids") or ()))
+            ):
+                return job.job_id
+        return (
+            jobs_queue.feed_jobs_pending_queue(
+                job_name=EMBEDDED_REINDEX_LABEL,
+                module=JOB_MODULE,
+                func=EMBEDDED_REINDEX_FUNC,
+                kwargs={"profile_ids": normalized, "request": uuid.uuid4().hex},
+                is_progress=True,
+            )
+            or None
+        )
+    except Exception:
+        logging.exception(
+            "BAZARR could not queue embedded subtitles reindex for updated profiles"
+        )
+        return None
+
+
+def reindex_embedded_subtitles_for_profiles(profile_ids, request=None, job_id=None):
+    """Re-index cached embedded tracks for episodes and movies using *profile_ids*."""
+    from app.database import TableEpisodes, TableMovies, TableShows, database, select
+    from app.job_errors import reason_of
+    from app.jobs_queue import JobCancelled, JobFailed
+    from subtitles.indexer.movies import store_subtitles_movie
+    from subtitles.indexer.series import store_subtitles
+    from subtitles.tools.subsync_engines import SyncOutputOwnerIndex
+    from utilities.path_mappings import path_mappings
+
+    normalized = sorted({int(pid) for pid in (profile_ids or [])})
+    if not normalized or not settings.general.use_embedded_subs:
+        return
+
+    episodes = []
+    if settings.general.use_sonarr:
+        episodes = database.execute(
+            select(
+                TableEpisodes.path,
+                TableShows.title,
+                TableEpisodes.title.label("episodeTitle"),
+                TableEpisodes.season,
+                TableEpisodes.episode,
+                TableEpisodes.arr_instance_id,
+            )
+            .select_from(TableEpisodes)
+            .join(TableShows)
+            .where(TableShows.profileId.in_(normalized))
+        ).all()
+
+    movies = []
+    if settings.general.use_radarr:
+        movies = database.execute(
+            select(
+                TableMovies.path,
+                TableMovies.title,
+                TableMovies.arr_instance_id,
+            ).where(TableMovies.profileId.in_(normalized))
+        ).all()
+
+    total = len(episodes) + len(movies)
+
+    def _update_progress(**kw):
+        if job_id is not None:
+            jobs_queue.update_job_progress(job_id=job_id, **kw)
+
+    _update_progress(progress_value=0, progress_max=max(total, 1))
+    if total == 0:
+        _update_progress(progress_value="max", progress_message="Done")
+        return
+
+    ownership_index = SyncOutputOwnerIndex()
+    done = 0
+    failures = []
+    for episode in episodes:
+        _update_progress(
+            progress_value=done,
+            progress_message=f"{episode.title} - S{episode.season:02d}E{episode.episode:02d}",
+        )
+        try:
+            store_subtitles(
+                episode.path,
+                path_mappings.path_replace_instance(
+                    episode.path, episode.arr_instance_id, "series"
+                ),
+                use_cache=True,
+                arr_instance_id=episode.arr_instance_id,
+                ownership_index=ownership_index,
+            )
+        except JobCancelled:
+            raise
+        except Exception as error:
+            logging.warning(
+                "BAZARR reindexing embedded subtitles for episode %s failed: reason=%s",
+                episode.path,
+                reason_of(error),
+            )
+            failures.append(f"episode {episode.path} ({reason_of(error)})")
+        done += 1
+        _update_progress(progress_value=done)
+
+    for movie in movies:
+        _update_progress(
+            progress_value=done,
+            progress_message=movie.title,
+        )
+        try:
+            store_subtitles_movie(
+                movie.path,
+                path_mappings.path_replace_instance(
+                    movie.path, movie.arr_instance_id, "movie"
+                ),
+                use_cache=True,
+                arr_instance_id=movie.arr_instance_id,
+                ownership_index=ownership_index,
+            )
+        except JobCancelled:
+            raise
+        except Exception as error:
+            logging.warning(
+                "BAZARR reindexing embedded subtitles for movie %s failed: reason=%s",
+                movie.path,
+                reason_of(error),
+            )
+            failures.append(f"movie {movie.path} ({reason_of(error)})")
+        done += 1
+        _update_progress(progress_value=done)
+
+    event_stream(type="badges")
+    if failures:
+        raise JobFailed(
+            f"Refreshing embedded subtitles failed for {', '.join(failures)}"
+        )
+    _update_progress(progress_value="max", progress_message="Done")

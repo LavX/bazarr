@@ -18,7 +18,7 @@ import {
 import { useForm } from "@mantine/form";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
-import { useTranslationAvailability } from "@/apis/hooks";
+import { useSystemSettings, useTranslationAvailability } from "@/apis/hooks";
 import { usePluginActions } from "@/apis/hooks/pluginTools";
 import type { PluginSelectableOption } from "@/apis/raw/pluginTools";
 import { Action, Selector, SelectorOption } from "@/components";
@@ -302,6 +302,8 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   const modals = useModals();
   const translation = useTranslationAvailability();
   const pluginActions = usePluginActions();
+  const { data: systemSettings } = useSystemSettings();
+  const ignoreAssSubsEnabled = Boolean(systemSettings?.general.ignore_ass_subs);
 
   const initialPluginOptions = useMemo(
     () => normalizePluginOptions(profile.plugin_options),
@@ -730,6 +732,52 @@ const ProfileEditForm: FunctionComponent<Props> = ({
               ></Switch>
               <Text size="sm">
                 Download subtitle file without format conversion
+              </Text>
+              <Divider my="xs" />
+              <Switch
+                label="Prefer ASS subtitles"
+                checked={Boolean(form.values.prefer_ass)}
+                onChange={(event) =>
+                  form.setFieldValue("prefer_ass", event.currentTarget.checked)
+                }
+              />
+              <Text size="sm">
+                Prefer styled .ass/.ssa subtitles over .srt during scoring and
+                keep existing .ass tracks during automatic upgrades.
+              </Text>
+              {Boolean(form.values.prefer_ass) && ignoreAssSubsEnabled && (
+                <Alert color="yellow">
+                  Global setting &quot;Ignore Embedded ASS Subtitles&quot; is
+                  currently enabled in Settings &gt; Subtitles.
+                </Alert>
+              )}
+              <Switch
+                label="Ignore signs/songs-only tracks"
+                checked={Boolean(form.values.ignore_signs_only_tracks)}
+                onChange={(event) =>
+                  form.setFieldValue(
+                    "ignore_signs_only_tracks",
+                    event.currentTarget.checked,
+                  )
+                }
+              />
+              <Text size="sm">
+                Skip non-forced signs/songs-only embedded tracks and reject
+                signs-only candidates when searching for full dialogue.
+              </Text>
+              <Switch
+                label="Avoid dubtitles"
+                checked={Boolean(form.values.avoid_dubtitles)}
+                onChange={(event) =>
+                  form.setFieldValue(
+                    "avoid_dubtitles",
+                    event.currentTarget.checked,
+                  )
+                }
+              />
+              <Text size="sm">
+                Penalize and skip dubtitle candidates during automatic subtitle
+                downloads and upgrades.
               </Text>
             </Stack>
           </Accordion.Item>

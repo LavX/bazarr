@@ -121,4 +121,52 @@ describe("ProfileEditForm and the translation gate", () => {
     await waitFor(() => expect(submitted).toBeDefined());
     expect(submitted?.items[0].hi).toBe("False");
   });
+
+  it("renders opt-in anime subtitle toggles off by default, warns on ignore_ass_subs conflict, and persists them on save", async () => {
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({
+          data: { translation_availability: { available: true, reason: "" } },
+        }),
+      ),
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: { ignore_ass_subs: true },
+        }),
+      ),
+    );
+    let submitted: Language.Profile | undefined;
+
+    customRender(
+      <ProfileEditForm
+        languages={LANGUAGES}
+        profile={PROFILE}
+        onComplete={(next) => {
+          submitted = next;
+        }}
+      />,
+    );
+
+    const preferAss = screen.getByLabelText("Prefer ASS subtitles");
+    const ignoreSigns = screen.getByLabelText("Ignore signs/songs-only tracks");
+    const avoidDubtitles = screen.getByLabelText("Avoid dubtitles");
+
+    expect(preferAss).not.toBeChecked();
+    expect(ignoreSigns).not.toBeChecked();
+    expect(avoidDubtitles).not.toBeChecked();
+
+    fireEvent.click(preferAss);
+    fireEvent.click(ignoreSigns);
+    fireEvent.click(avoidDubtitles);
+
+    expect(
+      await screen.findByText(/Ignore Embedded ASS Subtitles/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submitted).toBeDefined());
+    expect(submitted?.prefer_ass).toBe(true);
+    expect(submitted?.ignore_signs_only_tracks).toBe(true);
+    expect(submitted?.avoid_dubtitles).toBe(true);
+  });
 });

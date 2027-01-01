@@ -522,9 +522,13 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
         host_search_context,
         was_transcriber_attempted,
     )
-    from subtitles.language_profiles import get_profile_plugin_options
+    from subtitles.language_profiles import (
+        extract_profile_anime_prefs,
+        get_profile_plugin_options,
+    )
 
     profile_options = get_profile_plugin_options(profile)
+    profile_anime_prefs = extract_profile_anime_prefs(profile)
     attempted_transcriber_keys: set[tuple[str, str]] = set()
     search_cancel_event = cancel_event_for(job_id=job_id, check=stop)
     run = _Run(pool, video, _throttled_at_start())
@@ -536,6 +540,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
             attempted_transcriber_keys=attempted_transcriber_keys,
             profile_id=profile_id,
             profile_options=profile_options,
+            profile_anime_prefs=profile_anime_prefs,
         ):
             listed = list_all_subtitles([video], language_set, _ListingPool(pool, job_id), min_score=int(min_score),
                                         cancel=stop, on_outcome=run.collect)
@@ -558,9 +563,29 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
         # low minimum score cannot start a transcription: only the gated fallback below tries them.
         language_candidates = [subtitle for subtitle in served if subtitle.provider_name != WHISPER_PROVIDER]
         fallback_candidates = [subtitle for subtitle in served if subtitle.provider_name == WHISPER_PROVIDER]
-        download_options = dict(min_score=int(min_score),
-                                hearing_impaired=hearing_impaired_for(language),
-                                use_original_format=original_format in (1, "1", "True", True))
+        use_orig_fmt = original_format in (1, "1", "True", True)
+        download_options: dict = dict(min_score=int(min_score),
+                                      hearing_impaired=hearing_impaired_for(language),
+                                      use_original_format=use_orig_fmt)
+        if any(profile_anime_prefs.values()):
+            from datetime import timedelta as _timedelta
+            from subtitles.anime_tracks import check_anime_candidate_guard
+
+            raw_duration = getattr(video, "duration", None)
+            dur_seconds = (
+                raw_duration.total_seconds()
+                if isinstance(raw_duration, _timedelta)
+                else (float(raw_duration) if isinstance(raw_duration, (int, float)) else None)
+            )
+            download_options["candidate_guard"] = lambda sub, *, downloaded=True, _prefs=profile_anime_prefs, _forced=bool(getattr(language, "forced", False)), _dur=dur_seconds, _use_orig=use_orig_fmt: check_anime_candidate_guard(
+                sub,
+                _prefs,
+                is_upgrade=False,
+                target_forced=_forced,
+                duration_seconds=_dur,
+                downloaded=downloaded,
+                use_original_format=_use_orig,
+            )
         try:
             with host_search_context(
                 is_upgrade=False,
@@ -569,6 +594,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                 attempted_transcriber_keys=attempted_transcriber_keys,
                 profile_id=profile_id,
                 profile_options=profile_options,
+                profile_anime_prefs=profile_anime_prefs,
                 target_language=language,
             ):
                 downloaded = _download_language(pool, language_candidates, video, language, **download_options)

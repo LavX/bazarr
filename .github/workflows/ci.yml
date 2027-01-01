@@ -579,6 +579,8 @@ jobs:
             tests/bazarr/test_new_subtitle_write.py \
             tests/bazarr/test_embedded_bitmap_extraction.py \
             tests/bazarr/test_vobsub_pair_indexing.py \
+            tests/bazarr/test_anime_scoring_and_tracks.py \
+            tests/subliminal_patch/test_ass_scoring.py \
             tests/subliminal_patch/test_subliminal_rebase.py \
             tests/subliminal_patch/test_filebot_refiner.py \
             tests/subliminal_patch/test_http.py \

@@ -51,6 +51,17 @@ def _profile_plugin_options_for(profile_id):
         return {}
 
 
+def _profile_anime_prefs_for(profile_id):
+    if profile_id is None:
+        return {}
+    try:
+        from subtitles.language_profiles import extract_profile_anime_prefs
+
+        return extract_profile_anime_prefs(get_profiles_list(profile_id=profile_id))
+    except Exception:
+        return {}
+
+
 @update_pools
 def manual_search(path, profile_id, providers, sceneName, title, media_type, *, context=None,
                   language_set=None, original_format=False, cancel=None, arr_instance_id=None, observed=True,
@@ -66,6 +77,7 @@ def manual_search(path, profile_id, providers, sceneName, title, media_type, *, 
         cancel_event=cancel_event,
         profile_id=profile_id,
         profile_options=_profile_plugin_options_for(profile_id),
+        profile_anime_prefs=_profile_anime_prefs_for(profile_id),
     ):
         if not observed:
             # A search run by a queue job is observed through the job itself.

@@ -24,6 +24,7 @@ from app.event_handler import event_stream
 from app.host_policy import trusted_proxy_error
 from app.proxy_monitor import reset_scheme_mismatch_count
 from app.config import (
+    settings,
     save_settings,
     get_settings,
     validate_metadata_settings,
@@ -32,11 +33,17 @@ from app.config import (
     SettingsFollowupError,
 )
 from app.scheduler import scheduler  # noqa: F401
-from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
+from subtitles.indexer.missing_refresh import (
+    queue_embedded_reindex_for_profiles,
+    queue_missing_subtitles_recalculation,
+)
 from subtitles.language_profiles import (
     validate_combine_rule,
     CombineRuleError,
     validate_profile_plugin_options,
+    validate_profile_anime_prefs,
+    split_stored_profile_options,
+    encode_profile_storage_options,
     ProfilePluginOptionError,
 )
 from subtitles.tools.translate.failure_record import clear_failed_translations
@@ -126,6 +133,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
             )
 
     deleted_profile_ids = []
+    signs_only_changed_profile_ids = []
     if profiles is not None:
         existing_ids = database.execute(select(TableLanguagesProfiles.profileId)).all()
         existing = [x.profileId for x in existing_ids]
@@ -133,15 +141,37 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
             combine_rule = item.get("combine")
             combine_value = json.dumps(combine_rule) if combine_rule else None
             has_plugin_options = "plugin_options" in item
+            present_anime_keys, validated_anime_prefs = validate_profile_anime_prefs(
+                item
+            )
+            has_storage_update = has_plugin_options or bool(present_anime_keys)
             plugin_options_value = None
-            if has_plugin_options:
-                plugin_options = validate_profile_plugin_options(
-                    item.get("plugin_options")
+            if has_storage_update:
+                prior_plugin_opts = {}
+                prior_anime_prefs = {}
+                if item["profileId"] in existing:
+                    prior_row = database.execute(
+                        select(TableLanguagesProfiles.plugin_options).where(
+                            TableLanguagesProfiles.profileId == item["profileId"]
+                        )
+                    ).first()
+                    if prior_row and prior_row.plugin_options:
+                        prior_plugin_opts, prior_anime_prefs = (
+                            split_stored_profile_options(prior_row.plugin_options)
+                        )
+                merged_plugin_opts = (
+                    validate_profile_plugin_options(item.get("plugin_options"))
+                    if has_plugin_options
+                    else prior_plugin_opts
                 )
-                plugin_options_value = (
-                    json.dumps(plugin_options, sort_keys=True)
-                    if plugin_options
-                    else None
+                merged_anime_prefs = dict(prior_anime_prefs)
+                merged_anime_prefs.update(validated_anime_prefs)
+                if item["profileId"] in existing and bool(
+                    prior_anime_prefs.get("ignore_signs_only_tracks")
+                ) != bool(merged_anime_prefs.get("ignore_signs_only_tracks")):
+                    signs_only_changed_profile_ids.append(int(item["profileId"]))
+                plugin_options_value = encode_profile_storage_options(
+                    merged_plugin_opts, merged_anime_prefs
                 )
             # A client may omit the optional per-language keys, and the
             # migration that adds them runs at startup only. Storing the
@@ -162,7 +192,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                     tag=item["tag"] if "tag" in item else None,
                     combine=combine_value,
                 )
-                if has_plugin_options:
+                if has_storage_update:
                     update_values["plugin_options"] = plugin_options_value
                 database.execute(
                     update(TableLanguagesProfiles)
@@ -228,6 +258,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
     # and the untouched enable checkbox is not in the form to turn it
     # back on.
     forget_deleted_language_profiles(deleted_profile_ids)
+    return signs_only_changed_profile_ids
 
 
 def _best_effort(action, *args):
@@ -245,6 +276,21 @@ def _best_effort(action, *args):
 def _queue_recalculation():
     """Queue the library-wide missing subtitles recalculation and return whether it was queued."""
     return queue_missing_subtitles_recalculation() is not None
+
+
+def _queue_embedded_reindex_for_profiles(profile_ids):
+    """Queue embedded-subtitle reindexing for profiles whose signs-only filter changed."""
+    return queue_embedded_reindex_for_profiles(profile_ids) is not None
+
+
+def _after_signs_only_profile_changes(signs_only_changed_profile_ids):
+    """Queue embedded reindexing when an existing profile toggled ignore_signs_only_tracks."""
+    if not signs_only_changed_profile_ids or not settings.general.use_embedded_subs:
+        return True
+    return _best_effort(
+        _queue_embedded_reindex_for_profiles,
+        signs_only_changed_profile_ids,
+    )
 
 
 def _after_settings_rows(enabled_languages, profiles):
@@ -339,6 +385,13 @@ class SystemSettings(Resource):
                         f"Invalid combine rule for profile '{item.get('name')}': {error}",
                         400,
                     )
+            try:
+                validate_profile_anime_prefs(item)
+            except ProfilePluginOptionError as error:
+                return (
+                    f"Invalid anime preferences for profile '{item.get('name')}': {error}",
+                    400,
+                )
             if "plugin_options" in item:
                 try:
                     normalized_options = validate_profile_plugin_options(
@@ -357,12 +410,9 @@ class SystemSettings(Resource):
                     ).first()
                     prior_options: dict[str, str] = {}
                     if prior_row and prior_row.plugin_options:
-                        try:
-                            loaded = json.loads(prior_row.plugin_options)
-                            if isinstance(loaded, dict):
-                                prior_options = loaded
-                        except ValueError:
-                            prior_options = {}
+                        prior_options, _ = split_stored_profile_options(
+                            prior_row.plugin_options
+                        )
                     from provider_hub.contributions import resolve_selectable_option
 
                     for slot, value in normalized_options.items():
@@ -399,8 +449,12 @@ class SystemSettings(Resource):
         if trusted_proxy_updated:
             reset_scheme_mismatch_count()
 
-        _write_settings_rows(enabled_languages, profiles, notifications)
+        signs_only_changed_profile_ids = _write_settings_rows(
+            enabled_languages, profiles, notifications
+        )
         applied = _after_settings_rows(enabled_languages, profiles)
+        if not _after_signs_only_profile_changes(signs_only_changed_profile_ids):
+            applied = False
         if isinstance(refresh_error, MetadataFollowupError):
             return {
                 "code": "discover_settings_refresh_failed",

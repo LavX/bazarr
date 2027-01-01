@@ -714,6 +714,7 @@ def host_search_context(
     attempted_transcriber_keys: set[tuple[str, str]] | None = None,
     profile_id: int | None = None,
     profile_options: Mapping[str, str] | None = None,
+    profile_anime_prefs: Mapping[str, bool] | None = None,
     target_language: Any = None,
 ):
     """Bind per-search state without changing provider method signatures."""
@@ -731,6 +732,9 @@ def host_search_context(
         ),
         "profile_id": profile_id,
         "profile_options": dict(profile_options) if profile_options else {},
+        "profile_anime_prefs": (
+            dict(profile_anime_prefs) if profile_anime_prefs else {}
+        ),
         "target_language": target_language,
     }
     token = _HOST_SEARCH_CONTEXT.set(ctx)

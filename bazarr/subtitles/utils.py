@@ -105,9 +105,15 @@ def _get_source_video(path, title, sceneName, providers, source):
                 )
         video.source_context = source
         refine_from_source(path, video, source)
+        if source.kind != "sports_event":
+            plugin_refiner = registered_refiners.get("plugin_metadata")
+            if plugin_refiner is not None:
+                plugin_refiner(path, video)
         if is_episode and video.episode is not None:
             for key in ("anidb", "anilist"):
-                registered_refiners[key](path, video)
+                refiner = registered_refiners.get(key)
+                if refiner is not None:
+                    refiner(path, video)
         return video
     except Exception as error:
         logging.exception("BAZARR Error (%s) trying to get video information for this file: %s", error, path)

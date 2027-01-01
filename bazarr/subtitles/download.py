@@ -141,9 +141,13 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                 host_search_context,
                 was_transcriber_attempted,
             )
-            from subtitles.language_profiles import get_profile_plugin_options
+            from subtitles.language_profiles import (
+                extract_profile_anime_prefs,
+                get_profile_plugin_options,
+            )
 
             profile_options = get_profile_plugin_options(profile)
+            profile_anime_prefs = extract_profile_anime_prefs(profile)
             attempted_transcriber_keys: set[tuple[str, str]] = set()
             for language in language_set:
                 hi_required = "force HI" if language.hi else "don't prefer"
@@ -165,6 +169,42 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                     # the providers actually have, and looking at them costs no
                     # extra provider request.
                     candidate_sink = []
+                    use_orig_fmt = original_format in (1, "1", "True", True)
+                    extra_download_kwargs = {}
+                    if any(profile_anime_prefs.values()):
+                        from datetime import timedelta as _timedelta
+                        from subtitles.anime_tracks import check_anime_candidate_guard
+
+                        raw_duration = getattr(video, "duration", None)
+                        dur_seconds = (
+                            raw_duration.total_seconds()
+                            if isinstance(raw_duration, _timedelta)
+                            else (float(raw_duration) if isinstance(raw_duration, (int, float)) else None)
+                        )
+
+                        def _make_anime_guard(prefs, upgrade_flag, existing_path, forced_flag, dur, orig_fmt):
+                            def _guard(sub, *, downloaded: bool = True) -> str | None:
+                                return check_anime_candidate_guard(
+                                    sub,
+                                    prefs,
+                                    is_upgrade=upgrade_flag,
+                                    existing_subtitle_path=existing_path,
+                                    target_forced=forced_flag,
+                                    duration_seconds=dur,
+                                    downloaded=downloaded,
+                                    use_original_format=orig_fmt,
+                                )
+
+                            return _guard
+
+                        extra_download_kwargs["candidate_guard"] = _make_anime_guard(
+                            profile_anime_prefs,
+                            bool(is_upgrade),
+                            previous_subtitles_to_delete,
+                            bool(getattr(language, "forced", False)),
+                            dur_seconds,
+                            use_orig_fmt,
+                        )
                     if providers:
                         try:
                             with host_search_context(
@@ -173,6 +213,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 attempted_transcriber_keys=attempted_transcriber_keys,
                                 profile_id=profile_id,
                                 profile_options=profile_options,
+                                profile_anime_prefs=profile_anime_prefs,
                                 target_language=language,
                             ):
                                 downloaded_subtitles = download_best_subtitles(videos={video},
@@ -180,10 +221,11 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                                pool_instance=pool,
                                                                                min_score=int(min_score),
                                                                                hearing_impaired=hi_required,  # pyright: ignore[reportArgumentType]
-                                                                               use_original_format=original_format in (1, "1", "True", True),
+                                                                               use_original_format=use_orig_fmt,
                                                                                use_provider_priority=settings.general.use_provider_priority,
                                                                                fallback_allowed=fallback_allowed,
-                                                                               candidate_sink=candidate_sink)
+                                                                               candidate_sink=candidate_sink,
+                                                                               **extra_download_kwargs)
                         except Exception as e:
                             if isinstance(e, JobCancelled) and e.job_id == job_id:
                                 # The provider callback raised through the pool
