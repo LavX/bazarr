@@ -99,6 +99,9 @@ export const Environment = {
 
     return "";
   },
+  get session(): unknown {
+    return injectedEnvironment()?.session;
+  },
   get queryDev(): boolean {
     if (isDevEnv) {
       return import.meta.env.VITE_QUERY_DEV === "true";

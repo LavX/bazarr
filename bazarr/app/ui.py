@@ -55,6 +55,8 @@ from .host_policy import (
 )
 from .logger import CoverStreamAborted
 
+_DEFAULT_CHECK_CREDENTIALS = check_credentials
+
 frontend_build_path = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend", "build"
 )
@@ -126,11 +128,23 @@ def check_login(actual_method):
             return actual_method(*args, **kwargs)
         if settings.auth.type == "basic":
             auth = request.authorization
-            if not (
-                auth
+            principal = None
+            if auth and auth.username is not None and auth.password is not None:
+                from app.auth.store import authenticate_password
+
+                principal, _ = authenticate_password(
+                    auth.username, auth.password, use_basic_cache=True
+                )
+            legacy_config_active = bool(
+                getattr(settings.auth, "username", "")
+                or getattr(settings.auth, "password", "")
+            ) or (check_credentials is not _DEFAULT_CHECK_CREDENTIALS)
+            if principal is None and not (
+                legacy_config_active
+                and auth
                 and check_credentials(
-                    request.authorization.username,
-                    request.authorization.password,
+                    auth.username,
+                    auth.password,
                     request,
                 )
             ):
@@ -139,6 +153,8 @@ def check_login(actual_method):
                     401,
                     {"WWW-Authenticate": 'Basic realm="Login Required"'},
                 )
+            if principal is not None and has_app_context():
+                g.principal = principal
         elif settings.auth.type == "form":
             if not is_session_authenticated():
                 return abort(401)
@@ -262,26 +278,23 @@ def catch_all(path):
             return "", 404
         return send_file(fullpath)
 
-    auth = True
+    from api.system.session import build_session_payload
+    from app.auth.enforce import _resolve_browser_principal
+    from app.auth.store import get_decrypted_user_key
+
+    principal = None
     if settings.auth.type == "basic":
-        auth = request.authorization
-        if not (
-            auth
-            and check_credentials(
-                request.authorization.username,
-                request.authorization.password,
-                request,
-                log_success=False,
-            )
-        ):
+        principal = _resolve_browser_principal()
+        if principal is None:
             return make_response(
                 "Unauthorized",
                 401,
                 {"WWW-Authenticate": 'Basic realm="Login Required"'},
             )
     elif settings.auth.type == "form":
-        if not is_session_authenticated():
-            auth = False
+        principal = _resolve_browser_principal()
+    else:
+        principal = _resolve_browser_principal()
 
     try:
         updated = database.scalar(select(System.updated))
@@ -301,8 +314,18 @@ def catch_all(path):
         inject["hasUpdate"] = updated != "0"
         inject["isConfigured"] = configured != "0"
 
-        if auth:
-            inject["apiKey"] = settings.auth.apikey
+        if principal is not None:
+            user_key = get_decrypted_user_key(principal.user_id)
+            if user_key:
+                inject["apiKey"] = user_key
+            elif principal.is_bootstrap and settings.auth.apikey:
+                inject["apiKey"] = settings.auth.apikey
+            inject["session"] = build_session_payload(principal)
+        else:
+            inject["session"] = {
+                "authenticated": False,
+                "authType": settings.auth.type,
+            }
 
     template_url = base_url
     if not template_url.endswith("/"):

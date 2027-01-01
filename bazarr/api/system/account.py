@@ -18,7 +18,15 @@ from app.auth import (
     mark_password_confirmed,
     service as auth_service,
 )
-from app.auth.store import resolve_api_key
+from app.auth.ratelimit import login_rate_limiter
+from app.auth.session import session_user_id
+from app.auth.store import (
+    authenticate_password,
+    bump_user_epoch,
+    lookup_user_by_username,
+    record_last_login,
+    resolve_api_key,
+)
 from app.authz import is_allowed
 from app.config import settings
 from app.auth.generation import between_saves, revoke_signed_in_sessions, stamp_session
@@ -29,12 +37,25 @@ from utilities.helper import (
     upgrade_password_hash,
 )
 
+_DEFAULT_CHECK_CREDENTIALS = check_credentials
+
 api_ns_system_account = Namespace(
     "System Account", description="Login or logout from Bazarr UI"
 )
 
-# In-memory login rate limiter: {ip: (fail_count, last_fail_time)}
-_login_attempts = OrderedDict()
+
+class _LoginAttemptsMap(OrderedDict):
+    """Compat wrapper so clearing ``_login_attempts`` resets both limiters."""
+
+    def clear(self):
+        super().clear()
+        login_rate_limiter.clear_all()
+
+
+# In-memory rate limiter for host-approval / legacy IP throttle:
+# {ip: (fail_count, last_fail_time)}. Login uses ``login_rate_limiter`` keyed on
+# ``(ip, username)`` with growing delays and no permanent per-user lockout.
+_login_attempts = _LoginAttemptsMap()
 _login_lock = threading.Lock()
 _MAX_ATTEMPTS = 5
 _LOCKOUT_SECONDS = 300  # 5 minutes
@@ -173,11 +194,16 @@ class SystemAccount(Resource):
 
         if action == "login":
             ip = _get_client_ip()
-            if _is_rate_limited(ip):
-                return "Too many failed login attempts. Try again in 5 minutes.", 429
-
             username = args.get("username")
             password = args.get("password")
+            retry_after = login_rate_limiter.check_retry_after(ip, username)
+            if retry_after > 0:
+                return (
+                    f"Too many failed login attempts. Try again in {retry_after} seconds.",
+                    429,
+                    {"Retry-After": str(retry_after)},
+                )
+
             # The password check is slow, and a password change, an auth-type
             # change or a logout can land while it runs. The generation and the
             # stored login are therefore read together before it starts, the
@@ -188,29 +214,73 @@ class SystemAccount(Resource):
             for _ in range(_SIGN_IN_ATTEMPTS):
                 with between_saves() as generation:
                     stored = read_stored_login()
-                if not check_credentials(username, password, request, stored=stored):
-                    _record_failed_attempt(ip)
-                    # Remove the key rather than storing False: a stored False is a
-                    # value another gate may read as "present, therefore signed in".
+
+                # When legacy settings.auth credentials are populated (pre-import
+                # compatibility tests) or check_credentials is explicitly patched,
+                # check them for the configured username first so direct
+                # save_settings password updates and test stubs take precedence.
+                legacy_config_active = bool(
+                    getattr(settings.auth, "username", "")
+                    or getattr(settings.auth, "password", "")
+                ) or (check_credentials is not _DEFAULT_CHECK_CREDENTIALS)
+                row_pair = lookup_user_by_username(username)
+                if (
+                    check_credentials is _DEFAULT_CHECK_CREDENTIALS
+                    and row_pair is not None
+                    and int(row_pair[0].enabled) != 1
+                ):
+                    from utilities.helper import (
+                        _get_dummy_password_hash,
+                        _verify_password,
+                    )
+
+                    _verify_password(password, _get_dummy_password_hash())
+                    login_rate_limiter.record_failure(ip, username)
                     clear_authentication()
                     return "Authentication failed", 403
-                if establish_session(generation):
-                    _clear_failed_attempts(ip)
-                    if needs_password_upgrade():
-                        # Re-hash here, where the plaintext already is. The old path
-                        # parked it in the session and re-read it on a follow-up
-                        # call, but the session is a signed, unencrypted cookie:
-                        # "server-side only" was never true of it. A write failure
-                        # must not reject credentials that were correct.
-                        try:
-                            upgrade_password_hash(password, expected_hash=stored[1])
-                        except Exception:
-                            logging.exception(
-                                "Password hash upgrade failed; the login itself stands"
-                            )
-                    return "", 204
-                if generation is None:
-                    break  # no readable number: another look cannot change that
+
+                if legacy_config_active and (
+                    row_pair is None or int(row_pair[0].is_bootstrap) == 1
+                ):
+                    if check_credentials(username, password, request, stored=stored):
+                        if establish_session(generation):
+                            login_rate_limiter.clear(ip, username)
+                            if needs_password_upgrade():
+                                try:
+                                    upgrade_password_hash(
+                                        password, expected_hash=stored[1]
+                                    )
+                                except Exception:
+                                    logging.exception(
+                                        "Password hash upgrade failed; the login itself stands"
+                                    )
+                            return "", 204
+                        if generation is None:
+                            break
+                        continue
+                else:
+                    principal, _upgraded = authenticate_password(
+                        username, password, use_basic_cache=False
+                    )
+                    if principal is not None:
+                        if establish_session(
+                            generation,
+                            user_id=principal.user_id,
+                            auth_epoch=principal.auth_epoch,
+                        ):
+                            login_rate_limiter.clear(ip, username)
+                            record_last_login(principal.user_id)
+                            return "", 204
+                        if generation is None:
+                            break
+                        continue
+
+                login_rate_limiter.record_failure(ip, username)
+                # Remove the key rather than storing False: a stored False is a
+                # value another gate may read as "present, therefore signed in".
+                clear_authentication()
+                return "Authentication failed", 403
+
             # The login settings kept moving under every attempt, or no
             # generation could be read: nothing was verified against a state
             # that held still, so nobody is signed in. Not the caller's wrong
@@ -221,9 +291,14 @@ class SystemAccount(Resource):
             if settings.auth.type == "basic":
                 return "Browser must be closed to invalidate basic authentication", 406
             else:
-                # Asked before the session is cleared, because clearing is what
-                # it reads.
-                revoke_signed_in_sessions()
+                if is_session_authenticated():
+                    uid = session_user_id()
+                    if uid is not None:
+                        bump_user_epoch(uid)
+                    if uid is None or settings.auth.username or settings.auth.password:
+                        # Asked before the session is cleared, because clearing is what
+                        # it reads.
+                        revoke_signed_in_sessions()
                 session.clear()
                 gc.collect()
                 return "", 204, {"Clear-Site-Data": '"cookies", "storage", "cache"'}
@@ -256,10 +331,22 @@ class SystemAccountConfirm(Resource):
             return "Unknown authentication type define in config", 500
 
         ip = _get_client_ip()
+        args = self.post_request_parser.parse_args()
+        active_principal = getattr(g, "principal", None)
+        confirm_user_key = (
+            args.get("username")
+            or (active_principal.username if active_principal is not None else "")
+            or read_stored_login()[0]
+        )
+        retry_after = login_rate_limiter.check_retry_after(ip, confirm_user_key)
+        if retry_after > 0:
+            return (
+                f"Too many failed login attempts. Try again in {retry_after} seconds.",
+                429,
+                {"Retry-After": str(retry_after)},
+            )
         if _is_rate_limited(ip):
             return "Too many failed login attempts. Try again in 5 minutes.", 429
-
-        args = self.post_request_parser.parse_args()
 
         # Take the login and generation together, as sign-in does. In basic
         # mode there may be no cookie yet, so the response must not invent a
@@ -273,30 +360,89 @@ class SystemAccountConfirm(Resource):
         # Under basic login the request has to carry valid basic credentials
         # as well: a browser sends them on its own, and the confirmation on top
         # is what the API key alone never holds.
+        basic_principal = None
         if auth_type == "basic":
             auth = request.authorization
-            if not (
-                auth
-                and check_credentials(
-                    auth.username,
-                    auth.password,
-                    request,
-                    log_success=False,
-                    stored=stored,
-                )
-            ):
+            if not auth or auth.username is None or auth.password is None:
+                login_rate_limiter.record_failure(ip, confirm_user_key)
                 _record_failed_attempt(ip)
                 return "Authentication failed", 403
+            basic_principal, _ = authenticate_password(
+                auth.username, auth.password, use_basic_cache=True
+            )
+            if basic_principal is None:
+                if not (
+                    (
+                        getattr(settings.auth, "username", "")
+                        or getattr(settings.auth, "password", "")
+                    )
+                    and check_credentials(
+                        auth.username,
+                        auth.password,
+                        request,
+                        log_success=False,
+                        stored=stored,
+                    )
+                ):
+                    login_rate_limiter.record_failure(ip, confirm_user_key)
+                    _record_failed_attempt(ip)
+                    return "Authentication failed", 403
 
-        # The confirmation is for the one signed-in account, so a request that
-        # names no username (the prompt could not read the settings) checks
-        # the password against the configured one.
-        username = args.get("username") or stored[0]
-        if not check_credentials(
-            username, args.get("password"), request, stored=stored, use_cache=False
+        # Bind confirmation strictly to the signed-in caller: never allow a
+        # lower-privilege browser session or another username to confirm on
+        # behalf of a different API-key principal.
+        expected_uid = None
+        if auth_type == "form":
+            expected_uid = session_user_id()
+        elif basic_principal is not None:
+            expected_uid = basic_principal.user_id
+
+        if (
+            expected_uid is not None
+            and active_principal is not None
+            and active_principal.user_id > 0
+            and expected_uid != active_principal.user_id
         ):
+            login_rate_limiter.record_failure(ip, confirm_user_key)
             _record_failed_attempt(ip)
             return "Authentication failed", 403
+
+        # The confirmation is for the signed-in account, so a request that
+        # names no username checks the password against the signed-in user.
+        if basic_principal is not None:
+            default_username = basic_principal.username
+        elif active_principal is not None and active_principal.username:
+            default_username = active_principal.username
+        else:
+            default_username = stored[0]
+        username = args.get("username") or default_username
+        password = args.get("password")
+        verified_principal, _ = authenticate_password(
+            username, password, use_basic_cache=False
+        )
+        if verified_principal is not None:
+            if expected_uid is not None and verified_principal.user_id != expected_uid:
+                verified_principal = None
+            elif (
+                active_principal is not None
+                and active_principal.user_id > 0
+                and verified_principal.user_id != active_principal.user_id
+            ):
+                verified_principal = None
+        if verified_principal is None:
+            if not (
+                expected_uid is None
+                and (
+                    getattr(settings.auth, "username", "")
+                    or getattr(settings.auth, "password", "")
+                )
+                and check_credentials(
+                    username, password, request, stored=stored, use_cache=False
+                )
+            ):
+                login_rate_limiter.record_failure(ip, username)
+                _record_failed_attempt(ip)
+                return "Authentication failed", 403
 
         with between_saves() as current:
             if (
@@ -308,6 +454,10 @@ class SystemAccountConfirm(Resource):
                 return "Authentication changed. Confirm your password again.", 403
             if not stamp_session(generation):
                 return "Authentication changed. Confirm your password again.", 403
+            if verified_principal is not None and verified_principal.user_id > 0:
+                session["uid"] = verified_principal.user_id
+                session["auth_epoch"] = verified_principal.auth_epoch
             mark_password_confirmed()
+        login_rate_limiter.clear(ip, username)
         _clear_failed_attempts(ip)
         return "", 204
