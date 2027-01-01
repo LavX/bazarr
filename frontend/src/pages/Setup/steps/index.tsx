@@ -3,6 +3,7 @@ import type { MediaServerDraftSummary } from "@/pages/Setup/useOnboardingSelecti
 import MediaServerConfigureStep from "./mediaServer/MediaServerConfigureStep";
 import PluginsStep from "./plugins/PluginsStep";
 import ProvidersStep from "./providers/ProvidersStep";
+import AdminAccountStep from "./AdminAccountStep";
 import ArrStep from "./ArrStep";
 import FinishStep from "./FinishStep";
 import GeneralStep from "./GeneralStep";
@@ -41,6 +42,14 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
     label: "Welcome",
     phase: "start",
     Component: WelcomeStep,
+  },
+  {
+    key: "admin-account",
+    label: "Your admin account",
+    phase: "start",
+    optional: true,
+    skipLabel: "Skip, this is a trusted network",
+    Component: AdminAccountStep,
   },
   {
     key: "intent",

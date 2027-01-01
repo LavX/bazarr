@@ -112,16 +112,25 @@ describe("OnboardingWizardView", () => {
     await waitFor(() => {
       // The cursor is a step key, not an index into a list that is generated
       // and renumbers under the reader.
-      expect(localStorage.getItem("bazarr.onboarding.step")).toBe("intent");
+      expect(localStorage.getItem("bazarr.onboarding.step")).toBe(
+        "admin-account",
+      );
     });
-    // Welcome hands straight over to the one question the rest follows from.
     expect(
-      await screen.findByRole("heading", { name: /what do you want bazarr/i }),
+      await screen.findByRole("heading", { name: /your admin account/i }),
     ).toBeInTheDocument();
   });
 
-  async function answerIntent(user: UserEvent, answer: RegExp) {
+  async function reachIntent(user: UserEvent) {
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
+  }
+
+  async function answerIntent(user: UserEvent, answer: RegExp) {
+    await reachIntent(user);
     await user.click(await screen.findByRole("radio", { name: answer }));
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
   }
@@ -200,7 +209,7 @@ describe("OnboardingWizardView", () => {
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
 
-    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await reachIntent(user);
     await screen.findByRole("heading", { name: /what do you want bazarr/i });
 
     expect(
@@ -519,7 +528,7 @@ describe("OnboardingWizardView", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/\bwe\b/i)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await reachIntent(user);
     await screen.findByRole("heading", { name: /what do you want bazarr/i });
     expect(screen.queryByText(/\bwe\b/i)).not.toBeInTheDocument();
   });
@@ -530,7 +539,7 @@ describe("OnboardingWizardView", () => {
     // said which steps the answer decided.
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
-    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await reachIntent(user);
 
     expect(
       await screen.findByRole("radio", {
@@ -580,7 +589,7 @@ describe("OnboardingWizardView", () => {
     expect(rail).toHaveAttribute("aria-valuenow", "0");
     expect(rail).toHaveAttribute(
       "aria-valuetext",
-      "Part 1 of 4: Getting started, 1 of 2",
+      "Part 1 of 4: Getting started, 1 of 3",
     );
     // A title is a mouse-hover label, and the value text already names the
     // phase for everyone else.
@@ -615,14 +624,14 @@ describe("OnboardingWizardView", () => {
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
 
-    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await reachIntent(user);
 
     const heading = await screen.findByRole("heading", {
       name: /what do you want bazarr/i,
     });
     await waitFor(() => expect(heading).toHaveFocus());
     expect(screen.getByTestId("step-announcement")).toHaveTextContent(
-      "Your setup. Getting started, 2 of 2",
+      "Your setup. Getting started, 3 of 3",
     );
     expect(document.title).toBe("Your setup - Setup - Bazarr+");
 
@@ -1065,6 +1074,10 @@ describe("the rail, visited and completed", () => {
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", { name: /sonarr, radarr or sportarr/i }),
     );
@@ -1168,6 +1181,10 @@ describe("the rail, visited and completed", () => {
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", { name: /sonarr, radarr or sportarr/i }),
     );
@@ -1244,6 +1261,10 @@ describe("the rail, visited and completed", () => {
     customRender(<OnboardingWizardView />);
 
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", {
         name: /find subtitles for anything/i,
@@ -1333,6 +1354,10 @@ describe("the rail, visited and completed", () => {
     customRender(<OnboardingWizardView />);
 
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", {
         name: /find subtitles for anything/i,
@@ -1458,6 +1483,10 @@ describe("the rail, visited and completed", () => {
     customRender(<OnboardingWizardView />);
 
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", {
         name: /sonarr, radarr or sportarr/i,
@@ -1547,6 +1576,10 @@ describe("the rail, visited and completed", () => {
     const user = userEvent.setup();
     customRender(<OnboardingWizardView />);
     await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByRole("heading", { name: /your admin account/i });
+    await user.click(
+      screen.getByRole("button", { name: /skip, this is a trusted network/i }),
+    );
     await user.click(
       await screen.findByRole("radio", { name: /sonarr, radarr or sportarr/i }),
     );

@@ -272,3 +272,26 @@ describe("v2.8.3 patch slides", () => {
     expect(status!.body.toLowerCase()).toContain("back up");
   });
 });
+
+describe("v2.9.0 slides", () => {
+  const slides = getWhatsNewSlides("2.9.0");
+
+  it("keeps the tour concise with valid CTA routes and no placeholders", () => {
+    expect(slides).toHaveLength(4);
+    slides.forEach((slide) => {
+      expect(slide.title).not.toContain("PLACEHOLDER");
+      expect(slide.body).not.toContain("PLACEHOLDER");
+      expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
+      expect(slide.icon ?? slide.image).toBeDefined();
+    });
+
+    const { result } = renderHook(() => useRoutes(), { wrapper: AllProviders });
+    const targets = slides
+      .map((slide) => slide.cta?.to)
+      .filter((to): to is string => typeof to === "string");
+    expect(targets).toEqual(["/settings/users", "/discover", "/account"]);
+    targets.forEach((to) => {
+      expect(matchRoutes(result.current, to)).not.toBeNull();
+    });
+  });
+});

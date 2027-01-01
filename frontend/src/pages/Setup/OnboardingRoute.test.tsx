@@ -83,7 +83,7 @@ describe("the wizard's own URL", () => {
     );
     await user.click(screen.getByRole("button", { name: /get started/i }));
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/setup/intent"),
+      expect(router.state.location.pathname).toBe("/setup/admin-account"),
     );
 
     await router.navigate(-1);
@@ -106,7 +106,7 @@ describe("the wizard's own URL", () => {
       expect(router.state.location.pathname).toBe("/setup/welcome"),
     );
     await user.click(screen.getByRole("button", { name: /get started/i }));
-    await screen.findByRole("heading", { name: /what do you want bazarr/i });
+    await screen.findByRole("heading", { name: /your admin account/i });
 
     await user.click(screen.getByRole("button", { name: /^back$/i }));
     await waitFor(() =>
@@ -117,7 +117,7 @@ describe("the wizard's own URL", () => {
 
     // Out of the wizard the way it was entered, not forward into it again.
     await waitFor(() =>
-      expect(router.state.location.pathname).not.toBe("/setup/intent"),
+      expect(router.state.location.pathname).not.toBe("/setup/admin-account"),
     );
   });
 
@@ -132,7 +132,7 @@ describe("the wizard's own URL", () => {
       expect(router.state.location.pathname).toBe("/setup/welcome"),
     );
     await user.click(screen.getByRole("button", { name: /get started/i }));
-    await screen.findByRole("heading", { name: /what do you want bazarr/i });
+    await screen.findByRole("heading", { name: /your admin account/i });
 
     await user.click(screen.getByRole("button", { name: /^back$/i }));
     await waitFor(() =>
@@ -156,7 +156,7 @@ describe("the wizard's own URL", () => {
       expect(router.state.location.pathname).toBe("/setup/welcome"),
     );
     await user.click(screen.getByRole("button", { name: /get started/i }));
-    await screen.findByRole("heading", { name: /what do you want bazarr/i });
+    await screen.findByRole("heading", { name: /your admin account/i });
 
     await act(async () => {
       await router.navigate(-1);
@@ -168,7 +168,7 @@ describe("the wizard's own URL", () => {
       await router.navigate(1);
     });
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/setup/intent"),
+      expect(router.state.location.pathname).toBe("/setup/admin-account"),
     );
 
     await user.click(await screen.findByRole("button", { name: /^back$/i }));
@@ -189,9 +189,12 @@ describe("the wizard's own URL", () => {
     // as one made the wizard's Back leave the application.
     localStorage.setItem("bazarr.onboarding.step", "welcome");
     const user = userEvent.setup();
-    const router = openWizardAt("/setup/intent", ["/", "/setup/intent"]);
+    const router = openWizardAt("/setup/admin-account", [
+      "/",
+      "/setup/admin-account",
+    ]);
 
-    await screen.findByRole("heading", { name: /what do you want bazarr/i });
+    await screen.findByRole("heading", { name: /your admin account/i });
 
     await user.click(screen.getByRole("button", { name: /^back$/i }));
 
