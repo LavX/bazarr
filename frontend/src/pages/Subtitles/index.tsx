@@ -40,6 +40,8 @@ import {
   faTrash,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useQueryClient } from "@tanstack/react-query";
+import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import {
   type SubtitleBulkAction,
   subtitleInventoryApi,
@@ -59,7 +61,7 @@ const ORIGIN_LABELS: Record<SubtitleInventoryOrigin, string> = {
   provider_human: "Provider Human",
   third_party_mt: "Third-party MT",
   legacy_subtitlecat: "Legacy SubtitleCat",
-  provider_ai: "Provider AI",
+  third_party_ai: "Provider AI",
   user_translated: "Bazarr+ Translated",
   user_generated: "WhisperAI",
   uploaded: "Uploaded",
@@ -72,7 +74,7 @@ const ORIGIN_COLORS: Record<SubtitleInventoryOrigin, string> = {
   provider_human: "gray",
   third_party_mt: "orange",
   legacy_subtitlecat: "orange",
-  provider_ai: "violet",
+  third_party_ai: "violet",
   user_translated: "blue",
   user_generated: "cyan",
   uploaded: "teal",
@@ -123,6 +125,7 @@ function mediaLink(item: SubtitleInventoryItem): string | null {
 
 const SubtitlesManagerView: FunctionComponent = () => {
   useDocumentTitle("Subtitles - Bazarr+");
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const search = searchParams.get("search") ?? "";
@@ -297,7 +300,7 @@ const SubtitlesManagerView: FunctionComponent = () => {
         : selectAllMatching
           ? { filter: activeFilter }
           : { ids: Array.from(selectedIds) };
-      await subtitleInventoryApi.bulk({
+      const res = await subtitleInventoryApi.bulk({
         action: pendingBulkAction,
         ...targetPayload,
 
@@ -311,7 +314,11 @@ const SubtitlesManagerView: FunctionComponent = () => {
       setSingleDeleteTarget(null);
       setSelectedIds(new Set());
       setSelectAllMatching(false);
-      await loadInventory();
+      void refreshWhenJobFinishes(
+        queryClient,
+        res.job_id ?? null,
+        loadInventory,
+      );
     } catch {
       showNotification({
         color: "red",
@@ -378,7 +385,7 @@ const SubtitlesManagerView: FunctionComponent = () => {
         effectiveSelectedCount > 0 && !selectAllMatching
           ? { ids: Array.from(selectedIds) }
           : { filter: activeFilter };
-      await subtitleInventoryApi.scan({ mode, ...targetPayload });
+      const res = await subtitleInventoryApi.scan({ mode, ...targetPayload });
       showNotification({
         title:
           mode === "ai_sample"
@@ -387,6 +394,11 @@ const SubtitlesManagerView: FunctionComponent = () => {
         message: "Results will appear once the scan job finishes.",
       });
       setAiModalOpen(false);
+      void refreshWhenJobFinishes(
+        queryClient,
+        res.job_id ?? null,
+        loadInventory,
+      );
     } catch {
       showNotification({
         color: "red",

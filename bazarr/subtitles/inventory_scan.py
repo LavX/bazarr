@@ -49,7 +49,7 @@ _MANGLED_ASS_TAG_RE = re.compile(
     r"\{\s+\\(?:an\d|pos|fn|fs|c&|i[01]|b[01])", re.IGNORECASE
 )
 _BROKEN_URL_ENTITY_RE = re.compile(
-    r"https?\s*:\s*/\s*/|www\s+\.\s+[a-z0-9]|&\s+(?:amp|quot|lt|gt|nbsp)\s+;",
+    r"https?(?:\s+:\s*/\s*/|:\s+/\s*/|:/\s+/)|www(?:\s+\.\s*|\.\s+)[a-z0-9]|&(?:\s+(?:amp|quot|lt|gt|nbsp)\s*;|(?:amp|quot|lt|gt|nbsp)\s+;)",
     re.IGNORECASE,
 )
 _ENGLISH_CREDIT_LITERAL_RE = re.compile(

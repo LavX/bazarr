@@ -43,6 +43,7 @@ def _filters():
         length=int(request.args.get("length", 100)),
         language=request.args.get("language"),
         provider=request.args.get("provider"),
+        origin=request.args.get("origin"),
         action=int(request.args["action"]) if "action" in request.args else None,
         # Same default as the episodes and movies endpoints: Embedded Source
         # records (media state, not events) stay out unless the caller asks.

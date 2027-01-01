@@ -73,7 +73,10 @@ export const SubtitlePreviewDrawer: FunctionComponent<
         item.media_type,
         previewTargetId(item),
         item.language_raw,
-        { arrInstanceId: item.arr_instance_id },
+        {
+          arrInstanceId: item.arr_instance_id,
+          subtitlesPath: item.subtitles_path,
+        },
       )
     : "#";
 

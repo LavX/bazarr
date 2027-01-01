@@ -144,6 +144,11 @@ def history_log(
         return
 
     database.execute(insert(TableHistory).values(**values))
+    episode_local_id = values.get("episode_id")
+    if isinstance(episode_local_id, int):
+        from subtitles.inventory import safe_sync_item_inventory
+
+        safe_sync_item_inventory("episode", episode_local_id)
     # Preserve the general history event, with the local owner for scoped score
     # refreshes. Missing media has no detail page to refresh.
     if values.get("series_id") is not None:

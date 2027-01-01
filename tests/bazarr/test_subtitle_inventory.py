@@ -598,6 +598,14 @@ def test_inventory_api_endpoints_and_validation(monkeypatch, tmp_path):
     try:
         monkeypatch.setattr(inventory, "database", session)
         monkeypatch.setattr(inventory_bulk, "database", session)
+        from languages import get_languages
+
+        monkeypatch.setattr(
+            get_languages,
+            "languages_dict",
+            [{"name": "English", "code2": "en", "code3": "eng"}],
+            raising=False,
+        )
         seed_bootstrap_admin(session, monkeypatch, api_key="test-key")
         monkeypatch.setattr(
             inv_api, "run_inventory_bulk_job", lambda **kw: "job-bulk-1"
@@ -976,5 +984,582 @@ def test_sports_bulk_delete_enforces_live_ownership_containment_and_revalidate(
     finally:
         outside_sub.unlink(missing_ok=True)
         outside_dir.rmdir()
+        session.remove()
+        engine.dispose()
+
+
+def test_run_inventory_scan_job_has_no_extra_locals_before_enqueue(monkeypatch):
+    import inspect
+
+    from subtitles import inventory_bulk
+
+    captured = {}
+
+    def _fake_add_job(name, is_progress=False):
+        frame = inspect.currentframe().f_back
+        sig = inspect.signature(inventory_bulk.run_inventory_scan_job)
+        # Replicate jobs_queue.add_job_from_function binding f_locals to signature!
+        bound = sig.bind(**frame.f_locals)
+        captured["name"] = name
+        captured["is_progress"] = is_progress
+        captured["args"] = bound.arguments
+        return 77
+
+    monkeypatch.setattr(
+        inventory_bulk.jobs_queue, "add_job_from_function", _fake_add_job
+    )
+    job_id = inventory_bulk.run_inventory_scan_job(
+        mode="heuristic", ids=[1, 2], filter_params=None
+    )
+    assert job_id == 77
+    assert captured["is_progress"] is True
+    assert captured["args"]["mode"] == "heuristic"
+
+
+def test_inventory_preserves_ids_in_place_prevents_sqlite_reuse_and_supports_connection(
+    tmp_path,
+):
+    from app.database import (
+        Base,
+        TableArrInstances,
+        TableEpisodes,
+        TableMediaSourceLibraries,
+        TableMediaSources,
+        TableMovies,
+        TableShows,
+        TableSourceItems,
+        TableSubtitleInventory,
+    )
+    from subtitles import inventory
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'stable_ids.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        session.add(
+            TableArrInstances(
+                id=2,
+                kind="sonarr",
+                stable_key="sonarr-2",
+                name="Sonarr 2",
+                ip="127.0.0.1",
+                port=8989,
+                enabled=1,
+            )
+        )
+        session.add(
+            TableArrInstances(
+                id=1,
+                kind="radarr",
+                stable_key="radarr-1",
+                name="Radarr",
+                ip="127.0.0.1",
+                port=7878,
+                enabled=1,
+            )
+        )
+        session.flush()
+        # Show whose local TableShows.id (500) differs from sonarrSeriesId (9).
+        session.add(
+            TableShows(
+                id=500,
+                arr_instance_id=2,
+                sonarrSeriesId=9,
+                tvdbId=900,
+                title="Multi-Sonarr Show",
+                path="/tv/show",
+                monitored="True",
+            )
+        )
+        session.flush()
+        session.add(
+            TableEpisodes(
+                id=501,
+                series_id=500,
+                arr_instance_id=2,
+                sonarrSeriesId=9,
+                sonarrEpisodeId=99,
+                season=1,
+                episode=2,
+                title="Pilot",
+                path="/tv/show/S01E02.mkv",
+                monitored="True",
+                subtitles=str([["en", "/tv/show/S01E02.en.srt", 100]]),
+            )
+        )
+        session.add(
+            TableMovies(
+                id=10,
+                arr_instance_id=1,
+                radarrId=100,
+                tmdbId="100",
+                title="Film",
+                path="/m/Film.mkv",
+                monitored="True",
+                subtitles=str(
+                    [
+                        ["en", "/m/Film.en.srt", 100],
+                        ["fr", "/m/Film.fr.srt", 100],
+                    ]
+                ),
+            )
+        )
+        session.add(
+            TableMediaSources(
+                id=3,
+                kind="folder",
+                name="Local",
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableMediaSourceLibraries(
+                id=31,
+                source_id=3,
+                content_kind="movie",
+                locator="/src",
+                name="Movies",
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableSourceItems(
+                id=30,
+                source_id=3,
+                library_id=31,
+                kind="movie",
+                title="Source Film",
+                sort_title="source film",
+                identity_source="filename",
+                identity_state="parsed",
+                path="/src/Film.mkv",
+                subtitles=str([["en", "/src/Film.en.srt", 50]]),
+            )
+        )
+        session.commit()
+
+        inventory.rebuild_subtitle_inventory(session=session)
+        session.commit()
+
+        en_id = session.execute(
+            sa.select(TableSubtitleInventory.id).where(
+                TableSubtitleInventory.subtitles_path == "/m/Film.en.srt"
+            )
+        ).scalar_one()
+        fr_id = session.execute(
+            sa.select(TableSubtitleInventory.id).where(
+                TableSubtitleInventory.subtitles_path == "/m/Film.fr.srt"
+            )
+        ).scalar_one()
+        ep_row = session.execute(
+            sa.select(TableSubtitleInventory).where(
+                TableSubtitleInventory.media_type == "episode"
+            )
+        ).scalar_one()
+        # Finding 8: episode series_id MUST be local TableShows.id (500), NOT sonarrSeriesId (9).
+        assert ep_row.series_id == 500
+
+        # Full rebuild preserves existing numeric IDs in place!
+        inventory.rebuild_subtitle_inventory(session=session)
+        session.commit()
+        assert (
+            session.execute(
+                sa.select(TableSubtitleInventory.id).where(
+                    TableSubtitleInventory.subtitles_path == "/m/Film.en.srt"
+                )
+            ).scalar_one()
+            == en_id
+        )
+
+        # Removing fr and adding de keeps en_id AND never reuses fr_id (AUTOINCREMENT).
+        movie = session.get(TableMovies, 10)
+        assert movie is not None
+        movie.subtitles = str([["en", "/m/Film.en.srt", 100]])
+        session.commit()
+        inventory.sync_item_inventory("movie", 10, session=session)
+        session.commit()
+
+        movie.subtitles = str(
+            [
+                ["en", "/m/Film.en.srt", 100],
+                ["de", "/m/Film.de.srt", 100],
+            ]
+        )
+        session.commit()
+        inventory.sync_item_inventory("movie", 10, session=session)
+        session.commit()
+
+        de_id = session.execute(
+            sa.select(TableSubtitleInventory.id).where(
+                TableSubtitleInventory.subtitles_path == "/m/Film.de.srt"
+            )
+        ).scalar_one()
+        assert (
+            session.execute(
+                sa.select(TableSubtitleInventory.id).where(
+                    TableSubtitleInventory.subtitles_path == "/m/Film.en.srt"
+                )
+            ).scalar_one()
+            == en_id
+        )
+        assert de_id > max(en_id, fr_id)
+
+        # Finding 3: passing a raw SQLAlchemy Connection (like source_transaction) works cleanly!
+        with engine.begin() as conn:
+            synced = inventory.sync_item_inventory("source", 30, session=conn)
+            assert synced == 1
+        src_rows = (
+            session.execute(
+                sa.select(TableSubtitleInventory).where(
+                    TableSubtitleInventory.media_type == "source"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(src_rows) == 1
+        assert src_rows[0].subtitles_path == "/src/Film.en.srt"
+    finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_source_bulk_delete_passes_blacklist_3tuple(monkeypatch, tmp_path):
+    from app.database import (
+        Base,
+        TableMediaSourceLibraries,
+        TableMediaSources,
+        TableSourceHistory,
+        TableSourceItems,
+        TableSubtitleInventory,
+    )
+    from media_sources import context as ms_ctx
+    from subtitles import inventory_bulk
+    import subtitles.tools.delete as delete_mod
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'src_bulk.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        session.add(TableMediaSources(id=1, kind="folder", name="Local", enabled=1))
+        session.flush()
+        session.add(
+            TableMediaSourceLibraries(
+                id=12,
+                source_id=1,
+                content_kind="movie",
+                locator="/src",
+                name="Movies",
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableSourceItems(
+                id=11,
+                source_id=1,
+                library_id=12,
+                kind="movie",
+                title="Src Film",
+                sort_title="src film",
+                identity_source="filename",
+                identity_state="parsed",
+                path="/src/Film.mkv",
+            )
+        )
+        session.flush()
+        hist = TableSourceHistory(
+            id=777,
+            source_id=1,
+            item_id=11,
+            item_kind="movie",
+            action=1,
+            description="Downloaded",
+            provider="subtitlecat",
+            subs_id="sc-777",
+            language="en",
+            subtitles_path="/src/Film.en.srt",
+            timestamp=datetime(2026, 2, 1, 12, 0, 0),
+        )
+        session.add(hist)
+        session.commit()
+
+        fake_ctx = SimpleNamespace(item_id=11, path="/src/Film.mkv", kind="movie")
+        monkeypatch.setattr(ms_ctx, "resolve_item", lambda item_id: fake_ctx)
+        monkeypatch.setattr(inventory_bulk, "sync_item_inventory", lambda *a, **kw: 0)
+
+        calls = []
+        monkeypatch.setattr(
+            delete_mod,
+            "delete_subtitles",
+            lambda **kw: calls.append(kw) or True,
+        )
+
+        row = TableSubtitleInventory(
+            media_type="source",
+            media_id=11,
+            source_id=1,
+            owner_scope_key="source:1",
+            media_title="Src Film",
+            subtitles_path="/src/Film.en.srt",
+            filename="Film.en.srt",
+            language="en",
+            language_raw="en",
+            hi=False,
+            forced=False,
+            is_embedded=False,
+            provider="subtitlecat",
+            subs_id="sc-777",
+            history_action=1,
+            origin="third_party_mt",
+            updated_at=datetime.now(),
+        )
+        ok, bl, err = inventory_bulk._delete_one_row(session, row, do_blacklist=True)
+        assert ok is True
+        assert bl is True
+        assert err is None
+        assert calls[0]["blacklist"] == (777, "subtitlecat", "sc-777")
+    finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_heuristic_scanner_does_not_false_flag_valid_urls_in_human_credits():
+    from subtitles.inventory_scan import analyze_subtitle_heuristic
+
+    human_de = (
+        "1\n00:00:01,000 --> 00:00:03,000\n"
+        "Synced and corrected by www.example.com\n\n"
+        "2\n00:00:04,000 --> 00:00:06,000\n"
+        "Visit https://www.opensubtitles.org for more subtitles.\n"
+    )
+    res = analyze_subtitle_heuristic(human_de, language="de")
+    assert res["verdict"] == "clean"
+    assert "structural:broken_url_or_entity" not in res["signals"]
+
+
+def test_history_log_movie_refreshes_inventory_provenance_after_indexing(
+    monkeypatch, tmp_path
+):
+    from app.database import (
+        Base,
+        TableArrInstances,
+        TableMovies,
+        TableSubtitleInventory,
+    )
+    from radarr import history as radarr_history
+    from subtitles import inventory
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'hist_hook.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        monkeypatch.setattr(radarr_history, "database", session)
+        monkeypatch.setattr(inventory, "database", session)
+        monkeypatch.setattr(radarr_history, "event_stream", lambda **kw: None)
+
+        session.add(
+            TableArrInstances(
+                id=1,
+                kind="radarr",
+                stable_key="radarr-1",
+                name="Radarr",
+                ip="127.0.0.1",
+                port=7878,
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableMovies(
+                id=20,
+                arr_instance_id=1,
+                radarrId=200,
+                tmdbId="200",
+                title="Hook Film",
+                path="/m/Hook.mkv",
+                monitored="True",
+                subtitles=str([["en", "/m/Hook.en.srt", 100]]),
+            )
+        )
+        session.commit()
+
+        # Indexing runs first (before history_log_movie) -> initially unattributed.
+        inventory.sync_item_inventory("movie", 20, session=session)
+        session.commit()
+        before = session.execute(sa.select(TableSubtitleInventory)).scalar_one()
+        assert before.origin == inventory.ORIGIN_UNATTRIBUTED
+
+        # Now history_log_movie writes provider/MT provenance and triggers sync!
+        result = SimpleNamespace(
+            message="Downloaded",
+            path="/m/Hook.mkv",
+            language_code="en",
+            provider="subtitlecat",
+            score=90,
+            subs_id="sc-200",
+            subs_path="/m/Hook.en.srt",
+            matched=[],
+            not_matched=[],
+            ai_translated=False,
+            machine_translated=True,
+        )
+        radarr_history.history_log_movie(1, 200, result, arr_instance_id=1)
+        session.commit()
+
+        after = session.execute(sa.select(TableSubtitleInventory)).scalar_one()
+        assert after.id == before.id
+        assert after.origin == inventory.ORIGIN_THIRD_PARTY_MT
+        assert after.provider == "subtitlecat"
+        assert after.subs_id == "sc-200"
+    finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_content_put_respects_explicit_subtitles_path_and_history_api_filters_server_side(
+    monkeypatch, tmp_path
+):
+    from api import api_bp
+    from api.movies import history as movies_hist_api
+    from api.subtitles import content as content_api
+    from app.database import Base, TableArrInstances, TableHistoryMovie, TableMovies
+    from auth_test_helpers import seed_bootstrap_admin
+    from flask import Flask
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'put_hist.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        video = tmp_path / "Dual.mkv"
+        video.write_bytes(b"v")
+        srt_file = tmp_path / "Dual.en.srt"
+        srt_file.write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nOLD SRT\n", encoding="utf-8"
+        )
+        ass_file = tmp_path / "Dual.en.ass"
+        ass_file.write_text("[Script Info]\nTitle: OLD ASS\n", encoding="utf-8")
+
+        session.add(
+            TableArrInstances(
+                id=1,
+                kind="radarr",
+                stable_key="radarr-1",
+                name="Radarr",
+                ip="127.0.0.1",
+                port=7878,
+                enabled=1,
+            )
+        )
+        session.flush()
+        session.add(
+            TableMovies(
+                id=55,
+                arr_instance_id=1,
+                radarrId=550,
+                tmdbId="550",
+                title="Dual Film",
+                path=str(video),
+                monitored="True",
+                subtitles=str([["en", str(srt_file), 30], ["en", str(ass_file), 30]]),
+            )
+        )
+        session.flush()
+        session.add_all(
+            [
+                TableHistoryMovie(
+                    movie_id=55,
+                    arr_instance_id=1,
+                    radarrId=550,
+                    action=1,
+                    description="mt",
+                    video_path=str(video),
+                    language="en",
+                    provider="subtitlecat",
+                    subs_id="sc-1",
+                    machine_translated=True,
+                    ai_translated=False,
+                    subtitles_path=str(srt_file),
+                    timestamp=datetime(2026, 2, 1, 10, 0, 0),
+                ),
+                TableHistoryMovie(
+                    movie_id=55,
+                    arr_instance_id=1,
+                    radarrId=550,
+                    action=1,
+                    description="human",
+                    video_path=str(video),
+                    language="en",
+                    provider="opensubtitlescom",
+                    subs_id="os-1",
+                    machine_translated=False,
+                    ai_translated=False,
+                    subtitles_path=str(ass_file),
+                    timestamp=datetime(2026, 2, 1, 11, 0, 0),
+                ),
+            ]
+        )
+        session.commit()
+
+        monkeypatch.setattr(content_api, "database", session)
+        monkeypatch.setattr(movies_hist_api, "database", session)
+        monkeypatch.setattr(
+            content_api,
+            "path_mappings",
+            SimpleNamespace(path_replace_instance=lambda p, *a, **kw: p),
+        )
+        monkeypatch.setattr(
+            content_api, "_refresh_media_subtitles", lambda *a, **kw: None
+        )
+        monkeypatch.setattr(
+            content_api, "publication_callback", lambda *a, **kw: lambda _p: None
+        )
+        from languages import get_languages
+
+        monkeypatch.setattr(
+            get_languages,
+            "languages_dict",
+            [{"name": "English", "code2": "en", "code3": "eng"}],
+            raising=False,
+        )
+        seed_bootstrap_admin(session, monkeypatch, api_key="test-key")
+
+        app = Flask(__name__)
+        app.register_blueprint(api_bp, url_prefix="/api")
+        client = app.test_client()
+        headers = {"X-API-KEY": "test-key"}
+
+        # Finding 10: PUT with explicit subtitles_path edits .ass and leaves .srt untouched!
+        r_put = client.put(
+            f"/api/movies/550/subtitles/en/content?arr_instance_id=1&subtitles_path={ass_file}",
+            json={"content": "[Script Info]\nTitle: NEW ASS\n", "encoding": "utf-8"},
+            headers=headers,
+        )
+        assert r_put.status_code == 204
+        assert "NEW ASS" in ass_file.read_text(encoding="utf-8")
+        assert "OLD SRT" in srt_file.read_text(encoding="utf-8")
+
+        # Finding 11: server-side provider & origin filtering on movies/history updates total!
+        r_mt = client.get(
+            "/api/movies/history?origin=third_party_mt&include_upgradable=false",
+            headers=headers,
+        )
+        assert r_mt.status_code == 200
+        mt_body = r_mt.get_json()
+        assert mt_body["total"] == 1
+        assert len(mt_body["data"]) == 1
+        assert mt_body["data"][0]["provider"] == "subtitlecat"
+
+        r_prov = client.get(
+            "/api/movies/history?provider=opensubtitlescom&include_upgradable=false",
+            headers=headers,
+        )
+        assert r_prov.status_code == 200
+        prov_body = r_prov.get_json()
+        assert prov_body["total"] == 1
+        assert prov_body["data"][0]["provider"] == "opensubtitlescom"
+    finally:
         session.remove()
         engine.dispose()

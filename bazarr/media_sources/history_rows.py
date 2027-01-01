@@ -77,11 +77,26 @@ source_history_fields = {
 }
 
 
-def source_history_conditions(kind, include_embedded=False):
+def source_history_conditions(
+    kind, include_embedded=False, *, provider=None, origin=None
+):
+    from subtitles.translation_origin import history_origin_and_provider_conditions
+
     history = repository.History.c
     conditions = [history.item_kind == kind]
     if not include_embedded:
         conditions.append(history.action != 7)
+    conditions.extend(
+        history_origin_and_provider_conditions(
+            provider_col=history.provider,
+            action_col=history.action,
+            ai_col=history.ai_translated,
+            mt_col=history.machine_translated,
+            provider=provider,
+            origin=origin,
+            is_int_flags=True,
+        )
+    )
     return conditions
 
 
@@ -94,7 +109,12 @@ def mixed_history_page(session, arr_keys, kind, args, *, arr_detail=False):
         history.source_id.label("_owner"),
         sa.cast(history.timestamp, sa.Text).label("timestamp"),
     ).where(
-        *source_history_conditions(kind, args.get("include_embedded")),
+        *source_history_conditions(
+            kind,
+            args.get("include_embedded"),
+            provider=args.get("provider"),
+            origin=args.get("origin"),
+        ),
         owner_filter.source(history.source_id),
     )
     if arr_detail:

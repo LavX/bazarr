@@ -1290,6 +1290,7 @@ def _get_source_subtitle_content(
 
 def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=None):
     """Pin source and Sports identity before editing a subtitle."""
+    requested_path = _request_subtitles_path()
     if media_type == "source":
         from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError
 
@@ -1300,16 +1301,25 @@ def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=
                 media_id,
                 language_code,
                 arr_instance_id,
+                subtitles_path=requested_path,
             )
             operation = SourceSubtitleTool.capture(source, subtitle)
         except SourceToolError as error:
             return str(error), error.status
         return _save_subtitle_content_guarded(
-            media_type, media_id, language_code, source_tool=operation
+            media_type,
+            media_id,
+            language_code,
+            source_tool=operation,
+            subtitles_path=requested_path,
         )
     if media_type != "sports":
         return _save_subtitle_content_guarded(
-            media_type, media_id, language_code, arr_instance_id
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id,
+            subtitles_path=requested_path,
         )
 
     from sportarr.errors import SportsNotFound
@@ -1327,6 +1337,7 @@ def _save_subtitle_content(media_type, media_id, language_code, arr_instance_id=
                     language_code,
                     operation[0].arr_instance_id,
                     sports_operation=operation,
+                    subtitles_path=requested_path,
                 )
             except (ValueError, FileNotFoundError) as exc:
                 # The event existed when the edit began. Losing it or its
@@ -1347,6 +1358,7 @@ def _save_subtitle_content_guarded(
     arr_instance_id=None,
     sports_operation=None,
     source_tool=None,
+    subtitles_path=None,
 ):
     """Shared editor write with an owned publication boundary where available."""
     if source_tool is not None:
@@ -1356,7 +1368,11 @@ def _save_subtitle_content_guarded(
         )
     else:
         result = resolve_subtitle_path(
-            media_type, media_id, language_code, arr_instance_id=arr_instance_id
+            media_type,
+            media_id,
+            language_code,
+            arr_instance_id=arr_instance_id,
+            subtitles_path=subtitles_path,
         )
         if isinstance(result[1], int):
             return result[0], result[1]

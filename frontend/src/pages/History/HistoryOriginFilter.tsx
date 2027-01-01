@@ -7,7 +7,7 @@ export type HistoryOriginFilterValue =
   | ""
   | "provider_human"
   | "third_party_mt"
-  | "provider_ai"
+  | "third_party_ai"
   | "user_translated";
 
 export const HISTORY_ORIGIN_OPTIONS: {
@@ -16,7 +16,7 @@ export const HISTORY_ORIGIN_OPTIONS: {
 }[] = [
   { value: "provider_human", label: "Provider Human" },
   { value: "third_party_mt", label: "Third-party MT" },
-  { value: "provider_ai", label: "Provider AI" },
+  { value: "third_party_ai", label: "Provider AI" },
   { value: "user_translated", label: "Bazarr+ Translated" },
 ];
 
@@ -33,7 +33,7 @@ export function classifyHistoryRowOrigin(row: {
     return "third_party_mt";
   }
   if (row.ai_translated === true) {
-    return "provider_ai";
+    return "third_party_ai";
   }
   return "provider_human";
 }

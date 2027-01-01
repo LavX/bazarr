@@ -159,6 +159,11 @@ it("syncs URL filters, applies quick filter chips, and previews exact subtitles_
   expect(new URL(previewUrls[0]).searchParams.get("subtitles_path")).toBe(
     "/movies/Example.en.srt",
   );
+  // Open in Editor link carries exact subtitles_path so multi-format siblings never collide.
+  const editorAnchor = screen.getByRole("link", { name: "Open in Editor" });
+  expect(editorAnchor.getAttribute("href")).toContain(
+    "subtitles_path=%2Fmovies%2FExample.en.srt",
+  );
 });
 
 it("shows bulk confirmation guardrails for Bazarr+ Translated rows, skipped exclusions, and MT block toggle", async () => {

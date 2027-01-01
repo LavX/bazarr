@@ -372,10 +372,16 @@ def _rows_for_media_item(
     return out
 
 
+def _dialect_name(db) -> str:
+    """Resolve the SQLAlchemy dialect name from either a Session or a Connection."""
+    bind = db.get_bind() if hasattr(db, "get_bind") else db
+    return bind.dialect.name
+
+
 def _upsert_inventory_rows(session, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
-    dialect = session.get_bind().dialect.name
+    dialect = _dialect_name(session)
     if dialect == "postgresql":
         from sqlalchemy.dialects.postgresql import insert as dialect_insert
     else:
@@ -429,14 +435,16 @@ def _replace_item_inventory(
     scope: str,
     rows: list[dict[str, Any]],
 ) -> int:
-    session.execute(
-        delete(TableSubtitleInventory).where(
-            TableSubtitleInventory.media_type == media_type,
-            TableSubtitleInventory.media_id == int(media_id),
-            TableSubtitleInventory.owner_scope_key == scope,
-        )
-    )
     _upsert_inventory_rows(session, rows)
+    live_paths = [r["subtitles_path"] for r in rows]
+    stale_cond = [
+        TableSubtitleInventory.media_type == media_type,
+        TableSubtitleInventory.media_id == int(media_id),
+        TableSubtitleInventory.owner_scope_key == scope,
+    ]
+    if live_paths:
+        stale_cond.append(TableSubtitleInventory.subtitles_path.notin_(live_paths))
+    session.execute(delete(TableSubtitleInventory).where(*stale_cond))
     return len(rows)
 
 
@@ -518,6 +526,7 @@ def sync_item_inventory(
         row = db.execute(
             select(
                 TableEpisodes.id,
+                TableEpisodes.series_id.label("ep_series_id"),
                 TableEpisodes.sonarrEpisodeId,
                 TableEpisodes.sonarrSeriesId,
                 TableEpisodes.arr_instance_id,
@@ -526,6 +535,7 @@ def sync_item_inventory(
                 TableEpisodes.title.label("episode_title"),
                 TableEpisodes.path,
                 TableEpisodes.subtitles,
+                TableShows.id.label("local_series_id"),
                 TableShows.title.label("series_title"),
             )
             .outerjoin(
@@ -578,7 +588,9 @@ def sync_item_inventory(
             media_type="episode",
             media_id=row.id,
             upstream_id=row.sonarrEpisodeId,
-            series_id=row.sonarrSeriesId,
+            series_id=row.local_series_id
+            if row.local_series_id is not None
+            else row.ep_series_id,
             arr_instance_id=row.arr_instance_id,
             source_id=None,
             media_title=row.series_title or row.episode_title or "",
@@ -819,17 +831,21 @@ def rebuild_subtitle_inventory(*, session=None) -> int:
         if pkey and pkey not in bucket:
             bucket[pkey] = h
 
-    show_titles = {
-        (s.arr_instance_id, s.sonarrSeriesId): s.title
+    show_info = {
+        (s.arr_instance_id, s.sonarrSeriesId): (s.id, s.title)
         for s in db.execute(
             select(
-                TableShows.arr_instance_id, TableShows.sonarrSeriesId, TableShows.title
+                TableShows.id,
+                TableShows.arr_instance_id,
+                TableShows.sonarrSeriesId,
+                TableShows.title,
             )
         ).all()
     }
     for ep in db.execute(
         select(
             TableEpisodes.id,
+            TableEpisodes.series_id,
             TableEpisodes.sonarrEpisodeId,
             TableEpisodes.sonarrSeriesId,
             TableEpisodes.arr_instance_id,
@@ -846,15 +862,15 @@ def rebuild_subtitle_inventory(*, session=None) -> int:
             else ""
         )
         secondary = " ".join(p for p in (ep_tag, ep.title or "") if p) or None
-        series_title = show_titles.get(
-            (ep.arr_instance_id, ep.sonarrSeriesId), ep.title or ""
-        )
+        show_entry = show_info.get((ep.arr_instance_id, ep.sonarrSeriesId))
+        local_series_id = show_entry[0] if show_entry is not None else ep.series_id
+        series_title = show_entry[1] if show_entry is not None else (ep.title or "")
         all_rows.extend(
             _rows_for_media_item(
                 media_type="episode",
                 media_id=ep.id,
                 upstream_id=ep.sonarrEpisodeId,
-                series_id=ep.sonarrSeriesId,
+                series_id=local_series_id,
                 arr_instance_id=ep.arr_instance_id,
                 source_id=None,
                 media_title=series_title,
@@ -988,8 +1004,33 @@ def rebuild_subtitle_inventory(*, session=None) -> int:
             )
         )
 
-    db.execute(delete(TableSubtitleInventory))
     _upsert_inventory_rows(db, all_rows)
+    live_keys = {
+        (r["media_type"], r["media_id"], r["owner_scope_key"], r["subtitles_path"])
+        for r in all_rows
+    }
+    existing = db.execute(
+        select(
+            TableSubtitleInventory.id,
+            TableSubtitleInventory.media_type,
+            TableSubtitleInventory.media_id,
+            TableSubtitleInventory.owner_scope_key,
+            TableSubtitleInventory.subtitles_path,
+        )
+    ).all()
+    stale_ids = [
+        row.id
+        for row in existing
+        if (row.media_type, row.media_id, row.owner_scope_key, row.subtitles_path)
+        not in live_keys
+    ]
+    for start in range(0, len(stale_ids), 500):
+        batch_ids = stale_ids[start : start + 500]
+        db.execute(
+            delete(TableSubtitleInventory).where(
+                TableSubtitleInventory.id.in_(batch_ids)
+            )
+        )
     return len(all_rows)
 
 
@@ -1409,7 +1450,7 @@ def set_subtitle_trust(
     now = datetime.now()
     count = 0
     if trusted:
-        dialect = db.get_bind().dialect.name
+        dialect = _dialect_name(db)
         if dialect == "postgresql":
             from sqlalchemy.dialects.postgresql import insert as dialect_insert
         else:

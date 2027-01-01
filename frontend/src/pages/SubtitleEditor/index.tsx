@@ -17,6 +17,7 @@ import {
   editorBreadcrumb,
   readEditorCodec,
   readEditorSource,
+  readEditorSubtitlesPath,
 } from "./editorScope";
 import { getParser } from "./parsers";
 import type { ParseResult, SubtitleFormat } from "./types";
@@ -38,6 +39,7 @@ export default function SubtitleEditor() {
   // text tracks that share a language key.
   const source = readEditorSource(searchParams);
   const codec = readEditorCodec(searchParams);
+  const subtitlesPath = readEditorSubtitlesPath(searchParams);
 
   const {
     data: rawData,
@@ -50,6 +52,8 @@ export default function SubtitleEditor() {
     Number.isNaN(arrInstanceId) ? undefined : arrInstanceId,
     source,
     codec,
+    undefined,
+    subtitlesPath,
   );
 
   const data = rawData?.data;

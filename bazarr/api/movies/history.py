@@ -65,6 +65,12 @@ class MoviesHistory(Resource):
         default=True,
         help="Include the upgradable computation (default includes it)",
     )
+    get_request_parser.add_argument(
+        "provider", type=str, required=False, help="Filter by provider name"
+    )
+    get_request_parser.add_argument(
+        "origin", type=str, required=False, help="Filter by translation origin"
+    )
 
     add_source_arguments(get_request_parser, require_opt_in=True)
 
@@ -160,6 +166,19 @@ class MoviesHistory(Resource):
             query_conditions.append((TableMovies.id == movie_id))
         elif radarrid:
             query_conditions.append((TableMovies.radarrId == radarrid))
+        from subtitles.translation_origin import history_origin_and_provider_conditions
+
+        query_conditions.extend(
+            history_origin_and_provider_conditions(
+                provider_col=TableHistoryMovie.provider,
+                action_col=TableHistoryMovie.action,
+                ai_col=TableHistoryMovie.ai_translated,
+                mt_col=TableHistoryMovie.machine_translated,
+                provider=args.get("provider"),
+                origin=args.get("origin"),
+                is_int_flags=False,
+            )
+        )
 
         stmt = (
             select(

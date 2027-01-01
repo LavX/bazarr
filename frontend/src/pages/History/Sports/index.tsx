@@ -38,10 +38,7 @@ import SourceBadge from "@/components/bazarr/SourceBadge";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import StateIcon from "@/components/StateIcon";
 import TextPopover from "@/components/TextPopover";
-import {
-  HistoryOriginFilter,
-  matchesHistoryOriginAndProvider,
-} from "@/pages/History/HistoryOriginFilter";
+import { HistoryOriginFilter } from "@/pages/History/HistoryOriginFilter";
 import { sourceError, useSourceWrite } from "@/pages/SourceDetail/api";
 import HistoryView from "@/pages/views/HistoryView";
 import SportsActivityFilters from "@/pages/views/SportsActivityFilters";
@@ -113,21 +110,10 @@ const SportsHistoryView: FunctionComponent = () => {
     leagueId,
     language,
     provider,
+    origin: originFilter ?? undefined,
     action: action ?? undefined,
     includeEmbedded,
   });
-  const filteredQuery = useMemo(() => {
-    if (!originFilter || !query.data) {
-      return query;
-    }
-    const filtered = query.data.data.filter((row) =>
-      matchesHistoryOriginAndProvider(row, null, originFilter),
-    );
-    return {
-      ...query,
-      data: { ...query.data, data: filtered, total: filtered.length },
-    };
-  }, [originFilter, query]);
   const run = useSportsAction();
   const excludeSource = useSourceWrite();
   const {
@@ -307,7 +293,7 @@ const SportsHistoryView: FunctionComponent = () => {
     <>
       <HistoryView
         name="Sports"
-        query={filteredQuery}
+        query={query}
         columns={columns}
         getRowId={(row) => `${row.origin ?? "arr"}:${row.id}`}
         toolbar={

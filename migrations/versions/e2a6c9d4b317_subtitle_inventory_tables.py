@@ -67,6 +67,7 @@ def upgrade():
                 "media_type IN ('episode', 'movie', 'sports', 'source')",
                 name="ck_subtitle_inventory_media_type",
             ),
+            sqlite_autoincrement=True,
         )
         op.create_index(
             "ux_subtitle_inventory_key",

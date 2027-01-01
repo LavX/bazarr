@@ -375,20 +375,32 @@ def list_wanted(session, args, scope, *, arr_instance_id, start, length):
 
 
 def _source_activity_query(
-    table, scope, *, language, provider, action, include_embedded
+    table, scope, *, language, provider, action, include_embedded, origin=None
 ):
     query = sa.select(
         table.c.id, table.c.source_id.label("_owner"), table.c.timestamp
     ).where(table.c.item_kind == _KIND, scope.source(table.c.source_id))
     if language:
         query = query.where(table.c.language == language)
-    if provider:
-        query = query.where(table.c.provider == provider)
     if table is repository.History:
+        from subtitles.translation_origin import history_origin_and_provider_conditions
+
+        for cond in history_origin_and_provider_conditions(
+            provider_col=table.c.provider,
+            action_col=table.c.action,
+            ai_col=table.c.ai_translated,
+            mt_col=table.c.machine_translated,
+            provider=provider,
+            origin=origin,
+            is_int_flags=True,
+        ):
+            query = query.where(cond)
         if action is not None:
             query = query.where(table.c.action == action)
         if not include_embedded:
             query = query.where(table.c.action != 7)
+    elif provider:
+        query = query.where(table.c.provider == provider)
     return query
 
 
@@ -464,6 +476,7 @@ def list_activity(session, kind, args, scope, **filters):
         scope,
         language=filters["language"],
         provider=filters["provider"],
+        origin=filters.get("origin"),
         action=filters["action"],
         include_embedded=filters["include_embedded"],
     )

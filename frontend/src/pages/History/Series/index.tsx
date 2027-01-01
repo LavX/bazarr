@@ -1,5 +1,5 @@
 /* eslint-disable camelcase */
-import { FunctionComponent, useMemo, useState } from "react";
+import { FunctionComponent, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Anchor, Badge, Group, Switch, Text } from "@mantine/core";
 import { faFileExcel } from "@fortawesome/free-solid-svg-icons";
@@ -21,10 +21,7 @@ import {
   HistoryInfo,
   HistoryUpgrade,
 } from "@/pages/History/HistoryCells";
-import {
-  HistoryOriginFilter,
-  matchesHistoryOriginAndProvider,
-} from "@/pages/History/HistoryOriginFilter";
+import { HistoryOriginFilter } from "@/pages/History/HistoryOriginFilter";
 import {
   useHistorySourcePresentation,
   useHistorySources,
@@ -51,10 +48,19 @@ const SeriesHistoryView: FunctionComponent = () => {
   const [includeEmbedded, setIncludeEmbedded] = useState(false);
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   const [originFilter, setOriginFilter] = useState<string | null>(null);
+  const [knownProviders, setKnownProviders] = useState<string[]>([]);
   const sources = useHistorySources("sonarr");
+  const historyOptions = useMemo(
+    () => ({
+      ...sources.options,
+      ...(providerFilter ? { provider: providerFilter } : {}),
+      ...(originFilter ? { origin: originFilter } : {}),
+    }),
+    [originFilter, providerFilter, sources.options],
+  );
   const query = useEpisodeHistoryPagination(
     includeEmbedded,
-    sources.options,
+    historyOptions,
     sources.enabled,
   );
   const {
@@ -65,27 +71,28 @@ const SeriesHistoryView: FunctionComponent = () => {
   } = useHistorySourcePresentation(sources, query);
   const { names: arrNames, defaultId: defaultArr } = sources.arrOwners;
   const showBadge = !nativeFallback;
-  const rawRows = presentedQuery.data?.data;
+  const rows = presentedQuery.data?.data;
+  useEffect(() => {
+    if (!rows?.length) return;
+    setKnownProviders((prev) => {
+      const merged = new Set(prev);
+      let changed = false;
+      for (const row of rows) {
+        if (row.provider && !merged.has(row.provider)) {
+          merged.add(row.provider);
+          changed = true;
+        }
+      }
+      return changed ? Array.from(merged) : prev;
+    });
+  }, [rows]);
   const availableProviders = useMemo(
     () =>
-      (rawRows ?? [])
-        .map((r) => r.provider)
-        .filter((p): p is string => Boolean(p)),
-    [rawRows],
+      providerFilter && !knownProviders.includes(providerFilter)
+        ? [...knownProviders, providerFilter]
+        : knownProviders,
+    [knownProviders, providerFilter],
   );
-  const filteredQuery = useMemo(() => {
-    if ((!providerFilter && !originFilter) || !presentedQuery.data) {
-      return presentedQuery;
-    }
-    const filtered = presentedQuery.data.data.filter((row) =>
-      matchesHistoryOriginAndProvider(row, providerFilter, originFilter),
-    );
-    return {
-      ...presentedQuery,
-      data: { ...presentedQuery.data, data: filtered, total: filtered.length },
-    };
-  }, [originFilter, presentedQuery, providerFilter]);
-  const rows = filteredQuery.data?.data;
   const anchors = useMemo(() => historyAnchors(rows ?? []), [rows]);
 
   const columns = useMemo<ColumnDef<History.EpisodeRow>[]>(
@@ -279,7 +286,7 @@ const SeriesHistoryView: FunctionComponent = () => {
   return (
     <HistoryView
       name="Series"
-      query={filteredQuery}
+      query={presentedQuery}
       columns={columns}
       toolbar={
         <Group justify="space-between" mb="xs" wrap="wrap">

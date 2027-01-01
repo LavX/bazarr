@@ -350,35 +350,49 @@ def _delete_one_row(
         return True, blacklisted, None
 
     if row.media_type == "source":
+        from app.database import TableSourceHistory
         from media_sources.context import SourceItemGone, resolve_item
+        from subtitles.tools.delete_ownership import SubtitleDeletionError
 
         try:
             source_ctx = resolve_item(row.media_id)
         except SourceItemGone:
             return False, False, "ownership:404"
-        blacklist_info = (
-            {
-                "provider": row.provider,
-                "subs_id": row.subs_id,
-                "language": row.language_raw,
-            }
-            if blacklistable
-            else None
-        )
-        removed = delete_subtitles(
-            media_type="source",
-            language=row.language,
-            forced=row.forced,
-            hi=row.hi,
-            media_path=source_ctx.path,
-            subtitles_path=row.subtitles_path,
-            source=source_ctx,
-            blacklist=blacklist_info,
-        )
+        blacklist_info = None
+        if blacklistable and row.provider and row.subs_id:
+            hist_id = session.execute(
+                select(TableSourceHistory.id)
+                .where(
+                    TableSourceHistory.item_id == row.media_id,
+                    TableSourceHistory.provider == row.provider,
+                    TableSourceHistory.subs_id == row.subs_id,
+                    TableSourceHistory.action.in_((1, 2, 3)),
+                )
+                .order_by(
+                    TableSourceHistory.timestamp.desc(),
+                    TableSourceHistory.id.desc(),
+                )
+                .limit(1)
+            ).scalar()
+            if hist_id is not None:
+                blacklist_info = (int(hist_id), row.provider, row.subs_id)
+        try:
+            removed = delete_subtitles(
+                media_type="source",
+                language=row.language,
+                forced=row.forced,
+                hi=row.hi,
+                media_path=source_ctx.path,
+                subtitles_path=row.subtitles_path,
+                source=source_ctx,
+                blacklist=blacklist_info,
+            )
+        except SubtitleDeletionError as exc:
+            return False, False, f"ownership:{exc.status}"
         if not removed:
             return False, False, "delete_failed"
         sync_item_inventory("source", row.media_id, session=session)
-        return True, bool(blacklist_info), None
+        return True, blacklist_info is not None, None
 
     return False, False, "unsupported_domain"
 
@@ -555,14 +569,18 @@ def run_inventory_scan_job(
     job_id=None,
 ):
     """Cancellable jobs_queue entrypoint for heuristic or AI sample MT scan."""
+    if not job_id:
+        return jobs_queue.add_job_from_function(
+            "Subtitles AI quality check"
+            if mode == "ai_sample"
+            else "Subtitles Heuristic MT scan",
+            is_progress=True,
+        )
+
     from subtitles.inventory_scan import (
         scan_inventory_ai_sample,
         scan_inventory_heuristic,
     )
-
-    if not job_id:
-        label = "AI quality check" if mode == "ai_sample" else "Heuristic MT scan"
-        return jobs_queue.add_job_from_function(f"Subtitles {label}", is_progress=True)
 
     rows = select_inventory_rows(ids=ids, filter_params=filter_params)
 

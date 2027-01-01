@@ -418,6 +418,8 @@ declare namespace History {
   type PageOptions = {
     includeSources?: boolean;
     sourceKeys?: MediaSourceKey[];
+    provider?: string;
+    origin?: string;
   };
 
   type Range = Parameter.Range & { includeEmbedded?: boolean } & PageOptions;

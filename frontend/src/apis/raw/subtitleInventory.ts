@@ -10,7 +10,7 @@ export type SubtitleInventoryOrigin =
   | "provider_human"
   | "third_party_mt"
   | "legacy_subtitlecat"
-  | "provider_ai"
+  | "third_party_ai"
   | "user_translated"
   | "user_generated"
   | "uploaded"
@@ -169,8 +169,8 @@ export const subtitleInventoryApi = {
     filter?: SubtitleInventoryFilter;
     also_block_provider_mt?: boolean;
     note?: string;
-  }): Promise<{ job_id?: number | string | null }> {
-    const res = await client.axios.post<{ job_id?: number | string | null }>(
+  }): Promise<{ job_id?: number | null }> {
+    const res = await client.axios.post<{ job_id?: number | null }>(
       "/subtitles/inventory/bulk",
       payload,
     );
@@ -181,8 +181,8 @@ export const subtitleInventoryApi = {
     mode: "heuristic" | "ai_sample";
     ids?: number[];
     filter?: SubtitleInventoryFilter;
-  }): Promise<{ job_id?: number | string | null }> {
-    const res = await client.axios.post<{ job_id?: number | string | null }>(
+  }): Promise<{ job_id?: number | null }> {
+    const res = await client.axios.post<{ job_id?: number | null }>(
       "/subtitles/inventory/scan",
       payload,
     );
