@@ -18,6 +18,9 @@ declare module "axios" {
     // Set by a login request: the one answer that may announce a sign-in while
     // the sign-out block is in place.
     signingIn?: boolean;
+    // Set by unauthenticated public probes (e.g. passkey login options on /login):
+    // a 200 answer from these never announces a sign-in or connects Socket.IO.
+    publicProbe?: boolean;
     // Stamped on a login request when it is dispatched: the logout generation
     // it left under. Only a login whose generation is still current lifts the
     // sign-out block.
@@ -103,7 +106,8 @@ class BazarrClient {
           if (
             !this.bIsAuthenticated &&
             !this.bSignInBlocked &&
-            resp.config?.signingOut !== true
+            resp.config?.signingOut !== true &&
+            resp.config?.publicProbe !== true
           ) {
             this.bIsAuthenticated = true;
             setAuthenticated(true);

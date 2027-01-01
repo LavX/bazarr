@@ -26,6 +26,7 @@ from .media_server_links import api_ns_system_media_server_links
 from .users import api_ns_system_users
 from .roles import api_ns_system_roles
 from .session import api_ns_system_session
+from .passkeys import api_ns_system_passkeys
 
 api_ns_list_system = [
     api_ns_system_media_server_instances,
@@ -53,4 +54,5 @@ api_ns_list_system = [
     api_ns_system_users,
     api_ns_system_roles,
     api_ns_system_session,
+    api_ns_system_passkeys,
 ]

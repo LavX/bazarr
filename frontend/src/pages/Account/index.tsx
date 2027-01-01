@@ -36,6 +36,7 @@ import TokenRevealModal from "@/components/modals/TokenRevealModal";
 import { PERMISSION_DESCRIPTIONS } from "@/types/session";
 import { useCopyText } from "@/utilities/clipboard";
 import { Environment } from "@/utilities/env";
+import PasskeysSection from "./PasskeysSection";
 
 export interface AccountViewProps {
   onReload?: () => void;
@@ -214,6 +215,10 @@ const AccountView: FunctionComponent<AccountViewProps> = ({
             </form>
           )}
         </Stack>
+
+        <Divider />
+
+        <PasskeysSection authType={authType} username={username} />
 
         <Divider />
 

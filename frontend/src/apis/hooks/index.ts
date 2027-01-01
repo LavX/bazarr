@@ -16,6 +16,7 @@ export * from "./subtitles";
 export * from "./subtitleTrash";
 export * from "./system";
 export * from "./users";
+export * from "./passkeys";
 export * from "./discover";
 export * from "./mediaServers";
 

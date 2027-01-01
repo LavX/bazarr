@@ -96,8 +96,13 @@ class BaseApi {
     data?: unknown,
     params?: LooseObject,
     headers?: LooseObject,
+    config?: AxiosRequestConfig,
   ): Promise<AxiosResponse<T>> {
-    return client.axios.post(this.prefix + path, data, { params, headers });
+    return client.axios.post(this.prefix + path, data, {
+      ...config,
+      params,
+      headers,
+    });
   }
 
   protected patch<T = void>(
@@ -113,8 +118,9 @@ class BaseApi {
     path: string,
     data?: unknown,
     params?: LooseObject,
+    config?: AxiosRequestConfig,
   ): Promise<AxiosResponse<T>> {
-    return client.axios.patch(this.prefix + path, data, { params });
+    return client.axios.patch(this.prefix + path, data, { ...config, params });
   }
 
   protected putRaw<T = void>(
@@ -129,9 +135,14 @@ class BaseApi {
     path: string,
     formdata?: LooseObject,
     params?: LooseObject,
+    config?: AxiosRequestConfig,
   ): Promise<AxiosResponse<T>> {
     const form = this.createFormdata(formdata);
-    return client.axios.delete(this.prefix + path, { params, data: form });
+    return client.axios.delete(this.prefix + path, {
+      ...config,
+      params,
+      data: form,
+    });
   }
 }
 

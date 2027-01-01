@@ -340,6 +340,45 @@ class SystemAccountConfirm(Resource):
         if settings.auth.type not in ["form", "basic"]:
             return "Unknown authentication type define in config", 500
 
+        # Step-up reauthentication via passkey assertion when supplied as JSON.
+        json_body = request.get_json(silent=True)
+        if isinstance(json_body, dict) and isinstance(
+            json_body.get("passkey_credential"), dict
+        ):
+            from app.auth import passkeys as passkey_service
+            from app.auth.service import AuthServiceError
+
+            active_principal = getattr(g, "principal", None)
+            uid = int(active_principal.user_id) if active_principal is not None else 0
+            with between_saves() as generation:
+                if settings.auth.type == "form":
+                    if not is_session_authenticated():
+                        return "Sign in first", 401
+                    sess_uid = session_user_id()
+                    if sess_uid is not None and uid > 0 and sess_uid != uid:
+                        return "Authentication failed", 403
+                try:
+                    verified_principal = passkey_service.finish_reauth(
+                        uid,
+                        json_body["passkey_credential"],
+                        flask_session=session,
+                    )
+                except AuthServiceError as exc:
+                    payload = {"message": exc.message}
+                    if exc.code:
+                        payload["code"] = exc.code
+                    if isinstance(exc, passkey_service.UnknownPasskeyError):
+                        payload["credential_id"] = exc.credential_id
+                        payload["rp_id"] = exc.rp_id
+                    return payload, exc.status_code
+                if generation is None or not stamp_session(generation):
+                    return "Authentication changed. Confirm again.", 403
+                if verified_principal.user_id > 0:
+                    session["uid"] = verified_principal.user_id
+                    session["auth_epoch"] = verified_principal.auth_epoch
+                mark_password_confirmed()
+            return "", 204
+
         ip = _get_client_ip()
         args = self.post_request_parser.parse_args()
         active_principal = getattr(g, "principal", None)

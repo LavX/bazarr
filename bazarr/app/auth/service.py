@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, inspect as sa_inspect, select, update
 
 from app.auth import store as auth_store
 from app.auth.keys import (
@@ -22,7 +22,7 @@ from app.auth.keys import (
     normalize_username,
 )
 from app.authz import PERMISSIONS, close_under_implication
-from app.database import TableRoles, TableUsers
+from app.database import TablePasskeyCredentials, TableRoles, TableUsers
 
 logger = logging.getLogger(__name__)
 
@@ -732,6 +732,18 @@ def delete_user(
     ):
         raise ConflictServiceError("Cannot delete the last enabled administrator")
 
+    try:
+        conn = db.connection()
+        if conn is not None and sa_inspect(conn).has_table("passkey_credentials"):
+            db.execute(
+                delete(TablePasskeyCredentials).where(
+                    TablePasskeyCredentials.user_id == int(user.id)
+                )
+            )
+    except Exception:
+        logger.debug(
+            "Could not cascade passkey delete for user %s", user.id, exc_info=True
+        )
     db.execute(delete(TableUsers).where(TableUsers.id == int(user.id)))
     db.flush()
     auth_store.invalidate_cache()
