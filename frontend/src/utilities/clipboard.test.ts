@@ -19,7 +19,7 @@ describe("copyText", () => {
     expect(writeText).toHaveBeenCalledWith("secret-token");
   });
 
-  it("falls back to execCommand copy over plain HTTP LAN contexts", async () => {
+  it("falls back to execCommand copy over plain HTTP LAN contexts and restores focus", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("isSecureContext", false);
     Object.defineProperty(navigator, "clipboard", {
@@ -32,9 +32,21 @@ describe("copyText", () => {
       configurable: true,
     });
 
-    await expect(copyText("lan-api-key")).resolves.toBe(true);
-    expect(writeText).not.toHaveBeenCalled();
-    expect(execCommand).toHaveBeenCalledWith("copy");
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.textContent = "Copy";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    try {
+      await expect(copyText("lan-api-key")).resolves.toBe(true);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      document.body.removeChild(trigger);
+    }
   });
 
   it("returns false for empty strings", async () => {

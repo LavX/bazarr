@@ -25,6 +25,11 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 
+  const previousActive =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("readonly", "");
@@ -50,6 +55,9 @@ export async function copyText(text: string): Promise<boolean> {
     succeeded = false;
   } finally {
     document.body.removeChild(textarea);
+    if (previousActive && previousActive.isConnected) {
+      previousActive.focus({ preventScroll: true });
+    }
     if (selection && previousRange) {
       selection.removeAllRanges();
       selection.addRange(previousRange);
