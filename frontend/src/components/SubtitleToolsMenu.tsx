@@ -325,8 +325,9 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   provisionalAi = false,
 }) => {
   const { can } = usePermissions();
+  const effectiveReadOnly = readOnly || !can("subtitles.write");
   const effectiveCanTranslate =
-    !readOnly && canTranslate && can("subtitles.translate");
+    !effectiveReadOnly && canTranslate && can("subtitles.translate");
   const { mutate } = useSubtitleAction();
   const extract = useEmbeddedTrackExtract();
   const ocr = useEmbeddedTrackOcr();
@@ -519,7 +520,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
     ));
 
   if (isMissing) {
-    if (readOnly) {
+    if (effectiveReadOnly) {
       return children ?? null;
     }
     const hasMissingPrimary =
@@ -642,7 +643,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
     );
   }
 
-  if (readOnly) {
+  if (effectiveReadOnly) {
     return (
       <ResponsiveMenu
         withArrow
@@ -907,7 +908,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Set Score...
           </Menu.Item>
         )}
-        {!readOnly && provisionalAi && !isEmbedded && (
+        {!effectiveReadOnly && provisionalAi && !isEmbedded && (
           <Menu.Item
             disabled={selections.length === 0 || onAction === undefined}
             leftSection={<FontAwesomeIcon icon={faCheck} />}

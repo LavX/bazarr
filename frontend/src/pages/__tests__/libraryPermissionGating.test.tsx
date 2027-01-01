@@ -343,7 +343,9 @@ describe("Series detail permission gating", () => {
         screen.getByRole("heading", { name: "Andor" }),
       ).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Search" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Mass Edit" }),

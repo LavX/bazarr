@@ -30,6 +30,7 @@ import {
 import {
   useEmbeddedTrackVisibility,
   useLanguages,
+  usePermissions,
   useSubtitleFileDownload,
 } from "@/apis/hooks";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
@@ -185,6 +186,8 @@ const EventSubtitleBadge: FunctionComponent<{
 }> = ({ event, subtitle, missing = false, availableSubtitles }) => {
   const navigate = useNavigate();
   const modals = useModals();
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
   const { remove } = useSportsSubtitleModification();
@@ -266,8 +269,10 @@ const EventSubtitleBadge: FunctionComponent<{
     <Badge
       color="yellow"
       variant="light"
-      style={{ cursor: event.hasFile ? "pointer" : undefined }}
-      leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} />}
+      style={{ cursor: canWrite && event.hasFile ? "pointer" : undefined }}
+      leftSection={
+        canWrite ? <FontAwesomeIcon icon={faMagnifyingGlass} /> : undefined
+      }
     >
       {subtitle.language ?? subtitle.code2}
     </Badge>
@@ -291,10 +296,15 @@ const EventSubtitleBadge: FunctionComponent<{
     </Badge>
   );
 
+  if (missing && !canWrite) {
+    return badgeEl;
+  }
+
   return (
     <>
       <SubtitleToolsMenu
         selections={selections}
+        readOnly={!canWrite}
         menu={{ trigger: "click", position: "bottom-start" }}
         canSync={!missing && canSynchronizeSubtitle(subtitle)}
         canSearch={Boolean(missing && event.hasFile)}
@@ -605,49 +615,56 @@ const EventRowActions: FunctionComponent<{
   event: SportsEvent;
 }> = ({ event }) => {
   const { disabled, indexingId, onIndex } = useEventsTable();
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
   const indexing = indexingId === event.id;
   const modals = useModals();
   const combine = useCombineSubtitles();
 
   return (
     <Group gap="xs" wrap="nowrap">
-      <Action
-        label="Manual Search"
-        disabled={disabled || !event.hasFile}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(SportsSearchModal, { item: event });
-        }}
-        icon={faMagnifyingGlass}
-      ></Action>
-      <Action
-        label="Index Subtitles"
-        disabled={disabled || !event.hasFile}
-        loading={indexing}
-        className={tableStyles.actionIcon}
-        onClick={() => onIndex(event)}
-        icon={faSync}
-      ></Action>
-      <Action
-        label="Combine Subtitles"
-        disabled={disabled || combine.isPending || !event.hasFile}
-        loading={combine.isPending}
-        className={tableStyles.actionIcon}
-        onClick={() =>
-          combine.mutate({
-            scope: {
-              kind: "sports",
-              eventId: event.id,
-              arrInstanceId: event.arr_instance_id,
-            },
-            // No languages or format: a sports composition follows the combine
-            // rule on its league's profile, and the engine refuses an override
-            // alongside an owned publication.
-            body: {},
-          })
-        }
-        icon={faLayerGroup}
-      ></Action>
+      {canWrite && (
+        <>
+          <Action
+            label="Manual Search"
+            disabled={disabled || !event.hasFile}
+            className={tableStyles.actionIcon}
+            onClick={() => {
+              modals.openContextModal(SportsSearchModal, { item: event });
+            }}
+            icon={faMagnifyingGlass}
+          ></Action>
+          <Action
+            label="Index Subtitles"
+            disabled={disabled || !event.hasFile}
+            loading={indexing}
+            className={tableStyles.actionIcon}
+            onClick={() => onIndex(event)}
+            icon={faSync}
+          ></Action>
+          <Action
+            label="Combine Subtitles"
+            disabled={disabled || combine.isPending || !event.hasFile}
+            loading={combine.isPending}
+            className={tableStyles.actionIcon}
+            onClick={() =>
+              combine.mutate({
+                scope: {
+                  kind: "sports",
+                  eventId: event.id,
+                  arrInstanceId: event.arr_instance_id,
+                },
+                // No languages or format: a sports composition follows the combine
+                // rule on its league's profile, and the engine refuses an override
+                // alongside an owned publication.
+                body: {},
+              })
+            }
+            icon={faLayerGroup}
+          ></Action>
+        </>
+      )}
       <Action
         label="History"
         className={tableStyles.actionIcon}
@@ -658,41 +675,45 @@ const EventRowActions: FunctionComponent<{
         }
         icon={faHistory}
       ></Action>
-      <Action
-        label="WhisperAI Rule"
-        disabled={disabled}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(WhisperOverrideModal, {
-            target: {
-              kind: "sports",
-              eventId: event.id,
-              owner: event.arr_instance_id,
-              title: event.title,
-              whisperFallback: event.whisper_fallback,
-              effectiveWhisperFallback: event.effective_whisper_fallback,
-            },
-          });
-        }}
-        icon={faSliders}
-      ></Action>
-      <Action
-        label="Transcribe with WhisperAI"
-        disabled={disabled || !event.hasFile}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(WhisperTranscribeModal, {
-            target: {
-              kind: "sports",
-              eventId: event.id,
-              arrInstanceId: event.arr_instance_id,
-              title: event.title,
-              profileId: event.profileId,
-            },
-          });
-        }}
-        icon={faMicrophone}
-      ></Action>
+      {canManage && (
+        <Action
+          label="WhisperAI Rule"
+          disabled={disabled}
+          className={tableStyles.actionIcon}
+          onClick={() => {
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "sports",
+                eventId: event.id,
+                owner: event.arr_instance_id,
+                title: event.title,
+                whisperFallback: event.whisper_fallback,
+                effectiveWhisperFallback: event.effective_whisper_fallback,
+              },
+            });
+          }}
+          icon={faSliders}
+        ></Action>
+      )}
+      {canWrite && (
+        <Action
+          label="Transcribe with WhisperAI"
+          disabled={disabled || !event.hasFile}
+          className={tableStyles.actionIcon}
+          onClick={() => {
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "sports",
+                eventId: event.id,
+                arrInstanceId: event.arr_instance_id,
+                title: event.title,
+                profileId: event.profileId,
+              },
+            });
+          }}
+          icon={faMicrophone}
+        ></Action>
+      )}
       <PluginMediaActionsMenu
         mediaType="sports"
         id={event.id}

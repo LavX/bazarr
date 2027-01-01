@@ -8,7 +8,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { isAxiosError } from "axios";
-import { useEmbeddedTrackVisibility } from "@/apis/hooks";
+import { useEmbeddedTrackVisibility, usePermissions } from "@/apis/hooks";
 import queryClient from "@/apis/queries";
 import { expireSourceSubtitleDocument } from "@/apis/queries/sourceSubtitleDocument";
 import api from "@/apis/raw";
@@ -229,6 +229,8 @@ export function SourceSubtitleMenu({
   target?: ReactElement;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
   const modals = useModals();
   const { hide } = useEmbeddedTrackVisibility();
   const write = useSourceWrite({ notifyError: true });
@@ -329,6 +331,7 @@ export function SourceSubtitleMenu({
   const menuEl = (
     <SubtitleToolsMenu
       selections={[sourceSubtitleSelection(item, subtitle)]}
+      readOnly={!canWrite}
       menu={{
         disabled: busy,
         ...(target ? { position: "bottom-start" } : {}),
@@ -385,126 +388,130 @@ export function SourceSubtitleMenu({
         }
       }}
       extraActions={
-        <>
-          {!isEmbedded && !combined && canCombine && (
-            <Menu.Item
-              leftSection={<FontAwesomeIcon icon={faLayerGroup} />}
-              onClick={openCombine}
-            >
-              Combine Subtitles...
-            </Menu.Item>
-          )}
-          {release && (
-            <Menu.Item
-              color="red"
-              leftSection={<FontAwesomeIcon icon={faFileExcel} />}
-              onClick={() =>
-                modals.openConfirmModal({
-                  title: "Exclude from search?",
-                  children: (
-                    <Text size="sm">
-                      Delete {basename(subtitle.path ?? "")} and exclude this
-                      release from future searches.
-                    </Text>
-                  ),
-                  labels: {
-                    confirm: "Exclude from search",
-                    cancel: "Cancel",
-                  },
-                  confirmProps: { color: "red" },
-                  onConfirm: () => {
-                    setFileError(undefined);
-                    excludeRelease.reset();
-                    deleteAndExclude.mutate(async () => {
-                      try {
-                        const current =
-                          await sourceDetailApi.requireCurrentItem(
-                            item,
+        canWrite ? (
+          <>
+            {!isEmbedded && !combined && canCombine && (
+              <Menu.Item
+                leftSection={<FontAwesomeIcon icon={faLayerGroup} />}
+                onClick={openCombine}
+              >
+                Combine Subtitles...
+              </Menu.Item>
+            )}
+            {release && (
+              <Menu.Item
+                color="red"
+                leftSection={<FontAwesomeIcon icon={faFileExcel} />}
+                onClick={() =>
+                  modals.openConfirmModal({
+                    title: "Exclude from search?",
+                    children: (
+                      <Text size="sm">
+                        Delete {basename(subtitle.path ?? "")} and exclude this
+                        release from future searches.
+                      </Text>
+                    ),
+                    labels: {
+                      confirm: "Exclude from search",
+                      cancel: "Cancel",
+                    },
+                    confirmProps: { color: "red" },
+                    onConfirm: () => {
+                      setFileError(undefined);
+                      excludeRelease.reset();
+                      deleteAndExclude.mutate(async () => {
+                        try {
+                          const current =
+                            await sourceDetailApi.requireCurrentItem(
+                              item,
+                              subtitle,
+                            );
+                          const { data } = await withInlineErrors(() =>
+                            sourceHistoryApi.history(item.id),
+                          );
+                          const latest = sourceReleaseForSubtitle(
+                            data,
+                            current,
                             subtitle,
                           );
-                        const { data } = await withInlineErrors(() =>
-                          sourceHistoryApi.history(item.id),
-                        );
-                        const latest = sourceReleaseForSubtitle(
-                          data,
-                          current,
-                          subtitle,
-                        );
-                        if (
-                          latest?.history_id !== release.history_id ||
-                          latest.provider !== release.provider ||
-                          latest.subs_id !== release.subs_id
-                        ) {
-                          throw new Error(
-                            "The subtitle release changed. Reopen its actions to try again.",
+                          if (
+                            latest?.history_id !== release.history_id ||
+                            latest.provider !== release.provider ||
+                            latest.subs_id !== release.subs_id
+                          ) {
+                            throw new Error(
+                              "The subtitle release changed. Reopen its actions to try again.",
+                            );
+                          }
+                          await withInlineErrors(() =>
+                            sourceHistoryApi.exclude(item.id, latest),
                           );
-                        }
-                        await withInlineErrors(() =>
-                          sourceHistoryApi.exclude(item.id, latest),
-                        );
-                      } catch (error) {
-                        if (
-                          !isAxiosError<{ code?: string }>(error) ||
-                          error.response?.status !== 409 ||
-                          error.response.data?.code !== "source_release_changed"
-                        ) {
-                          showNotification(
-                            notification.error(
-                              "Subtitle action failed",
-                              sourceError(error),
-                            ),
-                          );
-                        } else {
-                          modals.openConfirmModal({
-                            title: "Exclude release without deleting?",
-                            children: (
-                              <Text size="sm">
-                                The current subtitle could not be verified for
-                                this release, so no file was deleted. Exclude
-                                only the selected release from future searches?
-                                No subtitle file will be deleted, even if it
-                                changed, was replaced, or is already missing.
-                              </Text>
-                            ),
-                            labels: {
-                              confirm: "Exclude release only",
-                              cancel: "Cancel",
-                            },
-                            onConfirm: () =>
-                              excludeRelease.mutate(
-                                release,
-                                target
-                                  ? {
-                                      onSuccess: () =>
-                                        showNotification(
-                                          notification.info(
-                                            "Release excluded",
-                                            "Release excluded from search. No subtitle file was deleted.",
-                                          ),
-                                        ),
-                                      onError: (err) =>
-                                        showNotification(
-                                          notification.error(
-                                            "Exclude failed",
-                                            sourceError(err),
-                                          ),
-                                        ),
-                                    }
-                                  : undefined,
+                        } catch (error) {
+                          if (
+                            !isAxiosError<{ code?: string }>(error) ||
+                            error.response?.status !== 409 ||
+                            error.response.data?.code !==
+                              "source_release_changed"
+                          ) {
+                            showNotification(
+                              notification.error(
+                                "Subtitle action failed",
+                                sourceError(error),
                               ),
-                          });
+                            );
+                          } else {
+                            modals.openConfirmModal({
+                              title: "Exclude release without deleting?",
+                              children: (
+                                <Text size="sm">
+                                  The current subtitle could not be verified for
+                                  this release, so no file was deleted. Exclude
+                                  only the selected release from future
+                                  searches? No subtitle file will be deleted,
+                                  even if it changed, was replaced, or is
+                                  already missing.
+                                </Text>
+                              ),
+                              labels: {
+                                confirm: "Exclude release only",
+                                cancel: "Cancel",
+                              },
+                              onConfirm: () =>
+                                excludeRelease.mutate(
+                                  release,
+                                  target
+                                    ? {
+                                        onSuccess: () =>
+                                          showNotification(
+                                            notification.info(
+                                              "Release excluded",
+                                              "Release excluded from search. No subtitle file was deleted.",
+                                            ),
+                                          ),
+                                        onError: (err) =>
+                                          showNotification(
+                                            notification.error(
+                                              "Exclude failed",
+                                              sourceError(err),
+                                            ),
+                                          ),
+                                      }
+                                    : undefined,
+                                ),
+                            });
+                          }
+                          throw error;
                         }
-                        throw error;
-                      }
-                    });
-                  },
-                })
-              }
-            >
-              Exclude from search...
-            </Menu.Item>
-          )}
-        </>
+                      });
+                    },
+                  })
+                }
+              >
+                Exclude from search...
+              </Menu.Item>
+            )}
+          </>
+        ) : undefined
       }
     >
       {target ?? <Action label="Actions" icon={faEllipsis} disabled={busy} />}
@@ -540,6 +547,8 @@ export function SourceMissingSubtitleMenu({
   language: Language.Info;
   target?: ReactElement;
 }) {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
   const modals = useModals();
   const search = useSourceSearch();
   const available = useSourceOwnerAvailable(item);
@@ -570,6 +579,10 @@ export function SourceMissingSubtitleMenu({
     item.season != null && item.episode != null
       ? `S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")} ${item.title}`
       : item.title;
+
+  if (!canWrite) {
+    return target ?? null;
+  }
 
   return (
     <SubtitleToolsMenu

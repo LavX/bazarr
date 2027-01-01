@@ -10,6 +10,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useQueries } from "@tanstack/react-query";
+import { usePermissions } from "@/apis/hooks";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import Language from "@/components/bazarr/Language";
@@ -84,6 +85,8 @@ function SourceToolsView({
   targets: SourceToolsTarget[];
   openEditor: OpenSourceEditor;
 }) {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
   const [selected, setSelected] = useState<string[]>([]);
   const write = useSourceWrite({ notifyError: true });
   const refresh = useRefreshSourceDetails();
@@ -159,6 +162,7 @@ function SourceToolsView({
             selections={chosen.map(({ item, subtitle }) =>
               sourceSubtitleSelection(item, subtitle),
             )}
+            readOnly={!canWrite}
             mediaType="source"
             fileActions={false}
             canSync={chosen.every(({ subtitle }) =>
@@ -207,8 +211,12 @@ function SourceToolsView({
                   <Text fw={600}>{item.title}</Text>
                   <Group gap="xs">
                     <SourceHistoryButton item={item} />
-                    <SourceUpgradeButton item={item} />
-                    <SourceCombineButton item={item} />
+                    {canWrite && (
+                      <>
+                        <SourceUpgradeButton item={item} />
+                        <SourceCombineButton item={item} />
+                      </>
+                    )}
                   </Group>
                 </Group>
                 {files.map(({ subtitle, key }) => (

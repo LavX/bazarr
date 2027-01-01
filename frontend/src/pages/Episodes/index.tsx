@@ -292,24 +292,22 @@ const SeriesEpisodesView: FunctionComponent = () => {
         <Toolbox wrapOnPhone>
           <Group gap="xs">
             {canManage && (
-              <Toolbox.Button
-                icon={faSync}
-                disabled={!available || hasTask}
-                onClick={async () => {
-                  if (series) {
-                    await action({
-                      action: "sync",
-                      seriesid: series.sonarrSeriesId,
-                      arr_instance_id: series.arr_instance_id,
-                    });
-                  }
-                }}
-              >
-                Sync
-              </Toolbox.Button>
-            )}
-            {canWrite && (
               <>
+                <Toolbox.Button
+                  icon={faSync}
+                  disabled={!available || hasTask}
+                  onClick={async () => {
+                    if (series) {
+                      await action({
+                        action: "sync",
+                        seriesid: series.sonarrSeriesId,
+                        arr_instance_id: series.arr_instance_id,
+                      });
+                    }
+                  }}
+                >
+                  Sync
+                </Toolbox.Button>
                 <Toolbox.Button
                   icon={faSearch}
                   onClick={async () => {
@@ -331,6 +329,10 @@ const SeriesEpisodesView: FunctionComponent = () => {
                 >
                   Search
                 </Toolbox.Button>
+              </>
+            )}
+            {canWrite && (
+              <>
                 <Toolbox.Button
                   icon={faLayerGroup}
                   disabled={seriesAvailableLangs.length < 2}

@@ -349,10 +349,6 @@ const MovieDetailView: FunctionComponent = () => {
                 >
                   Scan Disk
                 </Toolbox.Button>
-              </>
-            )}
-            {canWrite && (
-              <>
                 <Toolbox.Button
                   icon={faSearch}
                   disabled={!isNumber(movie?.profileId)}
@@ -369,6 +365,10 @@ const MovieDetailView: FunctionComponent = () => {
                 >
                   Search
                 </Toolbox.Button>
+              </>
+            )}
+            {canWrite && (
+              <>
                 <Toolbox.Button
                   icon={faMagnifyingGlass}
                   disabled={!isNumber(movie?.profileId) || hasTask}

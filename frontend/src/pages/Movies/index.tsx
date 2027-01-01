@@ -567,16 +567,18 @@ const MovieView: FunctionComponent = () => {
           </Menu.Dropdown>
         </Menu>
 
-        <Toolbox.Button
-          icon={faLanguage}
-          onClick={() =>
-            modals.openContextModal(MassTranslateModal, {
-              items: toWantedItems(),
-            })
-          }
-        >
-          Translate
-        </Toolbox.Button>
+        {canTranslate && (
+          <Toolbox.Button
+            icon={faLanguage}
+            onClick={() =>
+              modals.openContextModal(MassTranslateModal, {
+                items: toWantedItems(),
+              })
+            }
+          >
+            Translate
+          </Toolbox.Button>
+        )}
 
         <Toolbox.Button
           icon={faLayerGroup}
@@ -657,7 +659,7 @@ const MovieView: FunctionComponent = () => {
         </Menu>
       </Group>
     );
-  }, [selections, modals, canUseSourceLibrary]);
+  }, [selections, modals, canUseSourceLibrary, canTranslate]);
 
   useDocumentTitle(`Movies - ${useAppTitle()}`);
 

@@ -28,6 +28,7 @@ import {
   faWrench,
 } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef, Table as TableInstance } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
 import { useAppTitle } from "@/apis/hooks/site";
 import { Toolbox } from "@/components";
@@ -135,8 +136,12 @@ export function SourceProfileAction({
   item: SourceGroup | SourceItem;
   kind: "groups" | "items";
 }) {
+  const { can } = usePermissions();
   const modals = useModals();
   const write = useSourceWrite();
+  if (!can("library.manage")) {
+    return null;
+  }
   return (
     <Stack gap="xs">
       <Toolbox.Button
@@ -173,6 +178,9 @@ export function SourceMovieActions({
   item: SourceItem;
   openEditor: OpenSourceEditor;
 }) {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
   const modals = useModals();
   const search = useSourceSearch();
   const scan = useSourceScan();
@@ -196,7 +204,7 @@ export function SourceMovieActions({
     ready && (item.kind === "episode" || modals.modals.length === 0);
   return (
     <Stack gap="xs">
-      {item.kind !== "sports_event" && (
+      {canWrite && item.kind !== "sports_event" && (
         <FullPageDropzone
           active={acceptsPageDrop}
           onDrop={(files) =>
@@ -205,102 +213,118 @@ export function SourceMovieActions({
         />
       )}
       <Group gap="xs">
-        <Toolbox.Button
-          icon={faSearch}
-          loading={search.isPending}
-          disabled={!ready}
-          onClick={() => search.mutate(item.id)}
-        >
-          Search
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faSearch}
-          disabled={!manualReady}
-          onClick={() =>
-            modals.openContextModal(SourceManualSearchModal, { item })
-          }
-        >
-          Manual Search
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faMicrophone}
-          disabled={!canTranscribe}
-          onClick={() =>
-            modals.openContextModal(WhisperTranscribeModal, {
-              target: {
-                kind: "source",
-                itemId: item.id,
-                title: item.title,
-                profileId: effectiveProfileId,
-              },
-            })
-          }
-        >
-          Transcribe with WhisperAI
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faSliders}
-          disabled={!available}
-          onClick={() =>
-            modals.openContextModal(WhisperOverrideModal, {
-              target: {
-                kind: "source_item",
-                itemId: item.id,
-                itemKind: item.kind,
-                title: item.title,
-                whisperFallback: item.whisper_fallback,
-                effectiveWhisperFallback: item.effective_whisper_fallback,
-                groupWhisperFallback: item.group_whisper_fallback,
-              },
-            })
-          }
-        >
-          WhisperAI Rule
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faHardDrive}
-          loading={scan.isPending}
-          disabled={!available}
-          onClick={() => scan.mutate(item)}
-        >
-          Scan Disk
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faCloudUploadAlt}
-          disabled={!manualReady}
-          onClick={() => modals.openContextModal(SourceUploadModal, { item })}
-        >
-          Upload
-        </Toolbox.Button>
+        {canWrite && (
+          <>
+            <Toolbox.Button
+              icon={faSearch}
+              loading={search.isPending}
+              disabled={!ready}
+              onClick={() => search.mutate(item.id)}
+            >
+              Search
+            </Toolbox.Button>
+            <Toolbox.Button
+              icon={faSearch}
+              disabled={!manualReady}
+              onClick={() =>
+                modals.openContextModal(SourceManualSearchModal, { item })
+              }
+            >
+              Manual Search
+            </Toolbox.Button>
+            <Toolbox.Button
+              icon={faMicrophone}
+              disabled={!canTranscribe}
+              onClick={() =>
+                modals.openContextModal(WhisperTranscribeModal, {
+                  target: {
+                    kind: "source",
+                    itemId: item.id,
+                    title: item.title,
+                    profileId: effectiveProfileId,
+                  },
+                })
+              }
+            >
+              Transcribe with WhisperAI
+            </Toolbox.Button>
+          </>
+        )}
+        {canManage && (
+          <>
+            <Toolbox.Button
+              icon={faSliders}
+              disabled={!available}
+              onClick={() =>
+                modals.openContextModal(WhisperOverrideModal, {
+                  target: {
+                    kind: "source_item",
+                    itemId: item.id,
+                    itemKind: item.kind,
+                    title: item.title,
+                    whisperFallback: item.whisper_fallback,
+                    effectiveWhisperFallback: item.effective_whisper_fallback,
+                    groupWhisperFallback: item.group_whisper_fallback,
+                  },
+                })
+              }
+            >
+              WhisperAI Rule
+            </Toolbox.Button>
+            <Toolbox.Button
+              icon={faHardDrive}
+              loading={scan.isPending}
+              disabled={!available}
+              onClick={() => scan.mutate(item)}
+            >
+              Scan Disk
+            </Toolbox.Button>
+          </>
+        )}
+        {canWrite && (
+          <Toolbox.Button
+            icon={faCloudUploadAlt}
+            disabled={!manualReady}
+            onClick={() => modals.openContextModal(SourceUploadModal, { item })}
+          >
+            Upload
+          </Toolbox.Button>
+        )}
         <SourceProfileAction item={item} kind="items" />
         <SourceHistoryButton item={item} />
-        <SourceUpgradeButton item={item} disabled={!ready} />
-        <SourceCombineButton item={item} disabled={!hasFile} />
-        <Toolbox.Button
-          icon={faToolbox}
-          disabled={
-            !hasFile || !item.subtitles.some((subtitle) => subtitle.path)
-          }
-          onClick={() =>
-            modals.openContextModal(SourceToolsModal, {
-              targets: [item],
-              openEditor,
-            })
-          }
-        >
-          Subtitle Tools
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faWrench}
-          onClick={() =>
-            modals.openContextModal(SourceIdentityModal, {
-              item,
-              kind: "items",
-            })
-          }
-        >
-          Identity fix
-        </Toolbox.Button>
+        {canWrite && (
+          <>
+            <SourceUpgradeButton item={item} disabled={!ready} />
+            <SourceCombineButton item={item} disabled={!hasFile} />
+            <Toolbox.Button
+              icon={faToolbox}
+              disabled={
+                !hasFile || !item.subtitles.some((subtitle) => subtitle.path)
+              }
+              onClick={() =>
+                modals.openContextModal(SourceToolsModal, {
+                  targets: [item],
+                  openEditor,
+                })
+              }
+            >
+              Subtitle Tools
+            </Toolbox.Button>
+          </>
+        )}
+        {canManage && (
+          <Toolbox.Button
+            icon={faWrench}
+            onClick={() =>
+              modals.openContextModal(SourceIdentityModal, {
+                item,
+                kind: "items",
+              })
+            }
+          >
+            Identity fix
+          </Toolbox.Button>
+        )}
         {!item.server_missing && (
           <>
             {hasFile && (
@@ -340,6 +364,9 @@ export function SourceSeriesActions({
   item: SourceGroup;
   episodes?: SourceItem[];
 }) {
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
   const modals = useModals();
   const openEditor = useNavigate();
   const scan = useSourceScan();
@@ -360,64 +387,72 @@ export function SourceSeriesActions({
   return (
     <Stack gap="xs">
       <Group gap="xs">
-        <Toolbox.Button
-          icon={faSearch}
-          loading={search.isPending}
-          disabled={!available}
-          onClick={() => search.mutate(item.id)}
-        >
-          Search
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faHardDrive}
-          loading={scan.isPending}
-          disabled={!available}
-          onClick={() => scan.mutate(item)}
-        >
-          Scan Disk
-        </Toolbox.Button>
-        <SourceProfileAction item={item} kind="groups" />
-        <Toolbox.Button
-          icon={faSliders}
-          disabled={!available}
-          onClick={() =>
-            modals.openContextModal(WhisperOverrideModal, {
-              target: {
-                kind: "source_group",
-                groupId: item.id,
-                groupKind: item.kind,
-                title: item.title,
-                whisperFallback: item.whisper_fallback,
-                effectiveWhisperFallback: item.effective_whisper_fallback,
-              },
-            })
-          }
-        >
-          WhisperAI Rule
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faToolbox}
-          disabled={!available || item.kind !== "show"}
-          onClick={() =>
-            modals.openContextModal(SourceToolsModal, {
-              targets: [{ ...item, kind: "show" }],
-              openEditor,
-            })
-          }
-        >
-          Subtitle Tools
-        </Toolbox.Button>
-        <Toolbox.Button
-          icon={faWrench}
-          onClick={() =>
-            modals.openContextModal(SourceIdentityModal, {
-              item,
-              kind: "groups",
-            })
-          }
-        >
-          Identity fix
-        </Toolbox.Button>
+        {canManage && (
+          <>
+            <Toolbox.Button
+              icon={faSearch}
+              loading={search.isPending}
+              disabled={!available}
+              onClick={() => search.mutate(item.id)}
+            >
+              Search
+            </Toolbox.Button>
+            <Toolbox.Button
+              icon={faHardDrive}
+              loading={scan.isPending}
+              disabled={!available}
+              onClick={() => scan.mutate(item)}
+            >
+              Scan Disk
+            </Toolbox.Button>
+            <SourceProfileAction item={item} kind="groups" />
+            <Toolbox.Button
+              icon={faSliders}
+              disabled={!available}
+              onClick={() =>
+                modals.openContextModal(WhisperOverrideModal, {
+                  target: {
+                    kind: "source_group",
+                    groupId: item.id,
+                    groupKind: item.kind,
+                    title: item.title,
+                    whisperFallback: item.whisper_fallback,
+                    effectiveWhisperFallback: item.effective_whisper_fallback,
+                  },
+                })
+              }
+            >
+              WhisperAI Rule
+            </Toolbox.Button>
+          </>
+        )}
+        {canWrite && (
+          <Toolbox.Button
+            icon={faToolbox}
+            disabled={!available || item.kind !== "show"}
+            onClick={() =>
+              modals.openContextModal(SourceToolsModal, {
+                targets: [{ ...item, kind: "show" }],
+                openEditor,
+              })
+            }
+          >
+            Subtitle Tools
+          </Toolbox.Button>
+        )}
+        {canManage && (
+          <Toolbox.Button
+            icon={faWrench}
+            onClick={() =>
+              modals.openContextModal(SourceIdentityModal, {
+                item,
+                kind: "groups",
+              })
+            }
+          >
+            Identity fix
+          </Toolbox.Button>
+        )}
         {item.kind === "show" && available && (
           <>
             <PluginMediaActionsMenu
