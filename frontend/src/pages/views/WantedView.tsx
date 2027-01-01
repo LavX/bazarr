@@ -65,8 +65,9 @@ interface Props<T extends Wanted.Base & Wanted.RowOwner & { id: number }> {
   // Work Search All has although nothing is listed, e.g. pending duplicate
   // searches. It enables the button and never changes the list.
   pendingSearchCount?: number;
-  searchAll: () => Promise<void>;
-  scanAll: () => Promise<void>;
+  searchAll?: () => Promise<void>;
+  scanAll?: () => Promise<void>;
+  canMassTranslate?: boolean;
   getWantedItem: (row: T) => WantedItem | null;
   sourceFilter?: ReactNode;
   arrActions?: boolean;
@@ -92,6 +93,7 @@ function WantedView<T extends Wanted.Base & Wanted.RowOwner & { id: number }>({
   pendingSearchCount = 0,
   searchAll,
   scanAll,
+  canMassTranslate = true,
   getWantedItem,
   sourceFilter,
   arrActions = true,
@@ -266,29 +268,37 @@ function WantedView<T extends Wanted.Base & Wanted.RowOwner & { id: number }>({
     <Stack gap={0}>
       <Toolbox wrapOnPhone className={styles.band}>
         <Group gap="xs" className={styles.actions}>
-          <Toolbox.Button
-            disabled={hasTask || (dataCount === 0 && pendingSearchCount === 0)}
-            onClick={searchAll}
-            icon={faSearch}
-          >
-            Search All
-          </Toolbox.Button>
+          {searchAll && (
+            <Toolbox.Button
+              disabled={
+                hasTask || (dataCount === 0 && pendingSearchCount === 0)
+              }
+              onClick={searchAll}
+              icon={faSearch}
+            >
+              Search All
+            </Toolbox.Button>
+          )}
           {arrActions && (
             <>
-              <Toolbox.Button
-                disabled={hasTask || dataCount === 0}
-                onClick={scanAll}
-                icon={faHardDrive}
-              >
-                Scan All
-              </Toolbox.Button>
-              <Toolbox.Button
-                disabled={hasTask || selectedRows.length === 0}
-                onClick={handleMassTranslate}
-                icon={faLanguage}
-              >
-                {`Mass Translate (${selectedRows.length})`}
-              </Toolbox.Button>
+              {scanAll && (
+                <Toolbox.Button
+                  disabled={hasTask || dataCount === 0}
+                  onClick={scanAll}
+                  icon={faHardDrive}
+                >
+                  Scan All
+                </Toolbox.Button>
+              )}
+              {canMassTranslate && (
+                <Toolbox.Button
+                  disabled={hasTask || selectedRows.length === 0}
+                  onClick={handleMassTranslate}
+                  icon={faLanguage}
+                >
+                  {`Mass Translate (${selectedRows.length})`}
+                </Toolbox.Button>
+              )}
             </>
           )}
         </Group>
@@ -544,7 +554,9 @@ function WantedView<T extends Wanted.Base & Wanted.RowOwner & { id: number }>({
         columns={columns}
         dataFilter={dataFilter}
         getRowId={(row) => `${row.origin ?? "arr"}:${row.id}`}
-        enableRowSelection={(row) => row.original.origin !== "source"}
+        enableRowSelection={
+          canMassTranslate ? (row) => row.original.origin !== "source" : false
+        }
         onRowSelectionChanged={handleRowSelectionChanged}
       ></QueryPageTable>
     </Stack>

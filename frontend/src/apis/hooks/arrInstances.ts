@@ -21,6 +21,7 @@ import { usePermissions } from "./session";
 import { useUiSettings } from "./system";
 
 const arrKey = [QueryKeys.ArrInstances];
+const arrLabelsKey = [QueryKeys.ArrInstances, "labels"];
 const mixedBadgesKey = [QueryKeys.System, QueryKeys.Badges, true];
 const wantedBadgeFields = {
   radarr: ["movies", "source_movies"],
@@ -61,6 +62,15 @@ export function useArrInstances(enabled = true) {
     queryKey: arrKey,
     queryFn: () => api.arrInstances.list(),
     enabled: enabled && can("admin"),
+  });
+}
+
+export function useArrInstanceLabelsQuery(enabled = true) {
+  const { can } = usePermissions();
+  return useQuery({
+    queryKey: arrLabelsKey,
+    queryFn: () => api.arrInstances.labels(),
+    enabled: enabled && can("library.read") && !can("admin"),
   });
 }
 
@@ -120,23 +130,38 @@ export function useArrKindAvailability(kind: ArrKind) {
  * there is more than one (so the instance badge/filter only show when relevant).
  */
 export function useArrInstanceLabels(kind: ArrKind) {
-  const { data } = useArrInstances();
+  const { can } = usePermissions();
+  const isAdmin = can("admin");
+  const fullQuery = useArrInstances(isAdmin);
+  const labelsQuery = useArrInstanceLabelsQuery(!isAdmin);
   return useMemo(() => {
-    const all = data ?? [];
+    if (isAdmin) {
+      const all = fullQuery.data ?? [];
+      const ofKind = all.filter((i) => i.kind === kind);
+      const nameById = new Map(all.map((i) => [i.id, i.name]));
+      return {
+        multiInstance: ofKind.length > 1,
+        nameById,
+        // The default instance of this kind: its rows are the common case and
+        // are shown as a dim dash so only 2nd-instance items stand out.
+        defaultId: ofKind.find((i) => i.is_default)?.id ?? null,
+        options: ofKind.map((i) => ({ value: String(i.id), label: i.name })),
+        enabledOptions: ofKind
+          .filter((i) => i.enabled)
+          .map((i) => ({ value: i.id, label: i.name })),
+      };
+    }
+    const all = labelsQuery.data ?? [];
     const ofKind = all.filter((i) => i.kind === kind);
     const nameById = new Map(all.map((i) => [i.id, i.name]));
     return {
       multiInstance: ofKind.length > 1,
       nameById,
-      // The default instance of this kind: its rows are the common case and
-      // are shown as a dim dash so only 2nd-instance items stand out.
-      defaultId: ofKind.find((i) => i.is_default)?.id ?? null,
+      defaultId: null,
       options: ofKind.map((i) => ({ value: String(i.id), label: i.name })),
-      enabledOptions: ofKind
-        .filter((i) => i.enabled)
-        .map((i) => ({ value: i.id, label: i.name })),
+      enabledOptions: ofKind.map((i) => ({ value: i.id, label: i.name })),
     };
-  }, [data, kind]);
+  }, [isAdmin, fullQuery.data, labelsQuery.data, kind]);
 }
 
 // A caller that shows a failure next to the control that caused it says so,

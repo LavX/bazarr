@@ -41,6 +41,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useQueryClient } from "@tanstack/react-query";
+import { usePermissions } from "@/apis/hooks";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import {
   type SubtitleBulkAction,
@@ -125,6 +126,10 @@ function mediaLink(item: SubtitleInventoryItem): string | null {
 
 const SubtitlesManagerView: FunctionComponent = () => {
   useDocumentTitle("Subtitles - Bazarr+");
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
+  const canSelect = canWrite || canManage;
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -487,15 +492,17 @@ const SubtitlesManagerView: FunctionComponent = () => {
             >
               Filters
             </Button>
-            <Button
-              size="compact-xs"
-              variant="default"
-              loading={busy}
-              leftSection={<FontAwesomeIcon icon={faRotate} />}
-              onClick={() => void handleRebuild()}
-            >
-              Rebuild Index
-            </Button>
+            {canManage && (
+              <Button
+                size="compact-xs"
+                variant="default"
+                loading={busy}
+                leftSection={<FontAwesomeIcon icon={faRotate} />}
+                onClick={() => void handleRebuild()}
+              >
+                Rebuild Index
+              </Button>
+            )}
           </Group>
         </Group>
 
@@ -691,81 +698,89 @@ const SubtitlesManagerView: FunctionComponent = () => {
           </Group>
         )}
 
-        {effectiveSelectedCount > 0 && (
+        {canSelect && effectiveSelectedCount > 0 && (
           <Group gap="xs" wrap="wrap">
             <Text size="xs" fw={600}>
               {effectiveSelectedCount} selected
             </Text>
-            <Button
-              size="compact-xs"
-              color="red"
-              variant="light"
-              leftSection={<FontAwesomeIcon icon={faTrash} />}
-              onClick={() => {
-                setSingleDeleteTarget(null);
-                setPendingBulkAction("delete");
-              }}
-            >
-              Delete
-            </Button>
-            <Button
-              size="compact-xs"
-              color="red"
-              variant="light"
-              onClick={() => {
-                setSingleDeleteTarget(null);
-                setPendingBulkAction("delete_exclude");
-              }}
-            >
-              Delete &amp; Exclude
-            </Button>
-            <Button
-              size="compact-xs"
-              color="red"
-              variant="filled"
-              onClick={() => {
-                setSingleDeleteTarget(null);
-                setPendingBulkAction("delete_exclude_research");
-              }}
-            >
-              Delete, Exclude &amp; Re-search
-            </Button>
-            <Menu position="bottom-start">
-              <Menu.Target>
+            {canManage && (
+              <>
                 <Button
                   size="compact-xs"
-                  variant="default"
-                  leftSection={<FontAwesomeIcon icon={faShieldHalved} />}
+                  color="red"
+                  variant="light"
+                  leftSection={<FontAwesomeIcon icon={faTrash} />}
+                  onClick={() => {
+                    setSingleDeleteTarget(null);
+                    setPendingBulkAction("delete");
+                  }}
                 >
-                  Run MT Scan
+                  Delete
                 </Button>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item onClick={() => void handleScan("heuristic")}>
-                  Fast Watermark &amp; Heuristic Scan
-                </Menu.Item>
-                <Menu.Item onClick={() => setAiModalOpen(true)}>
-                  AI Quality Check (20-line sample)
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-            <Button
-              size="compact-xs"
-              variant="light"
-              color="teal"
-              leftSection={<FontAwesomeIcon icon={faCheck} />}
-              onClick={() => void handleTrustBulk(true)}
-            >
-              Trust
-            </Button>
-            <Button
-              size="compact-xs"
-              variant="subtle"
-              color="gray"
-              onClick={() => void handleTrustBulk(false)}
-            >
-              Remove Trust
-            </Button>
+                <Button
+                  size="compact-xs"
+                  color="red"
+                  variant="light"
+                  onClick={() => {
+                    setSingleDeleteTarget(null);
+                    setPendingBulkAction("delete_exclude");
+                  }}
+                >
+                  Delete &amp; Exclude
+                </Button>
+                <Button
+                  size="compact-xs"
+                  color="red"
+                  variant="filled"
+                  onClick={() => {
+                    setSingleDeleteTarget(null);
+                    setPendingBulkAction("delete_exclude_research");
+                  }}
+                >
+                  Delete, Exclude &amp; Re-search
+                </Button>
+                <Menu position="bottom-start">
+                  <Menu.Target>
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      leftSection={<FontAwesomeIcon icon={faShieldHalved} />}
+                    >
+                      Run MT Scan
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item onClick={() => void handleScan("heuristic")}>
+                      Fast Watermark &amp; Heuristic Scan
+                    </Menu.Item>
+                    <Menu.Item onClick={() => setAiModalOpen(true)}>
+                      AI Quality Check (20-line sample)
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              </>
+            )}
+            {canWrite && (
+              <>
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="teal"
+                  leftSection={<FontAwesomeIcon icon={faCheck} />}
+                  onClick={() => void handleTrustBulk(true)}
+                >
+                  Trust
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => void handleTrustBulk(false)}
+                >
+                  Remove Trust
+                </Button>
+              </>
+            )}
           </Group>
         )}
 
@@ -785,14 +800,18 @@ const SubtitlesManagerView: FunctionComponent = () => {
             <Table striped highlightOnHover verticalSpacing="xs" fz="xs">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th w={32}>
-                    <Checkbox
-                      aria-label="Select all on page"
-                      checked={allOnPageSelected}
-                      indeterminate={selectedIds.size > 0 && !allOnPageSelected}
-                      onChange={togglePageSelection}
-                    />
-                  </Table.Th>
+                  {canSelect && (
+                    <Table.Th w={32}>
+                      <Checkbox
+                        aria-label="Select all on page"
+                        checked={allOnPageSelected}
+                        indeterminate={
+                          selectedIds.size > 0 && !allOnPageSelected
+                        }
+                        onChange={togglePageSelection}
+                      />
+                    </Table.Th>
+                  )}
                   <Table.Th>Media</Table.Th>
                   <Table.Th>File</Table.Th>
                   <Table.Th>Language</Table.Th>
@@ -808,15 +827,17 @@ const SubtitlesManagerView: FunctionComponent = () => {
                   const target = mediaLink(item);
                   return (
                     <Table.Tr key={item.id}>
-                      <Table.Td>
-                        <Checkbox
-                          aria-label={`Select ${item.filename}`}
-                          checked={
-                            selectAllMatching || selectedIds.has(item.id)
-                          }
-                          onChange={() => toggleRow(item.id)}
-                        />
-                      </Table.Td>
+                      {canSelect && (
+                        <Table.Td>
+                          <Checkbox
+                            aria-label={`Select ${item.filename}`}
+                            checked={
+                              selectAllMatching || selectedIds.has(item.id)
+                            }
+                            onChange={() => toggleRow(item.id)}
+                          />
+                        </Table.Td>
+                      )}
                       <Table.Td>
                         <Stack gap={0}>
                           {target ? (
@@ -914,27 +935,29 @@ const SubtitlesManagerView: FunctionComponent = () => {
                               <FontAwesomeIcon icon={faEye} />
                             </ActionIcon>
                           </Tooltip>
-                          <Tooltip
-                            label={
-                              item.is_embedded
-                                ? "Embedded tracks cannot be deleted directly"
-                                : "Delete"
-                            }
-                          >
-                            <ActionIcon
-                              size="sm"
-                              variant="subtle"
-                              color="red"
-                              disabled={item.is_embedded}
-                              aria-label={`Delete ${item.filename}`}
-                              onClick={() => {
-                                setSingleDeleteTarget(item);
-                                setPendingBulkAction("delete");
-                              }}
+                          {canManage && (
+                            <Tooltip
+                              label={
+                                item.is_embedded
+                                  ? "Embedded tracks cannot be deleted directly"
+                                  : "Delete"
+                              }
                             >
-                              <FontAwesomeIcon icon={faTrash} />
-                            </ActionIcon>
-                          </Tooltip>
+                              <ActionIcon
+                                size="sm"
+                                variant="subtle"
+                                color="red"
+                                disabled={item.is_embedded}
+                                aria-label={`Delete ${item.filename}`}
+                                onClick={() => {
+                                  setSingleDeleteTarget(item);
+                                  setPendingBulkAction("delete");
+                                }}
+                              >
+                                <FontAwesomeIcon icon={faTrash} />
+                              </ActionIcon>
+                            </Tooltip>
+                          )}
                         </Group>
                       </Table.Td>
                     </Table.Tr>
@@ -965,6 +988,8 @@ const SubtitlesManagerView: FunctionComponent = () => {
           setSingleDeleteTarget(item);
           setPendingBulkAction(exclude ? "delete_exclude" : "delete");
         }}
+        canWrite={canWrite}
+        canManage={canManage}
       />
 
       <ConfirmSubtitleBulkModal

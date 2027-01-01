@@ -72,6 +72,8 @@ interface Props {
   profile?: Language.Profile;
   history?: History.Movie[];
   metadataPending?: boolean;
+  canWrite?: boolean;
+  canTranslate?: boolean;
 }
 
 const ScoreBadge: React.FC<{ score?: string | number | null }> = ({
@@ -375,6 +377,8 @@ type CompareSelection = { original: Subtitle; outputs: Subtitle[] } | null;
 interface MovieTableValue {
   movie: Item.Movie | null;
   disabled?: boolean;
+  canWrite: boolean;
+  canTranslate: boolean;
   availableSources: Subtitle[];
   historyMap: Map<string, History.Movie>;
   embeddedScoreMap: Map<string, History.Movie>;
@@ -471,8 +475,14 @@ const StatusCell: FunctionComponent<{ subtitle: Subtitle }> = ({
 };
 
 const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
-  const { movie, disabled, availableSources, setCompareSelection } =
-    useMovieTable();
+  const {
+    movie,
+    disabled,
+    canWrite,
+    canTranslate,
+    availableSources,
+    setCompareSelection,
+  } = useMovieTable();
   const navigate = useNavigate();
   const modals = useModals();
   const { download, remove } = useMovieSubtitleModification();
@@ -514,6 +524,8 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
     return (
       <SubtitleToolsMenu
         selections={selections}
+        readOnly={!canWrite}
+        canTranslate={canTranslate}
         isCombinedOutput
         onAction={async (action) => {
           if (action === "rebuild") {
@@ -576,9 +588,13 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
   }
 
   if (isSubtitleMissing(path)) {
+    if (!canWrite) {
+      return null;
+    }
     return (
       <SubtitleToolsMenu
         selections={[]}
+        canTranslate={canTranslate}
         missingLanguage={item}
         translationSources={availableSources}
         mediaId={radarrId}
@@ -658,6 +674,8 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
   return (
     <SubtitleToolsMenu
       selections={selections}
+      readOnly={!canWrite}
+      canTranslate={canTranslate}
       embeddedTrack={
         isSubtitleTrack(path)
           ? {
@@ -881,6 +899,8 @@ const Table: FunctionComponent<Props> = ({
   history,
   disabled,
   metadataPending = false,
+  canWrite = true,
+  canTranslate = true,
 }) => {
   const onlyDesired = useShowOnlyDesired();
   const { data: settings } = useUiSettings();
@@ -1022,6 +1042,8 @@ const Table: FunctionComponent<Props> = ({
     () => ({
       movie,
       disabled,
+      canWrite,
+      canTranslate,
       availableSources,
       historyMap,
       embeddedScoreMap,
@@ -1033,6 +1055,8 @@ const Table: FunctionComponent<Props> = ({
     [
       movie,
       disabled,
+      canWrite,
+      canTranslate,
       availableSources,
       historyMap,
       embeddedScoreMap,
@@ -1067,7 +1091,7 @@ const Table: FunctionComponent<Props> = ({
         <HiddenTracks
           mediaType="movie"
           mediaId={movie.id}
-          disabled={disabled}
+          disabled={disabled || !canWrite}
           align="end"
         />
       )}

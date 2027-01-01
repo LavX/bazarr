@@ -22,7 +22,7 @@ import {
 import { useDocumentTitle } from "@mantine/hooks";
 import { faMagnifyingGlass } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useUiSettings } from "@/apis/hooks";
+import { usePermissions, useUiSettings } from "@/apis/hooks";
 import {
   summaryUnreadable,
   useDiscoverMetadata,
@@ -460,6 +460,9 @@ export default function Discover() {
   // The integration flags are read first because they are already in hand on
   // the first paint, so an install with a library keeps opening with it
   // rather than having it arrive a round trip later and push the page down.
+  const { can } = usePermissions();
+  const canReadLibrary = can("library.read");
+  const isAdmin = can("admin");
   const { sonarr, radarr, sportarr } = useEnabledStatus();
   const summary = useDiscoverSummary();
   const noEnabledInstance =
@@ -471,16 +474,19 @@ export default function Discover() {
   // A read that failed is not a report that there is no library, but there is
   // nothing truthful to fill the half with either, so the global catalog holds
   // the page and the note below says the check did not happen.
-  const unreadableSummary = summaryUnreadable(summary);
+  const unreadableSummary = canReadLibrary && summaryUnreadable(summary);
   const showLibraryHalf =
-    (sonarr || radarr || sportarr) && !noEnabledInstance && !unreadableSummary;
+    canReadLibrary &&
+    (sonarr || radarr || sportarr) &&
+    !noEnabledInstance &&
+    !unreadableSummary;
   // Where the half above it is gone, the summary's own wording for the same
   // fact stands in its place, carrying its own destination. It is a notice
   // rather than a fixture of the page: a reader who has read it once can close
   // it, and the close is remembered on this browser.
   const [noticeClosed, setNoticeClosed] = useState(isLibraryNoticeDismissed);
   const libraryHint =
-    showLibraryHalf || noticeClosed
+    !isAdmin || showLibraryHalf || noticeClosed
       ? undefined
       : summary.data?.onboarding?.items?.find((item) => item.id === "library");
   const seedAttempted = useRef(false);
@@ -1131,7 +1137,7 @@ export default function Discover() {
               detail. Release-name search has no identified target, so it has
               nothing to match against.
             */}
-                {!releaseMode && <LocalCopyPicker />}
+                {!releaseMode && canReadLibrary && <LocalCopyPicker />}
               </form>
             </search>
           )}

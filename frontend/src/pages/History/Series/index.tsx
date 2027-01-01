@@ -7,6 +7,7 @@ import { CellContext, ColumnDef } from "@tanstack/react-table";
 import {
   useEpisodeAddBlacklist,
   useEpisodeHistoryPagination,
+  usePermissions,
 } from "@/apis/hooks";
 import { MutateAction } from "@/components/async";
 import HistoryProvider from "@/components/bazarr/HistoryProvider";
@@ -44,6 +45,8 @@ const EpisodePlayCell = ({
   );
 
 const SeriesHistoryView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const addToBlacklist = useEpisodeAddBlacklist();
   const [includeEmbedded, setIncludeEmbedded] = useState(false);
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
@@ -239,7 +242,7 @@ const SeriesHistoryView: FunctionComponent = () => {
         header: "Excluded",
         accessorKey: "blacklisted",
         cell: ({ row }) => {
-          if (row.original.origin === "source") {
+          if (row.original.origin === "source" || !canManage) {
             return row.original.blacklisted ? (
               <Text size="sm">Excluded</Text>
             ) : null;
@@ -280,7 +283,15 @@ const SeriesHistoryView: FunctionComponent = () => {
         },
       },
     ],
-    [addToBlacklist, anchors, arrNames, defaultArr, labels, showBadge],
+    [
+      canManage,
+      addToBlacklist,
+      anchors,
+      arrNames,
+      defaultArr,
+      labels,
+      showBadge,
+    ],
   );
 
   return (

@@ -25,11 +25,20 @@ interface SubtitlePreviewDrawerProps {
   onClose: () => void;
   onToggleTrust: (item: SubtitleInventoryItem) => void;
   onDelete: (item: SubtitleInventoryItem, exclude: boolean) => void;
+  canWrite?: boolean;
+  canManage?: boolean;
 }
 
 export const SubtitlePreviewDrawer: FunctionComponent<
   SubtitlePreviewDrawerProps
-> = ({ item, onClose, onToggleTrust, onDelete }) => {
+> = ({
+  item,
+  onClose,
+  onToggleTrust,
+  onDelete,
+  canWrite = true,
+  canManage = true,
+}) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<SubtitlePreviewResponse | null>(null);
@@ -69,7 +78,7 @@ export const SubtitlePreviewDrawer: FunctionComponent<
 
   const editorLink = item
     ? subtitleEditorUrl(
-        "edit",
+        canWrite ? "edit" : "preview",
         item.media_type,
         previewTargetId(item),
         item.language_raw,
@@ -132,18 +141,20 @@ export const SubtitlePreviewDrawer: FunctionComponent<
                 size="compact-xs"
                 variant="light"
               >
-                Open in Editor
+                {canWrite ? "Open in Editor" : "Open Preview"}
               </Button>
             )}
-            <Button
-              size="compact-xs"
-              variant="light"
-              color={item.trusted ? "gray" : "teal"}
-              onClick={() => onToggleTrust(item)}
-            >
-              {item.trusted ? "Remove Trust" : "Trust"}
-            </Button>
-            {!item.is_embedded && (
+            {canWrite && (
+              <Button
+                size="compact-xs"
+                variant="light"
+                color={item.trusted ? "gray" : "teal"}
+                onClick={() => onToggleTrust(item)}
+              >
+                {item.trusted ? "Remove Trust" : "Trust"}
+              </Button>
+            )}
+            {canManage && !item.is_embedded && (
               <>
                 <Button
                   size="compact-xs"

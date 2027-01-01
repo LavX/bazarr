@@ -50,6 +50,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   useEmbeddedTrackExtract,
   useEmbeddedTrackOcr,
+  usePermissions,
   useSubtitleAction,
 } from "@/apis/hooks";
 import {
@@ -228,6 +229,7 @@ interface Props {
   selections: FormType.ModifySubtitle[];
   children?: ReactElement;
   menu?: Omit<MenuProps, "children">;
+  readOnly?: boolean;
   canSync?: boolean;
   canTranslate?: boolean;
   canSearch?: boolean;
@@ -296,6 +298,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   selections,
   children,
   menu,
+  readOnly = false,
   canSync = true,
   canTranslate = true,
   canSearch = true,
@@ -321,6 +324,10 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   coveredTracks,
   provisionalAi = false,
 }) => {
+  const { can } = usePermissions();
+  const effectiveReadOnly = readOnly || !can("subtitles.write");
+  const effectiveCanTranslate =
+    !effectiveReadOnly && canTranslate && can("subtitles.translate");
   const { mutate } = useSubtitleAction();
   const extract = useEmbeddedTrackExtract();
   const ocr = useEmbeddedTrackOcr();
@@ -430,7 +437,8 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
     subtitleFormat,
   ]);
 
-  const showDirectTranslate = !isMissing && !isCombinedOutput && canTranslate;
+  const showDirectTranslate =
+    !isMissing && !isCombinedOutput && effectiveCanTranslate;
   const directTranslateDisabled = disabledTools || embeddedMode === "bitmap";
   const scoreDisabled =
     disabledTools || embeddedMode === "bitmap" || isEmbedded;
@@ -512,10 +520,13 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
     ));
 
   if (isMissing) {
+    if (effectiveReadOnly) {
+      return children ?? null;
+    }
     const hasMissingPrimary =
       (canSearch && onAction !== undefined) ||
       (canManualSearch && onAction !== undefined) ||
-      canTranslate ||
+      effectiveCanTranslate ||
       (canTranscribe && onAction !== undefined) ||
       (canUpload && onAction !== undefined) ||
       (fileActions && onAction !== undefined && canOpenInEditor);
@@ -551,7 +562,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               Manual Search...
             </Menu.Item>
           )}
-          {canTranslate && hasSources && (
+          {effectiveCanTranslate && hasSources && (
             <Menu.Item
               leftSection={<FontAwesomeIcon icon={faLanguage} />}
               onClick={() => {
@@ -575,7 +586,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               Translate...
             </Menu.Item>
           )}
-          {canTranslate && !hasSources && (
+          {effectiveCanTranslate && !hasSources && (
             <Menu.Item
               disabled
               leftSection={<FontAwesomeIcon icon={faLanguage} />}
@@ -625,6 +636,61 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
                 <Divider />
               )}
               {extraActions}
+            </>
+          )}
+        </ResponsiveMenu.Dropdown>
+      </ResponsiveMenu>
+    );
+  }
+
+  if (effectiveReadOnly) {
+    return (
+      <ResponsiveMenu
+        withArrow
+        withinPortal
+        position="left-end"
+        middlewares={{ flip: true, shift: { padding: 8 } }}
+        sheetTitle={trackLabel ?? "Subtitle actions"}
+        {...menu}
+      >
+        <Menu.Target>{children}</Menu.Target>
+        <ResponsiveMenu.Dropdown>
+          {embeddedMode === "bitmap" && (
+            <Text size="xs" c="dimmed" px="sm" py={6} maw={260}>
+              {bitmapTrackNote(embeddedTrack?.codec)}
+            </Text>
+          )}
+          {fileActions && (
+            <>
+              <Menu.Item
+                disabled={
+                  selections.length === 0 ||
+                  onAction === undefined ||
+                  embeddedMode === "bitmap" ||
+                  !canOpenInEditor
+                }
+                leftSection={<FontAwesomeIcon icon={faEye}></FontAwesomeIcon>}
+                onClick={() => {
+                  onAction?.("view");
+                }}
+              >
+                View
+              </Menu.Item>
+              <Menu.Item
+                disabled={
+                  selections.length === 0 ||
+                  onAction === undefined ||
+                  embeddedMode === "bitmap"
+                }
+                leftSection={
+                  <FontAwesomeIcon icon={faDownload}></FontAwesomeIcon>
+                }
+                onClick={() => {
+                  onAction?.("download");
+                }}
+              >
+                Download
+              </Menu.Item>
             </>
           )}
         </ResponsiveMenu.Dropdown>
@@ -842,7 +908,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Set Score...
           </Menu.Item>
         )}
-        {provisionalAi && !isEmbedded && (
+        {!effectiveReadOnly && provisionalAi && !isEmbedded && (
           <Menu.Item
             disabled={selections.length === 0 || onAction === undefined}
             leftSection={<FontAwesomeIcon icon={faCheck} />}

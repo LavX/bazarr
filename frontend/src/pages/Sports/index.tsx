@@ -30,6 +30,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useAudioLanguages } from "@/apis/hooks/languages";
 import { useSourceFilter } from "@/apis/hooks/mediaSources";
@@ -76,9 +77,10 @@ import { LIBRARY_ROUTES } from "@/Router/mediaRoutes";
 // profile hooks, and hook objects get a new identity on every render. Listing
 // them in the columns useMemo deps rebuilt the whole column set on each render,
 // which unmounted the open dropdown before anything could be clicked.
-const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
-  league,
-}) => {
+const LeagueRowActions: FunctionComponent<{
+  league: SportsLeagueRow;
+  canTranslate: boolean;
+}> = ({ league, canTranslate }) => {
   const modals = useModals();
   const assign = useSportsProfile();
 
@@ -142,14 +144,18 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
         >
           Sync Subtitles
         </Menu.Item>
-        <Menu.Item
-          leftSection={<FontAwesomeIcon icon={faLanguage} size="sm" />}
-          onClick={() =>
-            modals.openContextModal(MassTranslateModal, { items: [wantedItem] })
-          }
-        >
-          Translate
-        </Menu.Item>
+        {canTranslate && (
+          <Menu.Item
+            leftSection={<FontAwesomeIcon icon={faLanguage} size="sm" />}
+            onClick={() =>
+              modals.openContextModal(MassTranslateModal, {
+                items: [wantedItem],
+              })
+            }
+          >
+            Translate
+          </Menu.Item>
+        )}
         <Menu.Item
           leftSection={<FontAwesomeIcon icon={faLayerGroup} size="sm" />}
           onClick={() =>
@@ -197,6 +203,9 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
 const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
   instances,
 }) => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
+  const canTranslate = can("subtitles.translate");
   const { sourceBrowsable } = useSportsAvailability();
   const { data: audioCatalogue } = useAudioLanguages(true, sourceBrowsable);
   const nameToCode = useMemo(
@@ -288,7 +297,7 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
   );
 
   const profileToolbar = useMemo(() => {
-    if (selections.length === 0) return undefined;
+    if (!canManage || selections.length === 0) return undefined;
     return (
       <Group gap="xs">
         <Toolbox.Button
@@ -303,14 +312,14 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
         </Toolbox.Button>
       </Group>
     );
-  }, [selections, modals, setProfiles]);
+  }, [canManage, selections, modals, setProfiles]);
 
   // The same batch toolbar Series and Movies carry. A league is the sports
   // equivalent of a show, so it batches as one: the backend expands it into its
   // events. Every item carries its owner because a sports path mapping is
   // always per instance, with no global mapping to fall back on.
   const selectionToolbar = useMemo(() => {
-    if (selections.length === 0) return undefined;
+    if (!canManage || selections.length === 0) return undefined;
 
     const toBatchItems = (): BatchItem[] =>
       selections.map((league) => ({
@@ -361,16 +370,18 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
           </Menu.Dropdown>
         </Menu>
 
-        <Toolbox.Button
-          icon={faLanguage}
-          onClick={() =>
-            modals.openContextModal(MassTranslateModal, {
-              items: toWantedItems(),
-            })
-          }
-        >
-          Translate
-        </Toolbox.Button>
+        {canTranslate && (
+          <Toolbox.Button
+            icon={faLanguage}
+            onClick={() =>
+              modals.openContextModal(MassTranslateModal, {
+                items: toWantedItems(),
+              })
+            }
+          >
+            Translate
+          </Toolbox.Button>
+        )}
 
         <Toolbox.Button
           icon={faLayerGroup}
@@ -451,32 +462,36 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
         </Menu>
       </Group>
     );
-  }, [selections, modals]);
+  }, [canManage, canTranslate, selections, modals]);
 
   const columns = useMemo<ColumnDef<SportsLeagueRow>[]>(
     () => [
-      {
-        id: "selection",
-        header: ({ table }) =>
-          instances.length > 0 && (
-            <Checkbox
-              aria-label="Select all"
-              id="sports-select-all"
-              indeterminate={table.getIsSomeRowsSelected()}
-              checked={table.getIsAllRowsSelected()}
-              onChange={table.getToggleAllRowsSelectedHandler()}
-            />
-          ),
-        cell: ({ row }) =>
-          row.getCanSelect() && (
-            <Checkbox
-              aria-label={`Select ${row.original.title}`}
-              id={`sports-select-${row.index}`}
-              checked={row.getIsSelected()}
-              onChange={row.getToggleSelectedHandler()}
-            />
-          ),
-      },
+      ...(canManage
+        ? [
+            {
+              id: "selection",
+              header: ({ table }) =>
+                instances.length > 0 && (
+                  <Checkbox
+                    aria-label="Select all"
+                    id="sports-select-all"
+                    indeterminate={table.getIsSomeRowsSelected()}
+                    checked={table.getIsAllRowsSelected()}
+                    onChange={table.getToggleAllRowsSelectedHandler()}
+                  />
+                ),
+              cell: ({ row }) =>
+                row.getCanSelect() && (
+                  <Checkbox
+                    aria-label={`Select ${row.original.title}`}
+                    id={`sports-select-${row.index}`}
+                    checked={row.getIsSelected()}
+                    onChange={row.getToggleSelectedHandler()}
+                  />
+                ),
+            } as ColumnDef<SportsLeagueRow>,
+          ]
+        : []),
       {
         id: "status",
         cell: ({ row: { original } }) => (
@@ -618,17 +633,26 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
           );
         },
       },
-      {
-        id: "actions",
-        cell: ({ row: { original } }) =>
-          original.origin === "source" ? null : (
-            <LeagueRowActions league={original} />
-          ),
-      },
+      ...(canManage
+        ? [
+            {
+              id: "actions",
+              cell: ({ row: { original } }) =>
+                original.origin === "source" ? null : (
+                  <LeagueRowActions
+                    league={original}
+                    canTranslate={canTranslate}
+                  />
+                ),
+            } as ColumnDef<SportsLeagueRow>,
+          ]
+        : []),
     ],
     // upgradableLeagueKeys is a memoised Set, so it is stable between
     // fetches and does not rebuild the columns on every render.
     [
+      canManage,
+      canTranslate,
       instances.length,
       multiInstance,
       sourceBrowsable,
@@ -642,7 +666,7 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
   return (
     <Container px={0} fluid>
       <MediaSourcesBar mediaKind="sports" />
-      {instances.length > 0 && (
+      {canManage && instances.length > 0 && (
         <Toolbox>
           <Toolbox.MutateButton icon={faSync} promise={syncLeagues}>
             Sync Leagues
@@ -677,7 +701,9 @@ const SportarrLeagues: FunctionComponent<{ instances: ArrInstance[] }> = ({
         tagValues={tagFilter}
         onTagValuesChange={setTagFilter}
         getRowId={(item) => `${item.origin ?? "arr"}:${item.id}`}
-        enableRowSelection={(row) => row.original.origin !== "source"}
+        enableRowSelection={(row) =>
+          canManage && row.original.origin !== "source"
+        }
         onSelectionChanged={setSelections}
         selectionToolbar={selectionToolbar}
         profileToolbar={profileToolbar}

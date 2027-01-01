@@ -35,6 +35,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Table as TableInstance } from "@tanstack/react-table";
+import { usePermissions } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { useCombineSubtitles } from "@/apis/hooks/combine";
 import { useInstanceName } from "@/apis/hooks/site";
@@ -75,6 +76,9 @@ import Table, { toSportsSubtitle } from "./table";
 const SportsEventsView: FunctionComponent = () => {
   const { id } = useParams();
   const [params] = useSearchParams();
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
+  const canManage = can("library.manage");
   const leagueId = Number.parseInt(id as string);
   const ownerParam = params.get("instance");
   const owner = ownerParam ? Number(ownerParam) : undefined;
@@ -277,84 +281,96 @@ const SportsEventsView: FunctionComponent = () => {
         </Breadcrumbs>
       </nav>
       <QueryOverlay result={leagueQuery}>
-        <FullPageDropzone
-          openRef={openDropzone}
-          active={league?.profileId != null}
-          onDrop={onDrop}
-        />
+        {canWrite && (
+          <FullPageDropzone
+            openRef={openDropzone}
+            active={league?.profileId != null}
+            onDrop={onDrop}
+          />
+        )}
         <Toolbox wrapOnPhone>
           <Group gap="xs">
-            <Toolbox.Button
-              icon={faSync}
-              disabled={!league || automatic.isPending}
-              onClick={() =>
-                league &&
-                automatic.mutate({
-                  path: `/leagues/${league.id}/sync`,
-                  owner: league.arr_instance_id,
-                })
-              }
-            >
-              Sync
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faCloudUploadAlt}
-              disabled={!league || league.profileId === null}
-              onClick={() => openDropzone.current?.()}
-            >
-              Upload
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faDownload}
-              disabled={
-                !league ||
-                league.profileId === null ||
-                league.eventFileCount === 0 ||
-                automatic.isPending
-              }
-              loading={automatic.isPending}
-              onClick={() =>
-                league &&
-                automatic.mutate({
-                  path: `/leagues/${league.id}/download`,
-                  owner: league.arr_instance_id,
-                })
-              }
-            >
-              Search
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faBriefcase}
-              disabled={!league || league.eventFileCount === 0}
-              onClick={() =>
-                events &&
-                modals.openContextModal(SubtitleToolsModal, {
-                  payload: toolsPayload,
-                })
-              }
-            >
-              Mass Edit
-            </Toolbox.Button>
-            <Toolbox.Button
-              icon={faLayerGroup}
-              disabled={
-                !league || league.profileId === null || combine.isPending
-              }
-              loading={combine.isPending}
-              onClick={() =>
-                league &&
-                combine.mutate({
-                  scope: {
-                    kind: "sportsLeague",
-                    leagueId: league.id,
-                    arrInstanceId: league.arr_instance_id,
-                  },
-                  body: {},
-                })
-              }
-            >
-              Combine across league
-            </Toolbox.Button>
+            {canManage && (
+              <Toolbox.Button
+                icon={faSync}
+                disabled={!league || automatic.isPending}
+                onClick={() =>
+                  league &&
+                  automatic.mutate({
+                    path: `/leagues/${league.id}/sync`,
+                    owner: league.arr_instance_id,
+                  })
+                }
+              >
+                Sync
+              </Toolbox.Button>
+            )}
+            {canWrite && (
+              <Toolbox.Button
+                icon={faCloudUploadAlt}
+                disabled={!league || league.profileId === null}
+                onClick={() => openDropzone.current?.()}
+              >
+                Upload
+              </Toolbox.Button>
+            )}
+            {canManage && (
+              <Toolbox.Button
+                icon={faDownload}
+                disabled={
+                  !league ||
+                  league.profileId === null ||
+                  league.eventFileCount === 0 ||
+                  automatic.isPending
+                }
+                loading={automatic.isPending}
+                onClick={() =>
+                  league &&
+                  automatic.mutate({
+                    path: `/leagues/${league.id}/download`,
+                    owner: league.arr_instance_id,
+                  })
+                }
+              >
+                Search
+              </Toolbox.Button>
+            )}
+            {canWrite && (
+              <>
+                <Toolbox.Button
+                  icon={faBriefcase}
+                  disabled={!league || league.eventFileCount === 0}
+                  onClick={() =>
+                    events &&
+                    modals.openContextModal(SubtitleToolsModal, {
+                      payload: toolsPayload,
+                    })
+                  }
+                >
+                  Mass Edit
+                </Toolbox.Button>
+                <Toolbox.Button
+                  icon={faLayerGroup}
+                  disabled={
+                    !league || league.profileId === null || combine.isPending
+                  }
+                  loading={combine.isPending}
+                  onClick={() =>
+                    league &&
+                    combine.mutate({
+                      scope: {
+                        kind: "sportsLeague",
+                        leagueId: league.id,
+                        arrInstanceId: league.arr_instance_id,
+                      },
+                      body: {},
+                    })
+                  }
+                >
+                  Combine across league
+                </Toolbox.Button>
+              </>
+            )}
             <Toolbox.Button
               icon={faDownload}
               disabled={!league || downloadableLangs.length === 0}
@@ -405,58 +421,62 @@ const SportsEventsView: FunctionComponent = () => {
             >
               {isAllRowExpanded ? "Collapse All" : "Expand All"}
             </Toolbox.Button>
-            <Menu shadow="md" width={200}>
-              <Menu.Target>
-                <div>
-                  <Toolbox.Button icon={faEllipsisVertical}>
-                    More
-                  </Toolbox.Button>
-                </div>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faHardDrive} size="sm" />}
-                  disabled={!league || batch.isPending}
-                  onClick={() =>
-                    league &&
-                    batch.mutate({
-                      items: [
+            {canManage && (
+              <Menu shadow="md" width={200}>
+                <Menu.Target>
+                  <div>
+                    <Toolbox.Button icon={faEllipsisVertical}>
+                      More
+                    </Toolbox.Button>
+                  </div>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={
+                      <FontAwesomeIcon icon={faHardDrive} size="sm" />
+                    }
+                    disabled={!league || batch.isPending}
+                    onClick={() =>
+                      league &&
+                      batch.mutate({
+                        items: [
+                          {
+                            type: "sportsLeague",
+                            sportsLeagueId: league.id,
+                            // eslint-disable-next-line camelcase
+                            arr_instance_id: league.arr_instance_id,
+                          },
+                        ],
+                        action: "scan-disk",
+                      })
+                    }
+                  >
+                    Scan Disk
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
+                    disabled={!league}
+                    onClick={() =>
+                      league &&
+                      modals.openContextModal(
+                        ChangeProfileModal,
                         {
-                          type: "sportsLeague",
-                          sportsLeagueId: league.id,
-                          // eslint-disable-next-line camelcase
-                          arr_instance_id: league.arr_instance_id,
+                          onSelect: (profileId: number | null) =>
+                            assignProfile.mutate({
+                              id: league.id,
+                              owner: league.arr_instance_id,
+                              profileId,
+                            }),
                         },
-                      ],
-                      action: "scan-disk",
-                    })
-                  }
-                >
-                  Scan Disk
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
-                  disabled={!league}
-                  onClick={() =>
-                    league &&
-                    modals.openContextModal(
-                      ChangeProfileModal,
-                      {
-                        onSelect: (profileId: number | null) =>
-                          assignProfile.mutate({
-                            id: league.id,
-                            owner: league.arr_instance_id,
-                            profileId,
-                          }),
-                      },
-                      { title: league.title },
-                    )
-                  }
-                >
-                  Change Profile
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+                        { title: league.title },
+                      )
+                    }
+                  >
+                    Change Profile
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            )}
           </Group>
         </Toolbox>
         <Stack>

@@ -2,6 +2,7 @@ import { FunctionComponent } from "react";
 import { Container, Stack } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
+import { usePermissions } from "@/apis/hooks";
 import { useSourceFilter } from "@/apis/hooks/mediaSources";
 import {
   useMovieBlacklist,
@@ -16,6 +17,8 @@ import SourceFilter from "@/pages/views/SourceFilter";
 import Table from "./table";
 
 const BlacklistMoviesView: FunctionComponent = () => {
+  const { can } = usePermissions();
+  const canManage = can("library.manage");
   const filter = useSourceFilter("movie", "radarr", {
     includeDisabledSources: true,
     includeRetainedSources: true,
@@ -38,13 +41,15 @@ const BlacklistMoviesView: FunctionComponent = () => {
       <QueryOverlay result={blacklist}>
         <Stack>
           <Toolbox>
-            <Toolbox.MutateButton
-              icon={faTrash}
-              disabled={!data?.length || blacklist.isFetching}
-              promise={() => mutateAsync({ all: true, ...scope })}
-            >
-              Remove All
-            </Toolbox.MutateButton>
+            {canManage && (
+              <Toolbox.MutateButton
+                icon={faTrash}
+                disabled={!data?.length || blacklist.isFetching}
+                promise={() => mutateAsync({ all: true, ...scope })}
+              >
+                Remove All
+              </Toolbox.MutateButton>
+            )}
             <SourceFilter
               labels={blacklistSourceLabels(
                 labels,
@@ -56,7 +61,7 @@ const BlacklistMoviesView: FunctionComponent = () => {
               showSingleSource
             />
           </Toolbox>
-          <Table blacklist={data ?? []} filter={filter} />
+          <Table blacklist={data ?? []} filter={filter} canManage={canManage} />
         </Stack>
       </QueryOverlay>
     </Container>

@@ -113,6 +113,9 @@ interface Props {
   disabled?: boolean;
   profile?: Language.Profile;
   seriesWhisperFallback?: boolean | null;
+  canWrite?: boolean;
+  canManage?: boolean;
+  canTranslate?: boolean;
   onAllRowsExpandedChanged: (isAllRowsExpanded: boolean) => void;
 }
 
@@ -160,6 +163,9 @@ function scoreInfoFromHistory(
 // an episode whose own subtitles had not changed.
 interface EpisodesTableValue {
   disabled?: boolean;
+  canWrite: boolean;
+  canManage: boolean;
+  canTranslate: boolean;
   // "Treat Embedded Subtitles as Downloaded". The duplicate search is offered
   // only while it is on.
   embeddedAsDownloaded: boolean;
@@ -195,6 +201,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
   const episode = row.original;
   const {
     disabled,
+    canWrite,
+    canTranslate,
     episodeIds,
     onlyDesired,
     profile,
@@ -269,6 +277,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
         availableSubtitles={episode.subtitles}
         episode={episode}
         profileId={profile?.profileId ?? null}
+        readOnly={!canWrite}
+        canTranslate={canTranslate}
       ></Subtitle>
     ));
 
@@ -293,6 +303,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
         subtitle={val}
         availableSubtitles={episode.subtitles}
         scoreInfo={scoreFor(val)}
+        readOnly={!canWrite}
+        canTranslate={canTranslate}
       ></Subtitle>
     );
 
@@ -311,6 +323,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
     manualScoreMap,
     localScore,
     embeddedScoreMap,
+    canWrite,
+    canTranslate,
   ]);
 
   const visible = elements.slice(0, MAX_CELL_SUBTITLES);
@@ -328,7 +342,7 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
         mediaType="episode"
         mediaId={episode.id}
         batchIds={episodeIds}
-        disabled={disabled}
+        disabled={disabled || !canWrite}
       />
       {/* Shown whatever the setting and the tracks are now, so a flag set
           earlier never hides. */}
@@ -362,6 +376,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
 const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
   const {
     disabled,
+    canWrite,
+    canManage,
     download,
     embeddedAsDownloaded,
     episodeIds,
@@ -405,35 +421,39 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
   );
   return (
     <Group gap="xs" wrap="nowrap">
-      <Action
-        label="Manual Search"
-        disabled={disabled}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(EpisodeSearchModal, {
-            item: episode,
-            download,
-            query: useEpisodesProvider,
-          });
-        }}
-        icon={faMagnifyingGlass}
-      ></Action>
-      <Action
-        label="Combine Subtitles"
-        disabled={disabled || episodeAvailableLangs.length < 2}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(CombineModal, {
-            scope: {
-              kind: "episode",
-              episodeId: episode.sonarrEpisodeId,
-              arrInstanceId: episode.arr_instance_id ?? undefined,
-            },
-            availableLanguages: episodeAvailableLangs,
-          });
-        }}
-        icon={faLayerGroup}
-      ></Action>
+      {canWrite && (
+        <>
+          <Action
+            label="Manual Search"
+            disabled={disabled}
+            className={tableStyles.actionIcon}
+            onClick={() => {
+              modals.openContextModal(EpisodeSearchModal, {
+                item: episode,
+                download,
+                query: useEpisodesProvider,
+              });
+            }}
+            icon={faMagnifyingGlass}
+          ></Action>
+          <Action
+            label="Combine Subtitles"
+            disabled={disabled || episodeAvailableLangs.length < 2}
+            className={tableStyles.actionIcon}
+            onClick={() => {
+              modals.openContextModal(CombineModal, {
+                scope: {
+                  kind: "episode",
+                  episodeId: episode.sonarrEpisodeId,
+                  arrInstanceId: episode.arr_instance_id ?? undefined,
+                },
+                availableLanguages: episodeAvailableLangs,
+              });
+            }}
+            icon={faLayerGroup}
+          ></Action>
+        </>
+      )}
       <Action
         label="History"
         disabled={disabled}
@@ -451,89 +471,96 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
         }}
         icon={faHistory}
       ></Action>
-      {pending ? (
-        <Action
-          label="Clear duplicate search"
-          disabled={disabled}
-          isLoading={clearForcedSearch.isPending}
-          className={tableStyles.actionIcon}
-          onClick={() => clearForcedSearch.mutate(forcedSearchParams)}
-          icon={faBan}
-        ></Action>
-      ) : (
-        canForce && (
+      {canWrite &&
+        (pending ? (
           <Action
-            label="Force duplicate search"
+            label="Clear duplicate search"
             disabled={disabled}
-            isLoading={setForcedSearch.isPending}
+            isLoading={clearForcedSearch.isPending}
+            className={tableStyles.actionIcon}
+            onClick={() => clearForcedSearch.mutate(forcedSearchParams)}
+            icon={faBan}
+          ></Action>
+        ) : (
+          canForce && (
+            <Action
+              label="Force duplicate search"
+              disabled={disabled}
+              isLoading={setForcedSearch.isPending}
+              className={tableStyles.actionIcon}
+              onClick={() => {
+                modals.openConfirmModal({
+                  title: "Search again for this episode?",
+                  size: "lg",
+                  children: (
+                    <Text size="sm">
+                      The next wanted search, Search All or series Search will
+                      ignore the embedded subtitles on this episode and look for
+                      external ones in your profile languages. A download can
+                      replace an external file of the same language. The
+                      embedded tracks are not changed.
+                    </Text>
+                  ),
+                  labels: { confirm: "Search again", cancel: "Cancel" },
+                  onConfirm: () => setForcedSearch.mutate(forcedSearchParams),
+                });
+              }}
+              icon={faRotate}
+            ></Action>
+          )
+        ))}
+      {canManage && (
+        <Action
+          label="WhisperAI Rule"
+          disabled={disabled}
+          className={tableStyles.actionIcon}
+          onClick={() => {
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "episode",
+                id: episode.id,
+                arrInstanceId: episode.arr_instance_id ?? undefined,
+                title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
+                whisperFallback: episode.whisper_fallback,
+                effectiveWhisperFallback: episode.effective_whisper_fallback,
+                seriesWhisperFallback,
+              },
+            });
+          }}
+          icon={faSliders}
+        ></Action>
+      )}
+      {canWrite && (
+        <>
+          <Action
+            label="Transcribe with WhisperAI"
+            disabled={disabled}
             className={tableStyles.actionIcon}
             onClick={() => {
-              modals.openConfirmModal({
-                title: "Search again for this episode?",
-                size: "lg",
-                children: (
-                  <Text size="sm">
-                    The next wanted search, Search All or series Search will
-                    ignore the embedded subtitles on this episode and look for
-                    external ones in your profile languages. A download can
-                    replace an external file of the same language. The embedded
-                    tracks are not changed.
-                  </Text>
-                ),
-                labels: { confirm: "Search again", cancel: "Cancel" },
-                onConfirm: () => setForcedSearch.mutate(forcedSearchParams),
+              modals.openContextModal(WhisperTranscribeModal, {
+                target: {
+                  kind: "episode",
+                  seriesId: episode.sonarrSeriesId,
+                  episodeId: episode.sonarrEpisodeId,
+                  arrInstanceId: episode.arr_instance_id ?? undefined,
+                  title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
+                  profileId: profile?.profileId ?? null,
+                },
               });
             }}
-            icon={faRotate}
+            icon={faMicrophone}
           ></Action>
-        )
+          <PluginMediaActionsMenu
+            mediaType="episode"
+            id={episode.sonarrEpisodeId}
+            arrInstanceId={episode.arr_instance_id}
+            itemLabel={episodeCode(episode.season, episode.episode)}
+            variant="action"
+            disabled={disabled}
+            className={tableStyles.actionIcon}
+          />
+        </>
       )}
-      <Action
-        label="WhisperAI Rule"
-        disabled={disabled}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(WhisperOverrideModal, {
-            target: {
-              kind: "episode",
-              id: episode.id,
-              arrInstanceId: episode.arr_instance_id ?? undefined,
-              title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
-              whisperFallback: episode.whisper_fallback,
-              effectiveWhisperFallback: episode.effective_whisper_fallback,
-              seriesWhisperFallback,
-            },
-          });
-        }}
-        icon={faSliders}
-      ></Action>
-      <Action
-        label="Transcribe with WhisperAI"
-        disabled={disabled}
-        className={tableStyles.actionIcon}
-        onClick={() => {
-          modals.openContextModal(WhisperTranscribeModal, {
-            target: {
-              kind: "episode",
-              seriesId: episode.sonarrSeriesId,
-              episodeId: episode.sonarrEpisodeId,
-              arrInstanceId: episode.arr_instance_id ?? undefined,
-              title: `${episodeCode(episode.season, episode.episode)} ${episode.title}`,
-              profileId: profile?.profileId ?? null,
-            },
-          });
-        }}
-        icon={faMicrophone}
-      ></Action>
-      <PluginMediaActionsMenu
-        mediaType="episode"
-        id={episode.sonarrEpisodeId}
-        arrInstanceId={episode.arr_instance_id}
-        itemLabel={episodeCode(episode.season, episode.episode)}
-        variant="action"
-        disabled={disabled}
-        className={tableStyles.actionIcon}
-      />
       <PluginMediaPanelsActionButton
         mediaType="episode"
         itemId={episode.sonarrEpisodeId}
@@ -649,6 +676,9 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
       profile,
       seriesWhisperFallback,
       disabled,
+      canWrite = true,
+      canManage = true,
+      canTranslate = true,
       onAllRowsExpandedChanged,
     },
     ref,
@@ -773,6 +803,9 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
     const tableValue = useMemo<EpisodesTableValue>(
       () => ({
         disabled,
+        canWrite,
+        canManage,
+        canTranslate,
         embeddedAsDownloaded,
         episodeIds,
         onlyDesired,
@@ -787,6 +820,9 @@ const Table = forwardRef<TableInstance<Item.Episode> | null, Props>(
       }),
       [
         disabled,
+        canWrite,
+        canManage,
+        canTranslate,
         embeddedAsDownloaded,
         episodeIds,
         onlyDesired,
