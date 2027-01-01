@@ -11,7 +11,14 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
-from app.database import Base, TableMovies, TableSubtitleTrash
+from app.database import (
+    Base,
+    TableArrInstances,
+    TableMovies,
+    TableSportsEvents,
+    TableSportsLeagues,
+    TableSubtitleTrash,
+)
 from subtitles.tools import trash as trash_mod
 
 
@@ -267,6 +274,167 @@ def test_purge_respects_expiry_size_cap_and_disabled_setting(trash_env, monkeypa
         )
         is None
     )
+
+
+def test_purge_all_only_sweeps_trash_owned_files_and_setting_is_gated(trash_env):
+    from api.system import settings as settings_api
+
+    assert "settings-general-subtitle_trash_dir" in settings_api.GATED_SETTINGS_KEYS
+
+    session = trash_env["session"]
+    trash_dir = trash_env["trash_dir"]
+    trash_dir.mkdir(parents=True, exist_ok=True)
+
+    # Non-Trash files in the configured trash_dir must never be touched by purge(mode="all").
+    config_file = trash_dir / "config.yaml"
+    db_file = trash_dir / "bazarr.db"
+    video_file = trash_dir / "movie.mkv"
+    unrelated_staging = trash_dir / ".staging-not-a-sub.tmp"
+    for p in (config_file, db_file, video_file, unrelated_staging):
+        p.write_text("keep-me", encoding="utf-8")
+
+    # Orphaned Trash-owned blobs and subtitle staging files should be cleaned up.
+    orphan_blob = trash_dir / ("a" * 32 + ".srt")
+    orphan_staging = trash_dir / ".staging-leftover.srt"
+    orphan_blob.write_text("orphan", encoding="utf-8")
+    orphan_staging.write_text("staging", encoding="utf-8")
+
+    trash_mod.purge_trashed_subtitles(mode="all", session=session)
+
+    assert config_file.exists()
+    assert db_file.exists()
+    assert video_file.exists()
+    assert unrelated_staging.exists()
+    assert not orphan_blob.exists()
+    assert not orphan_staging.exists()
+
+
+def test_sports_archive_and_restore_uses_local_event_pk(trash_env, monkeypatch):
+    session = trash_env["session"]
+    lib = trash_env["library_dir"]
+    media_file = lib / "Match.2026.mkv"
+    media_file.write_bytes(b"video")
+    sub_file = lib / "Match.2026.en.srt"
+    sub_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nGoal!\n", encoding="utf-8")
+
+    arr = TableArrInstances(
+        id=1,
+        kind="sportarr",
+        stable_key="sportarr-1",
+        name="Sportarr",
+        port=8868,
+    )
+    session.add(arr)
+    session.flush()
+    league = TableSportsLeagues(
+        sportarrLeagueId=77,
+        title="Test League",
+        path=str(lib),
+        arr_instance_id=1,
+    )
+    session.add(league)
+    session.flush()
+    event = TableSportsEvents(
+        id=42,
+        league_id=league.id,
+        file_id=1001,
+        sportarrEventId=999999,
+        sportarrLeagueId=77,
+        title="Finals",
+        path=str(media_file),
+        arr_instance_id=1,
+    )
+    session.add(event)
+    session.commit()
+
+    reindexed: list[tuple] = []
+    monkeypatch.setattr(
+        "subtitles.indexer.sports.store_subtitles_sports",
+        lambda event_id, arr_id: reindexed.append((event_id, arr_id)),
+    )
+    monkeypatch.setattr(
+        "sportarr.history.sports_history_log",
+        lambda *a, **kw: None,
+    )
+
+    trash_id = trash_mod.archive_subtitle_to_trash(
+        str(sub_file),
+        media_path=str(media_file),
+        original_path=str(sub_file),
+        media_type="sports",
+        language="en",
+        arr_instance_id=1,
+        sports_event_id=event.id,
+        session=session,
+    )
+    assert trash_id is not None
+    sub_file.unlink()
+
+    restored = trash_mod.restore_trashed_subtitle(trash_id, session=session)
+    assert restored["restored"] is True
+    assert sub_file.exists()
+    assert "Goal!" in sub_file.read_text(encoding="utf-8")
+    assert reindexed == [(42, 1)]
+
+
+def test_restore_write_failure_rolls_back_claim_and_undo_replace(
+    trash_env, monkeypatch
+):
+    session = trash_env["session"]
+    lib = trash_env["library_dir"]
+    media_file = lib / "Rollback.2026.mkv"
+    media_file.write_bytes(b"video")
+    sub_file = lib / "Rollback.2026.en.srt"
+    sub_file.write_text("original-v1", encoding="utf-8")
+    _seed_movie(session, str(media_file), radarr_id=205)
+
+    trash_id = trash_mod.archive_subtitle_to_trash(
+        str(sub_file),
+        media_path=str(media_file),
+        original_path=str(sub_file),
+        media_type="movie",
+        language="en",
+        radarr_id=205,
+        session=session,
+    )
+    assert trash_id is not None
+    sub_file.write_text("replacement-v2", encoding="utf-8")
+
+    # Simulate os.replace failing during overwrite restore.
+    real_replace = os.replace
+
+    def _boom(_src, _dst):
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr(trash_mod.os, "replace", _boom)
+    with pytest.raises(trash_mod.SubtitleTrashError) as exc_info:
+        trash_mod.restore_trashed_subtitle(trash_id, overwrite=True, session=session)
+    assert exc_info.value.code == "write_failed"
+
+    # Original entry must still be active (claim released), and undo_replace discarded.
+    active = trash_mod.list_trashed_subtitles(session=session)
+    assert active["total"] == 1
+    assert active["data"][0]["id"] == trash_id
+    undo_rows = (
+        session.execute(
+            select(TableSubtitleTrash).where(
+                TableSubtitleTrash.action_type == "undo_replace"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert undo_rows == []
+
+    # After the transient I/O error clears, restore succeeds once and a second call fails 409.
+    monkeypatch.setattr(trash_mod.os, "replace", real_replace)
+
+    res = trash_mod.restore_trashed_subtitle(trash_id, overwrite=True, session=session)
+    assert res["restored"] is True
+    assert sub_file.read_text(encoding="utf-8") == "original-v1"
+    with pytest.raises(trash_mod.SubtitleTrashError) as second_exc:
+        trash_mod.restore_trashed_subtitle(trash_id, overwrite=True, session=session)
+    assert second_exc.value.code == "already_restored"
 
 
 def test_alembic_migration_roundtrip_sqlite_and_postgres(tmp_path):

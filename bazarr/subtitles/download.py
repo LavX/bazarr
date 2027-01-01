@@ -415,9 +415,25 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                 trash_media = path_mappings.path_replace_reverse_instance(
                                                     path, arr_instance_id, "sports"
                                                 )
+                                                sports_event_id = getattr(video, "sportsEventId", None)
+                                                if sports_event_id is None and trash_media:
+                                                    try:
+                                                        from app.database import TableSportsEvents
+
+                                                        sports_event_id = database.execute(
+                                                            scoped(
+                                                                select(TableSportsEvents.id).where(
+                                                                    TableSportsEvents.path == str(trash_media)
+                                                                ),
+                                                                TableSportsEvents.arr_instance_id,
+                                                                arr_instance_id,
+                                                            )
+                                                        ).scalar_one_or_none()
+                                                    except Exception:
+                                                        sports_event_id = None
                                                 trash_owner = {
                                                     "arr_instance_id": arr_instance_id,
-                                                    "sports_event_id": getattr(video, "sportarrEventId", None),
+                                                    "sports_event_id": sports_event_id,
                                                 }
                                             else:
                                                 trash_media_type = "movie"
@@ -431,10 +447,38 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                     "arr_instance_id": arr_instance_id,
                                                     "radarr_id": getattr(video, "radarrId", None),
                                                 }
-                                            first_lang = languages[0] if languages else ("", False, False)
-                                            lang_code = first_lang[0] if isinstance(first_lang, (tuple, list)) else str(first_lang)
-                                            is_hi = bool(first_lang[1]) if isinstance(first_lang, (tuple, list)) and len(first_lang) > 1 else False
-                                            is_forced = bool(first_lang[2]) if isinstance(first_lang, (tuple, list)) and len(first_lang) > 2 else False
+                                            matched_sub = (
+                                                written_subtitles[0]
+                                                if written_subtitles
+                                                else (subtitles[0] if subtitles else None)
+                                            )
+                                            matched_lang = getattr(matched_sub, "language", None)
+                                            if matched_lang is not None:
+                                                from languages.get_languages import alpha2_from_alpha3
+
+                                                alpha3_val = getattr(matched_lang, "alpha3", None) or str(matched_lang)
+                                                lang_code = alpha2_from_alpha3(alpha3_val) or str(
+                                                    getattr(matched_lang, "alpha2", None) or alpha3_val
+                                                )
+                                                is_hi = bool(getattr(matched_lang, "hi", False))
+                                                is_forced = bool(getattr(matched_lang, "forced", False))
+                                            else:
+                                                first_lang = languages[0] if languages else ("", False, False)
+                                                lang_code = (
+                                                    first_lang[0]
+                                                    if isinstance(first_lang, (tuple, list))
+                                                    else str(first_lang)
+                                                )
+                                                is_hi = (
+                                                    bool(first_lang[1])
+                                                    if isinstance(first_lang, (tuple, list)) and len(first_lang) > 1
+                                                    else False
+                                                )
+                                                is_forced = (
+                                                    bool(first_lang[2])
+                                                    if isinstance(first_lang, (tuple, list)) and len(first_lang) > 2
+                                                    else False
+                                                )
                                             trash_id = archive_subtitle_to_trash(
                                                 previous_subtitles_to_delete,
                                                 media_path=str(trash_media or path),

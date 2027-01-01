@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import stat
 import tempfile
 import time
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from subliminal.subtitle import SUBTITLE_EXTENSIONS
 
 from app.config import settings
@@ -53,6 +54,16 @@ _ORPHAN_MIN_AGE_SECONDS = 3600
 _TOMBSTONE_RETENTION_DAYS = 7
 
 _ALLOWED_EXTENSIONS = frozenset(ext.lower() for ext in SUBTITLE_EXTENSIONS)
+_TRASH_BLOB_NAME_RE = re.compile(r"^[0-9a-f]{32}(\.[a-z0-9]+)$")
+
+
+def _is_trash_owned_filename(name: str) -> bool:
+    if name.startswith(".staging-"):
+        return os.path.splitext(name)[1].lower() in _ALLOWED_EXTENSIONS
+    match = _TRASH_BLOB_NAME_RE.match(name)
+    return bool(match and match.group(1) in _ALLOWED_EXTENSIONS)
+
+
 _VALID_MEDIA_TYPES = frozenset(
     {
         "series",
@@ -517,7 +528,7 @@ def _resolve_live_owner(row: Any, db) -> tuple[str, str, Any]:
                 select(TableEpisodes).where(
                     TableEpisodes.sonarrEpisodeId == row.sonarr_episode_id
                 ),
-                TableEpisodes,
+                TableEpisodes.arr_instance_id,
                 row.arr_instance_id,
             )
         ).scalar_one_or_none()
@@ -542,7 +553,7 @@ def _resolve_live_owner(row: Any, db) -> tuple[str, str, Any]:
         mv = db.execute(
             scoped(
                 select(TableMovies).where(TableMovies.radarrId == row.radarr_id),
-                TableMovies,
+                TableMovies.arr_instance_id,
                 row.arr_instance_id,
             )
         ).scalar_one_or_none()
@@ -567,9 +578,9 @@ def _resolve_live_owner(row: Any, db) -> tuple[str, str, Any]:
         ev = db.execute(
             scoped(
                 select(TableSportsEvents).where(
-                    TableSportsEvents.sportarrEventId == row.sports_event_id
+                    TableSportsEvents.id == row.sports_event_id
                 ),
-                TableSportsEvents,
+                TableSportsEvents.arr_instance_id,
                 row.arr_instance_id,
             )
         ).scalar_one_or_none()
@@ -735,31 +746,79 @@ def restore_trashed_subtitle(
                 status=403,
                 code="symlink_refused",
             )
-        if dest.exists():
-            if not overwrite:
-                raise SubtitleTrashError(
-                    "A subtitle already exists at the destination path.",
-                    status=409,
-                    code="target_exists",
-                )
-            # Archive the displaced subtitle first so undo itself is reversible.
-            archive_subtitle_to_trash(
-                dest_str,
-                media_path=live_media_path,
-                original_path=row.original_path,
-                media_type=row.media_type,
-                language=row.language,
-                action_type="undo_replace",
-                forced=bool(row.forced),
-                hi=bool(row.hi),
-                arr_instance_id=row.arr_instance_id,
-                sonarr_series_id=row.sonarr_series_id,
-                sonarr_episode_id=row.sonarr_episode_id,
-                radarr_id=row.radarr_id,
-                sports_event_id=row.sports_event_id,
-                source_item_id=row.source_item_id,
-                session=db,
+        if dest.exists() and not overwrite:
+            raise SubtitleTrashError(
+                "A subtitle already exists at the destination path.",
+                status=409,
+                code="target_exists",
             )
+
+        claimed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        claim_result: Any = db.execute(
+            update(TableSubtitleTrash)
+            .where(
+                TableSubtitleTrash.id == trash_id,
+                TableSubtitleTrash.restored_at.is_(None),
+                TableSubtitleTrash.purged_at.is_(None),
+            )
+            .values(restored_at=claimed_at)
+        )
+        if not claim_result.rowcount:
+            db.expire(row)
+            fresh: Any = db.execute(
+                select(TableSubtitleTrash).where(TableSubtitleTrash.id == trash_id)
+            ).scalar_one_or_none()
+            if fresh is not None and fresh.purged_at is not None:
+                raise SubtitleTrashError(
+                    "Trash entry has already been purged.",
+                    status=409,
+                    code="already_purged",
+                )
+            raise SubtitleTrashError(
+                "Trash entry has already been restored.",
+                status=409,
+                code="already_restored",
+            )
+        db.commit()
+
+        undo_id: int | None = None
+
+        def _release_claim() -> None:
+            if undo_id is not None:
+                discard_archived_entry(undo_id, session=db)
+            db.execute(
+                update(TableSubtitleTrash)
+                .where(
+                    TableSubtitleTrash.id == trash_id,
+                    TableSubtitleTrash.restored_at == claimed_at,
+                )
+                .values(restored_at=None)
+            )
+            db.commit()
+
+        if dest.exists():
+            # Archive the displaced subtitle first so undo itself is reversible.
+            try:
+                undo_id = archive_subtitle_to_trash(
+                    dest_str,
+                    media_path=live_reversed_media,
+                    original_path=row.original_path,
+                    media_type=row.media_type,
+                    language=row.language,
+                    action_type="undo_replace",
+                    forced=bool(row.forced),
+                    hi=bool(row.hi),
+                    arr_instance_id=row.arr_instance_id,
+                    sonarr_series_id=row.sonarr_series_id,
+                    sonarr_episode_id=row.sonarr_episode_id,
+                    radarr_id=row.radarr_id,
+                    sports_event_id=row.sports_event_id,
+                    source_item_id=row.source_item_id,
+                    session=db,
+                )
+            except Exception:
+                _release_claim()
+                raise
 
         tmp_dest: str | None = None
         try:
@@ -778,6 +837,7 @@ def restore_trashed_subtitle(
         except OSError as exc:
             if tmp_dest:
                 _safe_unlink(Path(tmp_dest))
+            _release_claim()
             raise SubtitleTrashError(
                 f"Failed to write restored subtitle: {exc}",
                 status=500,
@@ -804,8 +864,6 @@ def restore_trashed_subtitle(
             except Exception:
                 logger.debug("Restore publication callback failed", exc_info=True)
 
-    row.restored_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    db.commit()
     _safe_unlink(blob_path)
 
     _reindex_and_record_restore(
@@ -1038,6 +1096,8 @@ def purge_trashed_subtitles(
         try:
             for entry in trash_dir.iterdir():
                 if entry.name in active_names:
+                    continue
+                if not _is_trash_owned_filename(entry.name):
                     continue
                 if entry.is_symlink() or not entry.is_file():
                     continue
