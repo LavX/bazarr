@@ -56,7 +56,12 @@ def _delete_subtitle_file(
             if trash_id is not None:
                 from subtitles.tools.trash import discard_archived_entry
 
-                discard_archived_entry(trash_id)
+                discard_archived_entry(
+                    trash_id,
+                    connection=trash_meta.get("connection")
+                    if isinstance(trash_meta, dict)
+                    else None,
+                )
             if isinstance(exc, FileNotFoundError):
                 state.changed(subtitle_path)
             logging.exception("BAZARR cannot delete subtitles file: %s", subtitle_path)
@@ -430,6 +435,7 @@ def _delete_source_subtitle(
                         "source_item_id": current.item_id
                         if current is not None
                         else source.item_id,
+                        "connection": connection,
                     },
                 )
                 if removed:

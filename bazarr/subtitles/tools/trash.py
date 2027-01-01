@@ -243,6 +243,7 @@ def archive_subtitle_to_trash(
     sports_event_id: int | None = None,
     source_item_id: int | None = None,
     session=None,
+    connection=None,
     now: datetime | None = None,
 ) -> int | None:
     """Copy a subtitle sidecar into Trash and insert its DB row before unlinking.
@@ -322,31 +323,48 @@ def archive_subtitle_to_trash(
         logger.exception("Subtitle Trash: failed staging copy for %s", subtitle_path)
         return None
 
-    db = session or database
     deleted_at = now or datetime.now(timezone.utc).replace(tzinfo=None)
     expires_at = deleted_at + timedelta(days=trash_retention_days())
     norm_media_type = media_type if media_type in _VALID_MEDIA_TYPES else "movie"
     norm_action = action_type if action_type in _VALID_ACTION_TYPES else "manual_delete"
-    row: Any = TableSubtitleTrash(
-        trash_filename=trash_filename,
-        original_path=original_path or subtitle_path,
-        media_path=media_path,
-        media_type=norm_media_type,
-        arr_instance_id=arr_instance_id,
-        sonarr_series_id=sonarr_series_id,
-        sonarr_episode_id=sonarr_episode_id,
-        radarr_id=radarr_id,
-        sports_event_id=sports_event_id,
-        source_item_id=source_item_id,
-        language=str(language or ""),
-        forced=bool(forced),
-        hi=bool(hi),
-        action_type=norm_action,
-        size_bytes=total_bytes,
-        sha256=hasher.hexdigest(),
-        deleted_at=deleted_at,
-        expires_at=expires_at,
-    )
+    row_values = {
+        "trash_filename": trash_filename,
+        "original_path": original_path or subtitle_path,
+        "media_path": media_path,
+        "media_type": norm_media_type,
+        "arr_instance_id": arr_instance_id,
+        "sonarr_series_id": sonarr_series_id,
+        "sonarr_episode_id": sonarr_episode_id,
+        "radarr_id": radarr_id,
+        "sports_event_id": sports_event_id,
+        "source_item_id": source_item_id,
+        "language": str(language or ""),
+        "forced": bool(forced),
+        "hi": bool(hi),
+        "action_type": norm_action,
+        "size_bytes": total_bytes,
+        "sha256": hasher.hexdigest(),
+        "deleted_at": deleted_at,
+        "expires_at": expires_at,
+    }
+    if connection is not None:
+        try:
+            inserted_id = connection.execute(
+                TableSubtitleTrash.__table__.insert()
+                .values(**row_values)
+                .returning(TableSubtitleTrash.id)
+            ).scalar_one()
+            return int(inserted_id)
+        except Exception:
+            _safe_unlink(final_path)
+            logger.exception(
+                "Subtitle Trash: DB insert failed for %s; removed staged blob",
+                subtitle_path,
+            )
+            return None
+
+    db = session or database
+    row: Any = TableSubtitleTrash(**row_values)
     try:
         db.add(row)
         db.commit()
@@ -364,10 +382,36 @@ def archive_subtitle_to_trash(
         return None
 
 
-def discard_archived_entry(trash_id: int | None, *, session=None) -> None:
+def discard_archived_entry(
+    trash_id: int | None, *, session=None, connection=None
+) -> None:
     """Remove a freshly archived Trash row + blob if the caller's unlink failed."""
     if trash_id is None:
         return
+    if connection is not None:
+        filename = connection.execute(
+            select(TableSubtitleTrash.trash_filename).where(
+                TableSubtitleTrash.id == trash_id
+            )
+        ).scalar_one_or_none()
+        if filename is None:
+            return
+        try:
+            connection.execute(
+                TableSubtitleTrash.__table__.delete().where(
+                    TableSubtitleTrash.id == trash_id
+                )
+            )
+        except Exception:
+            logger.debug("Could not discard trash row %s", trash_id, exc_info=True)
+        try:
+            trash_dir = resolve_trash_dir(create=False)
+            if trash_dir.exists():
+                _safe_unlink(_resolve_blob_path(trash_dir, filename))
+        except SubtitleTrashError:
+            pass
+        return
+
     db = session or database
     row: Any = db.execute(
         select(TableSubtitleTrash).where(TableSubtitleTrash.id == trash_id)
