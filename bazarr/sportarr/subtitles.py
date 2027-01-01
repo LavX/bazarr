@@ -413,10 +413,12 @@ def sports_history(
         artifact=artifact,
     )
     session.add(row)
-    session.flush()
-    from subtitles.inventory import safe_sync_item_inventory
+    flush = getattr(session, "flush", None)
+    if callable(flush):
+        flush()
+        from subtitles.inventory import safe_sync_item_inventory
 
-    safe_sync_item_inventory("sports", context.event_id, session=session)
+        safe_sync_item_inventory("sports", context.event_id, session=session)
     return row
 
 

@@ -1,7 +1,6 @@
 import { FunctionComponent, useMemo } from "react";
 import { Link } from "react-router";
 import { Anchor, Group, Select } from "@mantine/core";
-import { isUserOwnedSubtitleProvider } from "@/components/bazarr/HistoryProvider";
 
 export type HistoryOriginFilterValue =
   | ""
@@ -19,46 +18,6 @@ export const HISTORY_ORIGIN_OPTIONS: {
   { value: "third_party_ai", label: "Provider AI" },
   { value: "user_translated", label: "Bazarr+ Translated" },
 ];
-
-export function classifyHistoryRowOrigin(row: {
-  action?: number;
-  provider?: string | null;
-  ai_translated?: boolean;
-  machine_translated?: boolean;
-}): HistoryOriginFilterValue {
-  if (isUserOwnedSubtitleProvider(row.provider, row.action)) {
-    return "user_translated";
-  }
-  if (row.machine_translated === true) {
-    return "third_party_mt";
-  }
-  if (row.ai_translated === true) {
-    return "third_party_ai";
-  }
-  return "provider_human";
-}
-
-export function matchesHistoryOriginAndProvider(
-  row: {
-    action?: number;
-    provider?: string | null;
-    ai_translated?: boolean;
-    machine_translated?: boolean;
-  },
-  providerFilter: string | null,
-  originFilter: string | null,
-): boolean {
-  if (
-    providerFilter &&
-    (row.provider ?? "").toLowerCase() !== providerFilter.toLowerCase()
-  ) {
-    return false;
-  }
-  if (originFilter) {
-    return classifyHistoryRowOrigin(row) === originFilter;
-  }
-  return true;
-}
 
 export function buildSubtitlesDeepLink(options: {
   mediaType?: "movie" | "episode" | "sports";
