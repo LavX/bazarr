@@ -278,3 +278,99 @@ def test_basic_auth_caches_verification_for_60s_and_clears_on_disable(
     assert disabled.status_code == 200
     r3 = client.get("/", auth=("viewer1", "viewer-password-1"))
     assert r3.status_code == 401
+
+
+def test_password_confirm_blocks_cross_user_bypass_and_works_for_second_admin_basic(
+    monkeypatch, tmp_path
+):
+    """A lower-privilege user's confirmed session cannot satisfy confirmation for
+    an admin API key, and a second admin can confirm and reset passwords under
+    HTTP Basic auth."""
+    from app.config import settings
+
+    app, client, _admin_id, admin_key = _setup(monkeypatch, tmp_path, auth_type="form")
+    alice_res = client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "alice_searcher",
+            "role_id": _role_id("searcher"),
+            "password": "alice-password-1",
+        },
+    )
+    assert alice_res.status_code == 201
+    alice_id = alice_res.get_json()["data"]["id"]
+    alice_key = alice_res.get_json()["api_key"]
+
+    admin2_res = client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "admin_two",
+            "role_id": _role_id("administrator"),
+            "password": "admin-two-password-1",
+        },
+    )
+    assert admin2_res.status_code == 201
+    admin2_key = admin2_res.get_json()["api_key"]
+
+    # Alice signs in and confirms her own password under form auth.
+    alice_browser = app.test_client()
+    assert (
+        alice_browser.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "alice_searcher",
+                "password": "alice-password-1",
+            },
+        ).status_code
+        == 204
+    )
+    # Cross-user confirm attempt using Alice's browser cookie + admin API key is refused.
+    assert (
+        alice_browser.post(
+            "/api/system/account/confirm",
+            headers={"X-API-KEY": admin_key},
+            data={"username": "alice_searcher", "password": "alice-password-1"},
+        ).status_code
+        == 403
+    )
+    # Alice confirms her own session with her own key...
+    assert (
+        alice_browser.post(
+            "/api/system/account/confirm",
+            headers={"X-API-KEY": alice_key},
+            data={"password": "alice-password-1"},
+        ).status_code
+        == 204
+    )
+    # ...but replaying Alice's confirmed cookie alongside the admin API key on a
+    # gated password-reset route is refused with 403 confirm_password.
+    cross_reset = alice_browser.patch(
+        f"/api/system/users/{alice_id}",
+        headers={"X-API-KEY": admin_key},
+        json={"password": "hijacked-password-1"},
+    )
+    assert cross_reset.status_code == 403
+    assert cross_reset.get_json()["code"] == "confirm_password"
+
+    # Under HTTP Basic auth, a second admin (non-bootstrap) can confirm and reset.
+    monkeypatch.setitem(settings.auth, "type", "basic")
+    basic_browser = app.test_client()
+    assert (
+        basic_browser.post(
+            "/api/system/account/confirm",
+            auth=("admin_two", "admin-two-password-1"),
+            headers={"X-API-KEY": admin2_key},
+            data={"password": "admin-two-password-1"},
+        ).status_code
+        == 204
+    )
+    reset_ok = basic_browser.patch(
+        f"/api/system/users/{alice_id}",
+        auth=("admin_two", "admin-two-password-1"),
+        headers={"X-API-KEY": admin2_key},
+        json={"password": "alice-password-2"},
+    )
+    assert reset_ok.status_code == 200

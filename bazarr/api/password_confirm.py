@@ -19,9 +19,11 @@ is gated too: it can delete the plugin's settings, stored keys and data.
 
 from functools import wraps
 
-from flask import request
+from flask import g, has_app_context, request
 
 from app.auth import is_session_authenticated, password_is_confirmed
+from app.auth.session import session_auth_epoch, session_user_id
+from app.auth.store import authenticate_password
 from app.config import settings
 from utilities.helper import check_credentials
 
@@ -40,6 +42,16 @@ def password_confirm_refusal():
     }, 403
 
 
+def _active_principal_user_id() -> int | None:
+    if not has_app_context():
+        return None
+    principal = getattr(g, "principal", None)
+    if principal is None:
+        return None
+    uid = getattr(principal, "user_id", None)
+    return int(uid) if isinstance(uid, int) and uid > 0 else None
+
+
 def password_confirmation_live():
     """True when this request's caller may run a gated action right now.
 
@@ -47,24 +59,55 @@ def password_confirmation_live():
     caller is live: while login is off, the request-host check is the defence.
     Under form login the caller is the browser session a successful login
     established; under basic login it is the request's own basic credentials.
-    Either way, the session must also carry a confirmation inside its window,
-    which is the one thing the API key alone never holds.
+    Either way, the session must also carry a confirmation inside its window
+    bound to the same user as the active principal, which is the one thing the
+    API key alone never holds.
     """
     auth_type = settings.auth.type
     if auth_type not in ("form", "basic"):
         return True
+    active_uid = _active_principal_user_id()
     if auth_type == "form":
         if not is_session_authenticated():
             return False
+        sess_uid = session_user_id()
+        if active_uid is not None and sess_uid is not None and sess_uid != active_uid:
+            return False
     else:
         credentials = request.authorization
-        if not (
-            credentials
-            and check_credentials(
-                credentials.username, credentials.password, request, log_success=False
-            )
+        if (
+            not credentials
+            or credentials.username is None
+            or credentials.password is None
         ):
             return False
+        basic_principal, _ = authenticate_password(
+            credentials.username, credentials.password, use_basic_cache=False
+        )
+        if basic_principal is None:
+            if not (
+                (
+                    getattr(settings.auth, "username", "")
+                    or getattr(settings.auth, "password", "")
+                )
+                and check_credentials(
+                    credentials.username,
+                    credentials.password,
+                    request,
+                    log_success=False,
+                )
+            ):
+                return False
+        else:
+            if active_uid is not None and basic_principal.user_id != active_uid:
+                return False
+            sess_uid = session_user_id()
+            sess_epoch = session_auth_epoch()
+            if sess_uid is not None and (
+                sess_uid != basic_principal.user_id
+                or (sess_epoch is not None and sess_epoch != basic_principal.auth_epoch)
+            ):
+                return False
     return password_is_confirmed()
 
 

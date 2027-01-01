@@ -126,11 +126,18 @@ def check_login(actual_method):
             return actual_method(*args, **kwargs)
         if settings.auth.type == "basic":
             auth = request.authorization
-            if not (
+            principal = None
+            if auth and auth.username is not None and auth.password is not None:
+                from app.auth.store import authenticate_password
+
+                principal, _ = authenticate_password(
+                    auth.username, auth.password, use_basic_cache=True
+                )
+            if principal is None and not (
                 auth
                 and check_credentials(
-                    request.authorization.username,
-                    request.authorization.password,
+                    auth.username,
+                    auth.password,
                     request,
                 )
             ):
@@ -139,6 +146,8 @@ def check_login(actual_method):
                     401,
                     {"WWW-Authenticate": 'Basic realm="Login Required"'},
                 )
+            if principal is not None and has_app_context():
+                g.principal = principal
         elif settings.auth.type == "form":
             if not is_session_authenticated():
                 return abort(401)

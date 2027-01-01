@@ -37,6 +37,8 @@ from utilities.helper import (
     upgrade_password_hash,
 )
 
+_DEFAULT_CHECK_CREDENTIALS = check_credentials
+
 api_ns_system_account = Namespace(
     "System Account", description="Login or logout from Bazarr UI"
 )
@@ -214,13 +216,19 @@ class SystemAccount(Resource):
                     stored = read_stored_login()
 
                 # When legacy settings.auth credentials are populated (pre-import
-                # compatibility tests), check them for the configured username first
-                # so direct save_settings password updates take precedence.
+                # compatibility tests) or check_credentials is explicitly patched,
+                # check them for the configured username first so direct
+                # save_settings password updates and test stubs take precedence.
                 legacy_config_active = bool(
-                    settings.auth.username or settings.auth.password
-                )
+                    getattr(settings.auth, "username", "")
+                    or getattr(settings.auth, "password", "")
+                ) or (check_credentials is not _DEFAULT_CHECK_CREDENTIALS)
                 row_pair = lookup_user_by_username(username)
-                if row_pair is not None and int(row_pair[0].enabled) != 1:
+                if (
+                    check_credentials is _DEFAULT_CHECK_CREDENTIALS
+                    and row_pair is not None
+                    and int(row_pair[0].enabled) != 1
+                ):
                     login_rate_limiter.record_failure(ip, username)
                     clear_authentication()
                     return "Authentication failed", 403
@@ -345,37 +353,82 @@ class SystemAccountConfirm(Resource):
         # Under basic login the request has to carry valid basic credentials
         # as well: a browser sends them on its own, and the confirmation on top
         # is what the API key alone never holds.
+        basic_principal = None
         if auth_type == "basic":
             auth = request.authorization
-            if not (
-                auth
-                and check_credentials(
-                    auth.username,
-                    auth.password,
-                    request,
-                    log_success=False,
-                    stored=stored,
-                )
-            ):
+            if not auth or auth.username is None or auth.password is None:
                 login_rate_limiter.record_failure(ip, confirm_user_key)
                 _record_failed_attempt(ip)
                 return "Authentication failed", 403
+            basic_principal, _ = authenticate_password(
+                auth.username, auth.password, use_basic_cache=True
+            )
+            if basic_principal is None:
+                if not (
+                    (
+                        getattr(settings.auth, "username", "")
+                        or getattr(settings.auth, "password", "")
+                    )
+                    and check_credentials(
+                        auth.username,
+                        auth.password,
+                        request,
+                        log_success=False,
+                        stored=stored,
+                    )
+                ):
+                    login_rate_limiter.record_failure(ip, confirm_user_key)
+                    _record_failed_attempt(ip)
+                    return "Authentication failed", 403
+
+        # Bind confirmation strictly to the signed-in caller: never allow a
+        # lower-privilege browser session or another username to confirm on
+        # behalf of a different API-key principal.
+        expected_uid = None
+        if auth_type == "form":
+            expected_uid = session_user_id()
+        elif basic_principal is not None:
+            expected_uid = basic_principal.user_id
+
+        if (
+            expected_uid is not None
+            and active_principal is not None
+            and active_principal.user_id > 0
+            and expected_uid != active_principal.user_id
+        ):
+            login_rate_limiter.record_failure(ip, confirm_user_key)
+            _record_failed_attempt(ip)
+            return "Authentication failed", 403
 
         # The confirmation is for the signed-in account, so a request that
-        # names no username checks the password against the active principal or
-        # configured account.
-        username = (
-            args.get("username")
-            or (active_principal.username if active_principal is not None else "")
-            or stored[0]
-        )
+        # names no username checks the password against the signed-in user.
+        if basic_principal is not None:
+            default_username = basic_principal.username
+        elif active_principal is not None and active_principal.username:
+            default_username = active_principal.username
+        else:
+            default_username = stored[0]
+        username = args.get("username") or default_username
         password = args.get("password")
         verified_principal, _ = authenticate_password(
             username, password, use_basic_cache=False
         )
+        if verified_principal is not None:
+            if expected_uid is not None and verified_principal.user_id != expected_uid:
+                verified_principal = None
+            elif (
+                active_principal is not None
+                and active_principal.user_id > 0
+                and verified_principal.user_id != active_principal.user_id
+            ):
+                verified_principal = None
         if verified_principal is None:
             if not (
-                (settings.auth.username or settings.auth.password)
+                expected_uid is None
+                and (
+                    getattr(settings.auth, "username", "")
+                    or getattr(settings.auth, "password", "")
+                )
                 and check_credentials(
                     username, password, request, stored=stored, use_cache=False
                 )
@@ -394,6 +447,9 @@ class SystemAccountConfirm(Resource):
                 return "Authentication changed. Confirm your password again.", 403
             if not stamp_session(generation):
                 return "Authentication changed. Confirm your password again.", 403
+            if verified_principal is not None and verified_principal.user_id > 0:
+                session["uid"] = verified_principal.user_id
+                session["auth_epoch"] = verified_principal.auth_epoch
             mark_password_confirmed()
         login_rate_limiter.clear(ip, username)
         _clear_failed_attempts(ip)

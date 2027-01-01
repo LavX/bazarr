@@ -128,8 +128,20 @@ def password_is_confirmed():
     from .generation import session_generation_is_current
 
     until = session.get(PASSWORD_CONFIRM_KEY)
-    return (
+    if not (
         isinstance(until, (int, float))
         and until > time.time()
         and session_generation_is_current()
-    )
+    ):
+        return False
+    if SESSION_USER_ID_KEY in session:
+        uid = session_user_id()
+        epoch = session_auth_epoch()
+        if uid is None or epoch is None:
+            return False
+        from .store import resolve_user_id
+
+        principal = resolve_user_id(uid, via="session")
+        if principal is None or principal.auth_epoch != epoch:
+            return False
+    return True
