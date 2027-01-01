@@ -19,7 +19,7 @@ from alembic.runtime.migration import MigrationContext
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select
-from webauthn.helpers import encode_cbor
+from webauthn.helpers.encode_cbor import encode_cbor
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BAZARR_DIR = REPO_ROOT / "bazarr"
