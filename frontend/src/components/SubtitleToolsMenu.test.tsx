@@ -840,4 +840,55 @@ describe("SubtitleToolsMenu OCR to text", () => {
       }
     });
   });
+
+  describe("provisional AI subtitle pin action", () => {
+    it("shows Keep AI subtitle only when provisionalAi is true and triggers pin-provisional", async () => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+
+      customRender(
+        <SubtitleToolsMenu
+          selections={[selection("/movies/movie.en.srt")]}
+          mediaId={5}
+          mediaType="movie"
+          provisionalAi
+          onAction={onAction}
+        >
+          <Button>Tools</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Tools" }));
+      const keepItem = await screen.findByRole("menuitem", {
+        name: "Keep AI subtitle",
+        hidden: true,
+      });
+      await user.click(keepItem);
+      expect(onAction).toHaveBeenCalledWith("pin-provisional");
+    });
+
+    it("omits Keep AI subtitle for normal non-provisional sidecars", async () => {
+      const user = userEvent.setup();
+
+      customRender(
+        <SubtitleToolsMenu
+          selections={[selection("/movies/movie.en.srt")]}
+          mediaId={5}
+          mediaType="movie"
+          onAction={vi.fn()}
+        >
+          <Button>Tools</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Tools" }));
+      await screen.findByRole("menuitem", { name: /Delete/i, hidden: true });
+      expect(
+        screen.queryByRole("menuitem", {
+          name: "Keep AI subtitle",
+          hidden: true,
+        }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

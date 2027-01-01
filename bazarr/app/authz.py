@@ -401,6 +401,7 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "subtitles/trash/<int:trash_id>": {"DELETE": _SUB_WRITE},
     "subtitles/trash/<int:trash_id>/restore": {"POST": _SUB_WRITE},
     "subtitles/trash/purge": {"POST": _SUB_WRITE},
+    "subtitles/provisional/pin": {"POST": _SUB_WRITE},
     "subtitles/plugin-actions": {"GET": _LIB_READ},
     "subtitles/plugin-action": {"POST": _SUB_WRITE},
     "subtitles/plugin-action/preview": {"POST": _SUB_WRITE},

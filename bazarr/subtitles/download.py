@@ -49,9 +49,12 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                        forced_minimum_score=None, is_upgrade=False, check_if_still_required=False,
                        previous_subtitles_to_delete=None, job_id=None, fallback_allowed=False,
                        arr_instance_id=None, source=None, auto_translate=True, source_wanted_stamp=None,
-                       source_upgrade=None, source_wanted_deferred=None):
+                       source_upgrade=None, source_wanted_deferred=None, human_only=False):
     if not languages:
         return None
+    if human_only:
+        fallback_allowed = False
+        auto_translate = False
 
     video_version = subtitle_source_version(path) if source is not None else None
     if source is not None and video_version is None:
@@ -171,6 +174,13 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                     candidate_sink = []
                     use_orig_fmt = original_format in (1, "1", "True", True)
                     extra_download_kwargs = {}
+                    guards = []
+                    if human_only:
+                        from subtitles.provisional import (
+                            provisional_human_only_candidate_guard,
+                        )
+
+                        guards.append(provisional_human_only_candidate_guard)
                     if any(profile_anime_prefs.values()):
                         from datetime import timedelta as _timedelta
                         from subtitles.anime_tracks import check_anime_candidate_guard
@@ -197,13 +207,29 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
 
                             return _guard
 
-                        extra_download_kwargs["candidate_guard"] = _make_anime_guard(
-                            profile_anime_prefs,
-                            bool(is_upgrade),
-                            previous_subtitles_to_delete,
-                            bool(getattr(language, "forced", False)),
-                            dur_seconds,
-                            use_orig_fmt,
+                        guards.append(
+                            _make_anime_guard(
+                                profile_anime_prefs,
+                                bool(is_upgrade),
+                                previous_subtitles_to_delete,
+                                bool(getattr(language, "forced", False)),
+                                dur_seconds,
+                                use_orig_fmt,
+                            )
+                        )
+                    if guards:
+                        def _make_combined_guard(guard_list):
+                            def _combined(sub, *, downloaded: bool = True) -> str | None:
+                                for guard_fn in guard_list:
+                                    reason = guard_fn(sub, downloaded=downloaded)
+                                    if reason:
+                                        return reason
+                                return None
+
+                            return _combined
+
+                        extra_download_kwargs["candidate_guard"] = _make_combined_guard(
+                            guards
                         )
                     if providers:
                         try:
@@ -551,6 +577,23 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 if not processed_subtitle:
                                     logging.debug(f"BAZARR unable to process this subtitles: {subtitle}")  # noqa: G004
                                     continue
+                                from subtitles.provisional import (
+                                    clear_provisional_on_human_save,
+                                )
+
+                                clear_provisional_on_human_save(
+                                    media_type="source" if source is not None else media_type,
+                                    source_item_id=source.item_id if source is not None else None,
+                                    video_path=getattr(processed_subtitle, "path", None),
+                                    subtitle_path=getattr(processed_subtitle, "subs_path", None),
+                                    language=getattr(processed_subtitle, "language_code", None),
+                                    provider=getattr(processed_subtitle, "provider", None)
+                                    or getattr(subtitle, "provider_name", None),
+                                    machine_translated=bool(
+                                        getattr(subtitle, "machine_translated", False)
+                                    ),
+                                    arr_instance_id=arr_instance_id,
+                                )
                                 yield processed_subtitle
         else:
             logging.info("BAZARR All providers are throttled")

@@ -411,7 +411,28 @@ const SettingsSubtitlesView: FunctionComponent = () => {
           <Message>
             Upgrade subtitles created by Bazarr+ Translation or Auto Translate
             when a matching provider subtitle becomes available. Off by default,
-            including on existing installs.
+            including on existing installs. For automatic human replacement
+            beyond the standard window, enable provisional AI auto-upgrade per
+            language profile or globally below.
+          </Message>
+          <Check
+            label="Enable Provisional AI Subtitles Globally"
+            settingKey="settings-general-provisional_ai_enabled"
+          ></Check>
+          <Message>
+            Mark automatic AI translations as provisional across all language
+            profiles so Bazarr keeps seeking a qualifying human subtitle. You
+            can also enable this per language profile.
+          </Message>
+          <Number
+            label="Provisional AI Auto-Upgrade Window (Days)"
+            settingKey="settings-general-provisional_ai_max_age_days"
+            min={1}
+            max={365}
+          ></Number>
+          <Message>
+            Maximum number of days to keep checking providers for a qualifying
+            human replacement before retiring provisional status (default 30).
           </Message>
         </CollapseBox>
       </Section>

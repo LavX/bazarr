@@ -10,6 +10,7 @@ import ast
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from types import SimpleNamespace
 
 import sqlalchemy as sa
 
@@ -301,6 +302,130 @@ def source_upgrade_candidates(
             and regular_subtitle_version(row.subtitles_path) is not None
         ):
             candidates.append(row)
+
+    try:
+        from subtitles.provisional import (
+            list_active_provisional_rows,
+            list_pinned_provisional_rows,
+        )
+
+        pinned_rows = list_pinned_provisional_rows("source", session=session)
+        active_rows = list_active_provisional_rows("source", session=session)
+    except Exception:
+        pinned_rows = []
+        active_rows = []
+
+    if pinned_rows:
+        pinned_paths = {
+            str(getattr(r, "subtitle_path"))
+            for r in pinned_rows
+            if getattr(r, "subtitle_path", None)
+        }
+        pinned_keys = {
+            (int(getattr(r, "media_id")), str(getattr(r, "language")))
+            for r in pinned_rows
+        }
+        candidates = [
+            row
+            for row in candidates
+            if row.subtitles_path not in pinned_paths
+            and (row.item_id, row.language) not in pinned_keys
+        ]
+
+    if active_rows and history_ids is None:
+        active_by_key = {
+            (int(getattr(r, "media_id")), str(getattr(r, "language"))): r
+            for r in active_rows
+        }
+        active_paths = {
+            str(getattr(r, "subtitle_path"))
+            for r in active_rows
+            if getattr(r, "subtitle_path", None)
+        }
+        matched_keys = set()
+        wrapped_candidates = []
+        for row in candidates:
+            key = (row.item_id, row.language)
+            if key in active_by_key or row.subtitles_path in active_paths:
+                matched_keys.add(key)
+                wrapped_candidates.append(
+                    SimpleNamespace(
+                        id=row.id,
+                        item_id=row.item_id,
+                        item_title=row.item_title,
+                        video_path=row.video_path,
+                        language=row.language,
+                        score=row.score,
+                        score_out_of=row.score_out_of,
+                        subtitles_path=row.subtitles_path,
+                        upgradedFromId=row.upgradedFromId,
+                        created_at=row.created_at,
+                        subtitles=row.subtitles,
+                        profile_id=row.profile_id,
+                        provisional=True,
+                    )
+                )
+            else:
+                wrapped_candidates.append(row)
+        candidates = wrapped_candidates
+
+        missing_rows = [
+            r
+            for r in active_rows
+            if (int(getattr(r, "media_id")), str(getattr(r, "language")))
+            not in matched_keys
+        ]
+        if item_ids is not None:
+            allowed_ids = set(item_ids)
+            missing_rows = [
+                r for r in missing_rows if int(getattr(r, "media_id")) in allowed_ids
+            ]
+        if missing_rows and repository.Items is not None:
+            missing_ids = sorted({int(getattr(r, "media_id")) for r in missing_rows})
+            items = repository.Items.c
+            prov_query = automatic_items(
+                items.id.label("item_id"),
+                items.title.label("item_title"),
+                items.path.label("video_path"),
+                items.created_at,
+                items.subtitles,
+                include_profile=True,
+            ).where(items.id.in_(missing_ids))
+            if check_arr_path:
+                prov_query = prov_query.where(
+                    ~identity.arr_claims_stored_path(items.path, session)
+                )
+            items_by_id = {r.item_id: r for r in session.execute(prov_query).all()}
+            for prow in missing_rows:
+                item_row = items_by_id.get(int(getattr(prow, "media_id")))
+                if item_row is None:
+                    continue
+                if not _language_still_desired(prow.language, item_row.profile_id):
+                    continue
+                paths = {
+                    entry[1]
+                    for entry in _stored_subtitles(item_row.subtitles)
+                    if entry[1]
+                }
+                sub_path = str(getattr(prow, "subtitle_path", "") or "")
+                if sub_path in paths and regular_subtitle_version(sub_path) is not None:
+                    candidates.append(
+                        SimpleNamespace(
+                            id=None,
+                            item_id=item_row.item_id,
+                            item_title=item_row.item_title,
+                            video_path=item_row.video_path,
+                            language=str(getattr(prow, "language")),
+                            score=None,
+                            score_out_of=None,
+                            subtitles_path=sub_path,
+                            upgradedFromId=None,
+                            created_at=item_row.created_at,
+                            subtitles=item_row.subtitles,
+                            profile_id=item_row.profile_id,
+                            provisional=True,
+                        )
+                    )
     return candidates
 
 
@@ -312,6 +437,7 @@ def get_upgradable_source_subtitles(
         for row in source_upgrade_candidates(
             history_ids=history_id_list, item_ids=item_ids, target=target
         )
+        if row.id is not None
     }
 
 
@@ -356,14 +482,15 @@ def source_upgrade_minimum_score(kind, current_score, score_out_of):
 
 @dataclass(frozen=True)
 class SourceSubtitleUpgrade:
-    history_id: int
-    original_id: int
+    history_id: int | None
+    original_id: int | None
     minimum_score: int
     language: str
     subtitles_path: str
     subtitle_version: tuple
     video_stamp: tuple
     profile: dict
+    provisional: bool = False
 
     def can_publish(self, source, *, target=None):
         if (
@@ -373,6 +500,18 @@ class SourceSubtitleUpgrade:
             or arr_claim_blocks_wanted(source, target=target)
         ):
             return False
+        if self.provisional:
+            candidates = source_upgrade_candidates(
+                item_ids=[source.item_id],
+                target=target,
+                check_arr_path=False,
+            )
+            return any(
+                getattr(row, "provisional", False)
+                and row.subtitles_path == self.subtitles_path
+                and row.language == self.language
+                for row in candidates
+            )
         candidates = source_upgrade_candidates(
             item_ids=[source.item_id],
             history_ids=[self.history_id],

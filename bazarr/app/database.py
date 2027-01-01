@@ -743,6 +743,7 @@ class TableLanguagesProfiles(Base):
     tag = mapped_column(Text)
     combine = mapped_column(Text)
     plugin_options = mapped_column(Text)
+    provisional_ai_upgrade = mapped_column(Boolean, nullable=True, default=False)
 
 
 class TableMovies(Base):
@@ -1135,6 +1136,49 @@ class TableSubtitleScanCache(Base):
     sample_lines_json = mapped_column(Text, nullable=True)
     engine_label = mapped_column(Text, nullable=True)
     scanned_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class TableProvisionalSubtitles(Base):
+    """A provisional AI-translated sidecar awaiting upgrade to a human subtitle.
+
+    ``media_id`` is the LOCAL id of a movie, episode, sports event, or media
+    source item, and ``arr_instance_id`` stores 0 when NULL so the unique index
+    behaves identically on SQLite and PostgreSQL.
+    """
+
+    __tablename__ = "table_provisional_subtitles"
+    __table_args__ = (
+        Index(
+            "ux_provisional_subtitles_item",
+            "media_type",
+            "media_id",
+            "arr_instance_id",
+            "language",
+            unique=True,
+        ),
+        Index(
+            "ix_provisional_subtitles_active",
+            "pinned_at",
+            "expires_at",
+        ),
+        CheckConstraint(
+            "media_type IN ('episode', 'movie', 'sports', 'source')",
+            name="ck_provisional_subtitles_media_type",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_type = mapped_column(Text, nullable=False)
+    media_id = mapped_column(Integer, nullable=False)
+    arr_instance_id = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    language = mapped_column(Text, nullable=False)
+    subtitle_path = mapped_column(Text, nullable=False)
+    source_provider = mapped_column(Text)
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    expires_at = mapped_column(DateTime, nullable=False)
+    pinned_at = mapped_column(DateTime)
 
 
 class TableSettingsLanguages(Base):
@@ -2762,6 +2806,7 @@ def update_profile_id_list():
             TableLanguagesProfiles.tag,
             TableLanguagesProfiles.combine,
             TableLanguagesProfiles.plugin_options,
+            TableLanguagesProfiles.provisional_ai_upgrade,
         )
     ).all():
         plugin_opts, anime_prefs = split_stored_profile_options(x.plugin_options)
@@ -2779,6 +2824,7 @@ def update_profile_id_list():
                 "tag": x.tag,
                 "combine": json.loads(x.combine) if x.combine else None,
                 "plugin_options": plugin_opts,
+                "provisional_ai_upgrade": bool(x.provisional_ai_upgrade),
                 "prefer_ass": anime_prefs["prefer_ass"],
                 "ignore_signs_only_tracks": anime_prefs["ignore_signs_only_tracks"],
                 "avoid_dubtitles": anime_prefs["avoid_dubtitles"],

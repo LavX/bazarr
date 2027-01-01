@@ -108,6 +108,8 @@ declare namespace Settings {
     upgrade_frequency: number;
     upgrade_manual: boolean;
     upgrade_translated: boolean;
+    provisional_ai_enabled?: boolean;
+    provisional_ai_max_age_days?: number;
     local_subtitle_score: number;
     use_embedded_subs: boolean;
     use_jellyfin?: boolean;

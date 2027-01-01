@@ -281,7 +281,14 @@ class Movies(Resource):
                     else None
                 )
 
+        from subtitles.provisional import annotate_provisional_subtitles
+
+        annotate_provisional_subtitles(results, "movie")
         if mixed:
+            annotate_provisional_subtitles(
+                [item for item in results if item.get("origin") == "source"],
+                "source",
+            )
             model = (
                 self.mixed_data_model_with_scores if scores else self.mixed_data_model
             )

@@ -11,6 +11,7 @@ from .embedded_hidden import api_ns_embedded_hidden
 from .inventory import api_ns_subtitles_inventory
 from .plugin_actions import api_ns_plugin_actions
 from .trash import api_ns_subtitle_trash
+from .provisional import api_ns_subtitle_provisional
 
 
 api_ns_list_subtitles = [
@@ -25,4 +26,5 @@ api_ns_list_subtitles = [
     api_ns_subtitles_inventory,
     api_ns_plugin_actions,
     api_ns_subtitle_trash,
+    api_ns_subtitle_provisional,
 ]

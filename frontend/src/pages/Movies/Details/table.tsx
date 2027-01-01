@@ -22,6 +22,7 @@ import {
   useEmbeddedTrackVisibility,
   useMoviesProvider,
   useMovieSubtitleModification,
+  usePinProvisionalSubtitle,
   useSubtitleFileDownload,
   useSubtitleSyncStatus,
   useUiSettings,
@@ -211,6 +212,16 @@ const SubtitleLanguageBadges: FunctionComponent<{
         </Badge>
       )}
       <SyncEngineBadge subtitle={subtitle} />
+      {subtitle.provisional_ai && (
+        <Badge
+          size="xs"
+          variant="light"
+          color="yellow"
+          style={{ whiteSpace: "nowrap" }}
+        >
+          Provisional AI
+        </Badge>
+      )}
     </Group>
   );
 };
@@ -467,6 +478,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
   const { download, remove } = useMovieSubtitleModification();
   const { mutateAsync: downloadManual } = useDownloadMovieSubtitles();
   const { hide } = useEmbeddedTrackVisibility();
+  const pinProvisional = usePinProvisionalSubtitle();
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
 
@@ -665,6 +677,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
       }
       canSync={canSynchronizeSubtitle(item)}
       canCompareSyncOutputs={canCompareSyncOutputs}
+      provisionalAi={Boolean(item.provisional_ai)}
       onAction={async (action) => {
         if (action === "view") {
           void navigate(
@@ -722,6 +735,16 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
               hi,
               path,
             },
+          });
+        } else if (action === "pin-provisional" && path) {
+          pinProvisional.mutate({
+            /* eslint-disable camelcase */
+            media_type: "movie",
+            media_id: movie.id,
+            arr_instance_id: movie.arr_instance_id,
+            /* eslint-enable camelcase */
+            language: buildHistoryLanguageKey(item),
+            path,
           });
         } else if (action === "hide" && isSubtitleTrack(path)) {
           // mutate, not mutateAsync: the hook reports a refusal, and the

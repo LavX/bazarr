@@ -57,6 +57,14 @@ export interface ScoreOverrideForm {
 }
 
 /** What Extract to file answers: the queued job and the file it will write. */
+export interface PinProvisionalSubtitleForm {
+  media_type: "movie" | "episode" | "sports" | "source";
+  media_id: number;
+  arr_instance_id?: number | null;
+  language?: string;
+  path?: string;
+}
+
 export interface EmbeddedExtractResult {
   job_id: number | null;
   path: string;
@@ -638,6 +646,16 @@ class SubtitlesApi extends BaseApi {
 
   async unhideTrack(form: EmbeddedTrackForm) {
     await this.delete("/embedded-hidden", form);
+  }
+
+  async pinProvisionalSubtitle(
+    form: PinProvisionalSubtitleForm,
+  ): Promise<{ pinned: boolean }> {
+    const response = await this.post<{ pinned: boolean }>(
+      "/provisional/pin",
+      form,
+    );
+    return response.data;
   }
 
   async contents(subtitlePath: string) {

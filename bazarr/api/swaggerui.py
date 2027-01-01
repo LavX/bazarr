@@ -53,6 +53,8 @@ subtitles_model = {
     # Embedded tracks only: true when the row was indexed before codecs
     # were stored, so a scan of the disk will fill the codec in.
     "codec_pending": fields.Boolean(default=False),
+    # External sidecars only: true while awaiting automatic human upgrade.
+    "provisional_ai": fields.Boolean(default=False),
 }
 
 subtitles_language_model = {

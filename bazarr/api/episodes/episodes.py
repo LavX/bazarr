@@ -152,36 +152,39 @@ class Episodes(Resource):
         else:
             return "Series or Episode ID not provided", 404
 
+        episode_items = [
+            postprocess(
+                {
+                    "id": x.id,
+                    "arr_instance_id": x.arr_instance_id,
+                    "series_id": x.series_id,
+                    "audio_language": x.audio_language,
+                    "episode": x.episode,
+                    "missing_subtitles": x.missing_subtitles,
+                    "monitored": x.monitored,
+                    "path": x.path,
+                    "season": x.season,
+                    "sonarrEpisodeId": x.sonarrEpisodeId,
+                    "sonarrSeriesId": x.sonarrSeriesId,
+                    "subtitles": x.subtitles,
+                    "title": x.title,
+                    "sceneName": x.sceneName,
+                    "forced_search_pending": x.forced_search_requested_at is not None,
+                    "whisper_fallback": x.whisper_fallback,
+                    "effective_whisper_fallback": resolve_whisper_fallback(
+                        "series",
+                        series_override=x.series_whisper_fallback,
+                        item_override=x.whisper_fallback,
+                    ),
+                }
+            )
+            for x in stmt_query
+        ]
+        from subtitles.provisional import annotate_provisional_subtitles
+
+        annotate_provisional_subtitles(episode_items, "episode")
         return marshal(
-            [
-                postprocess(
-                    {
-                        "id": x.id,
-                        "arr_instance_id": x.arr_instance_id,
-                        "series_id": x.series_id,
-                        "audio_language": x.audio_language,
-                        "episode": x.episode,
-                        "missing_subtitles": x.missing_subtitles,
-                        "monitored": x.monitored,
-                        "path": x.path,
-                        "season": x.season,
-                        "sonarrEpisodeId": x.sonarrEpisodeId,
-                        "sonarrSeriesId": x.sonarrSeriesId,
-                        "subtitles": x.subtitles,
-                        "title": x.title,
-                        "sceneName": x.sceneName,
-                        "forced_search_pending": x.forced_search_requested_at
-                        is not None,
-                        "whisper_fallback": x.whisper_fallback,
-                        "effective_whisper_fallback": resolve_whisper_fallback(
-                            "series",
-                            series_override=x.series_whisper_fallback,
-                            item_override=x.whisper_fallback,
-                        ),
-                    }
-                )
-                for x in stmt_query
-            ],
+            episode_items,
             self.get_response_model,
             envelope="data",
         )

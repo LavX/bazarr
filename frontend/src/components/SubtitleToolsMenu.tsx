@@ -17,6 +17,7 @@ import {
 } from "@mantine/core";
 import {
   faAlignJustify,
+  faCheck,
   faClock,
   faClosedCaptioning,
   faCloudUploadAlt,
@@ -248,7 +249,8 @@ interface Props {
       | "compare-sync"
       | "rebuild"
       | "download"
-      | "hide",
+      | "hide"
+      | "pin-provisional",
   ) => void;
   canCompareSyncOutputs?: boolean;
   /**
@@ -286,6 +288,8 @@ interface Props {
    * go together. Defaults to the one track.
    */
   coveredTracks?: string[];
+  /** True when the selected external subtitle is a provisional AI sidecar. */
+  provisionalAi?: boolean;
 }
 
 const SubtitleToolsMenu: FunctionComponent<Props> = ({
@@ -315,6 +319,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   trackLabel,
   mediaLabel,
   coveredTracks,
+  provisionalAi = false,
 }) => {
   const { mutate } = useSubtitleAction();
   const extract = useEmbeddedTrackExtract();
@@ -835,6 +840,17 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             }}
           >
             Set Score...
+          </Menu.Item>
+        )}
+        {provisionalAi && !isEmbedded && (
+          <Menu.Item
+            disabled={selections.length === 0 || onAction === undefined}
+            leftSection={<FontAwesomeIcon icon={faCheck} />}
+            onClick={() => {
+              onAction?.("pin-provisional");
+            }}
+          >
+            Keep AI subtitle
           </Menu.Item>
         )}
         {renderPluginActionGroups()}
