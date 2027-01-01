@@ -585,6 +585,51 @@ export const ProviderView: FunctionComponent<ProviderViewProps> = ({
     [itemIds, priorities, update],
   );
 
+  const providerLabel = useCallback(
+    (id: string | number) => {
+      const found = sortedItems.find(({ v }) => v.key === String(id));
+      return found ? (found.v.name ?? capitalize(found.v.key)) : String(id);
+    },
+    [sortedItems],
+  );
+
+  const dndAnnouncements = useMemo(
+    () => ({
+      onDragStart({ active }: { active: { id: string | number } }) {
+        const idx = itemIds.indexOf(String(active.id));
+        return `Picked up ${providerLabel(active.id)} at position ${idx + 1} of ${itemIds.length}.`;
+      },
+      onDragOver({
+        active,
+        over,
+      }: {
+        active: { id: string | number };
+        over: { id: string | number } | null;
+      }) {
+        if (!over) return "";
+        const idx = itemIds.indexOf(String(over.id));
+        return `${providerLabel(active.id)} is over position ${idx + 1} of ${itemIds.length}.`;
+      },
+      onDragEnd({
+        active,
+        over,
+      }: {
+        active: { id: string | number };
+        over: { id: string | number } | null;
+      }) {
+        if (!over) {
+          return `${providerLabel(active.id)} was dropped.`;
+        }
+        const idx = itemIds.indexOf(String(over.id));
+        return `Dropped ${providerLabel(active.id)} at position ${idx + 1} of ${itemIds.length}.`;
+      },
+      onDragCancel({ active }: { active: { id: string | number } }) {
+        return `Cancelled moving ${providerLabel(active.id)}.`;
+      },
+    }),
+    [itemIds, providerLabel],
+  );
+
   return (
     <>
       <DndContext
@@ -592,6 +637,7 @@ export const ProviderView: FunctionComponent<ProviderViewProps> = ({
         collisionDetection={closestCenter}
         modifiers={[restrictHorizontalToContainer]}
         autoScroll={{ threshold: { x: 0, y: 0.2 } }}
+        accessibility={{ announcements: dndAnnouncements }}
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={itemIds} strategy={rectSortingStrategy}>

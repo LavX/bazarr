@@ -294,7 +294,7 @@ const MovieDetailView: FunctionComponent = () => {
           <Anchor component={Link} to="/movies" size="sm">
             Movies
           </Anchor>
-          <Text size="sm" c="var(--bz-text-primary)">
+          <Text size="sm" c="var(--bz-text-primary)" aria-current="page">
             {movie?.title ?? "Loading..."}
           </Text>
         </Breadcrumbs>

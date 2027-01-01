@@ -13,6 +13,7 @@ import {
   Text,
   Title,
   Tooltip,
+  UnstyledButton,
 } from "@mantine/core";
 import {
   faBookmark as farBookmark,
@@ -191,23 +192,26 @@ const ItemOverview: FunctionComponent<Props> = (props) => {
                     {item?.title}
                   </Text>
                 </Title>
-                <HoverCard position="bottom" withArrow>
-                  <HoverCard.Target>
-                    <Text
-                      hidden={item?.alternativeTitles.length === 0}
-                      c="white"
-                    >
-                      <FontAwesomeIcon icon={faClone} />
-                    </Text>
-                  </HoverCard.Target>
-                  <HoverCard.Dropdown>
-                    <List>
-                      {item?.alternativeTitles.map((v, idx) => (
-                        <List.Item key={BuildKey(idx, v)}>{v}</List.Item>
-                      ))}
-                    </List>
-                  </HoverCard.Dropdown>
-                </HoverCard>
+                {item && item.alternativeTitles.length > 0 && (
+                  <HoverCard position="bottom" withArrow>
+                    <HoverCard.Target>
+                      <UnstyledButton
+                        type="button"
+                        aria-label="Alternative titles"
+                        c="white"
+                      >
+                        <FontAwesomeIcon icon={faClone} />
+                      </UnstyledButton>
+                    </HoverCard.Target>
+                    <HoverCard.Dropdown>
+                      <List>
+                        {item.alternativeTitles.map((v, idx) => (
+                          <List.Item key={BuildKey(idx, v)}>{v}</List.Item>
+                        ))}
+                      </List>
+                    </HoverCard.Dropdown>
+                  </HoverCard>
+                )}
               </Group>
               <Group gap="xs" maw="100%">
                 {detailBadges}

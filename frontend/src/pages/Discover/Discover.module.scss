@@ -3608,10 +3608,35 @@
   .libraryArrivals {
     display: flex;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
     padding: 3px 3px 10px;
     margin: -3px;
     scrollbar-width: thin;
+    background:
+      linear-gradient(to right, var(--bz-surface-base) 30%, transparent) left
+        center,
+      linear-gradient(to left, var(--bz-surface-base) 30%, transparent) right
+        center,
+      radial-gradient(
+          farthest-side at 0 50%,
+          rgba(0, 0, 0, 0.25),
+          rgba(0, 0, 0, 0)
+        )
+        left center,
+      radial-gradient(
+          farthest-side at 100% 50%,
+          rgba(0, 0, 0, 0.25),
+          rgba(0, 0, 0, 0)
+        )
+        right center;
+    background-repeat: no-repeat;
+    background-size:
+      28px 100%,
+      28px 100%,
+      12px 100%,
+      12px 100%;
+    background-attachment: local, local, scroll, scroll;
     li {
       flex: 0 0 85%;
       scroll-snap-align: start;

@@ -117,30 +117,39 @@ const OverviewPanel: FunctionComponent = () => {
             Top keys (30 days)
           </Title>
           {data && data.top_keys.length > 0 ? (
-            <Table>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Key</Table.Th>
-                  <Table.Th>Prefix</Table.Th>
-                  <Table.Th style={{ textAlign: "right" }}>Requests</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {data.top_keys.map((k) => (
-                  <Table.Tr key={k.key_id}>
-                    <Table.Td>{k.name}</Table.Td>
-                    <Table.Td>
-                      <Text size="xs" c="dimmed" ff="monospace">
-                        {k.prefix}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td style={{ textAlign: "right" }}>
-                      {k.total}
-                    </Table.Td>
+            <Table.ScrollContainer
+              minWidth={420}
+              role="region"
+              aria-label="Top keys (30 days)"
+              tabIndex={0}
+            >
+              <Table>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th scope="col">Key</Table.Th>
+                    <Table.Th scope="col">Prefix</Table.Th>
+                    <Table.Th scope="col" style={{ textAlign: "right" }}>
+                      Requests
+                    </Table.Th>
                   </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.top_keys.map((k) => (
+                    <Table.Tr key={k.key_id}>
+                      <Table.Td>{k.name}</Table.Td>
+                      <Table.Td>
+                        <Text size="xs" c="dimmed" ff="monospace">
+                          {k.prefix}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td style={{ textAlign: "right" }}>
+                        {k.total}
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
           ) : (
             <Group justify="center" py="md">
               <Text c="dimmed" size="sm">

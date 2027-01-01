@@ -1,5 +1,5 @@
 import { FunctionComponent, useState } from "react";
-import { Badge, Button, CopyButton, Tooltip } from "@mantine/core";
+import { Badge, Button, Tooltip } from "@mantine/core";
 import {
   faChevronRight,
   faCopy,
@@ -15,6 +15,7 @@ import {
   getActionLabel,
   getJobStateMeta,
 } from "@/components/hub/utils";
+import { useCopyText } from "@/utilities/clipboard";
 import styles from "@/components/hub/hub.module.scss";
 
 interface ActivityRowProps {
@@ -53,6 +54,7 @@ export const ActivityRow: FunctionComponent<ActivityRowProps> = ({
   explain,
 }) => {
   const [open, setOpen] = useState(false);
+  const { copied, statusMessage, copy } = useCopyText();
   const meta = getJobStateMeta(job.state);
   const isFailed = job.state === "failed";
   const isRunning = job.state === "running" || job.state === "pending";
@@ -203,22 +205,33 @@ export const ActivityRow: FunctionComponent<ActivityRowProps> = ({
             )
           )}
           {(job.message || job.error) && (
-            <CopyButton value={job.error ?? job.message ?? ""}>
-              {({ copy, copied }) => (
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    copy();
-                  }}
-                  leftSection={<FontAwesomeIcon icon={faCopy} />}
-                  style={{ alignSelf: "flex-start" }}
-                >
-                  {copied ? "Copied" : "Copy details"}
-                </Button>
-              )}
-            </CopyButton>
+            <>
+              <Button
+                size="xs"
+                variant="subtle"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void copy(job.error ?? job.message ?? "");
+                }}
+                leftSection={<FontAwesomeIcon icon={faCopy} />}
+                style={{ alignSelf: "flex-start" }}
+              >
+                {copied ? "Copied" : "Copy details"}
+              </Button>
+              <span
+                role="status"
+                aria-live="polite"
+                style={{
+                  position: "absolute",
+                  width: 1,
+                  height: 1,
+                  overflow: "hidden",
+                  clipPath: "inset(50%)",
+                }}
+              >
+                {statusMessage}
+              </span>
+            </>
           )}
         </div>
       )}

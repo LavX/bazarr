@@ -16,6 +16,7 @@ const DefaultModalProps: MantineModalsProviderProps["modalProps"] = {
       background: "var(--bz-surface-overlay)",
       border: "1px solid var(--bz-border-card)",
       borderRadius: "var(--bz-radius-lg)",
+      overscrollBehavior: "contain",
     },
     header: {
       // Mantine keeps the modal header sticky at top: 0 inside the scrolling
@@ -26,6 +27,7 @@ const DefaultModalProps: MantineModalsProviderProps["modalProps"] = {
     },
     body: {
       background: "transparent",
+      overscrollBehavior: "contain",
     },
     overlay: {
       background: "rgba(0, 0, 0, 0.6)",

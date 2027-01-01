@@ -256,7 +256,7 @@ function SearchReplace({
         : "";
 
   return (
-    <div style={styles.container}>
+    <div role="dialog" aria-label="Search and Replace" style={styles.container}>
       {/* Search row */}
       <div style={styles.row}>
         <input
@@ -271,7 +271,7 @@ function SearchReplace({
           style={styles.input}
           spellCheck={false}
         />
-        <span style={styles.counter} aria-live="polite">
+        <span role="status" aria-live="polite" style={styles.counter}>
           {counterText}
         </span>
         <button

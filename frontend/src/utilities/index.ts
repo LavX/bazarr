@@ -1,15 +1,5 @@
-import { Dispatch } from "react";
 import { difference, differenceWith } from "lodash";
 import { isEpisode, isMovie, isSeries } from "./validate";
-
-export function toggleState(
-  dispatch: Dispatch<boolean>,
-  wait: number,
-  start = false,
-) {
-  dispatch(!start);
-  setTimeout(() => dispatch(start), wait);
-}
 
 export function GetItemId<T extends object>(item: T): number | undefined {
   // Prefer the canonical local id (#156); fall back to the upstream id for any

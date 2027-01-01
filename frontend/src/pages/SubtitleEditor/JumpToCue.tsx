@@ -91,7 +91,7 @@ export default function JumpToCue({
   const isValid = !value.trim() || (!isNaN(num) && num >= 1 && num <= cueCount);
 
   return (
-    <div style={containerStyle}>
+    <div role="dialog" aria-label="Jump to cue" style={containerStyle}>
       <label htmlFor="jump-to-cue-input" style={labelStyle}>
         Go to cue #
       </label>
@@ -104,6 +104,7 @@ export default function JumpToCue({
         min={1}
         max={cueCount}
         value={value}
+        aria-invalid={!isValid || undefined}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
         style={{
@@ -114,7 +115,27 @@ export default function JumpToCue({
         }}
         placeholder={`1\u2013${cueCount}`}
       />
-      <span style={hintStyle}>Enter to jump</span>
+      <span role="status" aria-live="polite" style={hintStyle}>
+        {isValid ? "Enter to jump" : `Enter 1\u2013${cueCount}`}
+      </span>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close jump to cue"
+        title="Close (Escape)"
+        style={{
+          background: "transparent",
+          border: "1px solid var(--bz-border-interactive)",
+          color: "var(--bz-text-secondary)",
+          borderRadius: 4,
+          padding: "2px 6px",
+          cursor: "pointer",
+          fontSize: 12,
+          lineHeight: 1,
+        }}
+      >
+        &times;
+      </button>
     </div>
   );
 }

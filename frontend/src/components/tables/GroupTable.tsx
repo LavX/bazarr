@@ -1,5 +1,5 @@
 import React, { Fragment } from "react";
-import { Box, Table, Text } from "@mantine/core";
+import { Box, Table, UnstyledButton } from "@mantine/core";
 import { faChevronCircleRight } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -42,7 +42,18 @@ function renderRow<T extends object>(row: Row<T>) {
           style={{ cursor: "pointer" }}
         >
           <Table.Td key={cell.id} colSpan={row.getVisibleCells().length}>
-            <Text p={2} onClick={() => row.toggleExpanded()}>
+            <UnstyledButton
+              type="button"
+              p={2}
+              aria-expanded={row.getIsExpanded()}
+              onClick={() => row.toggleExpanded()}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                width: "100%",
+                textAlign: "left",
+              }}
+            >
               {flexRender(cell.column.columnDef.cell, cell.getContext())}
               <Box component="span" mx={12}>
                 <FontAwesomeIcon
@@ -50,7 +61,7 @@ function renderRow<T extends object>(row: Row<T>) {
                   rotation={rotation}
                 ></FontAwesomeIcon>
               </Box>
-            </Text>
+            </UnstyledButton>
           </Table.Td>
         </Table.Tr>
       );
@@ -80,7 +91,7 @@ function renderHeaders<T extends object>(
     }
 
     return (
-      <Table.Th key={header.id} colSpan={header.colSpan}>
+      <Table.Th scope="col" key={header.id} colSpan={header.colSpan}>
         {flexRender(header.column.columnDef.header, header.getContext())}
       </Table.Th>
     );

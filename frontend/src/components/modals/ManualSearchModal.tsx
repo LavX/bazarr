@@ -27,6 +27,7 @@ import {
   Group,
   Stack,
   Text,
+  UnstyledButton,
 } from "@mantine/core";
 import {
   faCaretDown,
@@ -125,17 +126,30 @@ const ReleaseInfoCell = React.memo(
       return <Text c="var(--bz-text-tertiary)">Cannot get release info</Text>;
     }
 
-    return (
-      <Stack gap={0} onClick={() => setOpen((o) => !o)}>
+    if (releaseInfo.length === 1) {
+      return (
         <Text className="table-primary" span>
           {releaseInfo[0]}
-          {releaseInfo.length > 1 && (
+        </Text>
+      );
+    }
+
+    return (
+      <Stack gap={0}>
+        <UnstyledButton
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          style={{ textAlign: "left" }}
+        >
+          <Text className="table-primary" span>
+            {releaseInfo[0]}{" "}
             <FontAwesomeIcon
               icon={faCaretDown}
               rotation={open ? 180 : undefined}
-            ></FontAwesomeIcon>
-          )}
-        </Text>
+            />
+          </Text>
+        </UnstyledButton>
         <Collapse expanded={open}>
           <>{items}</>
         </Collapse>

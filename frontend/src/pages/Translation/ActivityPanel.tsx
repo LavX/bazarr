@@ -345,9 +345,12 @@ const ActiveJobCard: FunctionComponent<{
 
   useEffect(() => {
     if (isSelected) {
+      const reduceMotion = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
       cardRef.current?.scrollIntoView?.({
         block: "nearest",
-        behavior: "smooth",
+        behavior: reduceMotion ? "auto" : "smooth",
       });
     }
   }, [isSelected]);
@@ -608,9 +611,12 @@ const JobRow: FunctionComponent<{
   useEffect(() => {
     if (isSelected) {
       setOpen(true);
+      const reduceMotion = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
       rowRef.current?.scrollIntoView?.({
         block: "nearest",
-        behavior: "smooth",
+        behavior: reduceMotion ? "auto" : "smooth",
       });
     }
   }, [isSelected]);

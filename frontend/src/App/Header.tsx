@@ -46,7 +46,9 @@ const AppHeader: FunctionComponent = () => {
   const [scrolled, setScrolled] = useState(
     () => typeof window !== "undefined" && window.scrollY > SCROLLED_PAST,
   );
-  useWindowEvent("scroll", () => setScrolled(window.scrollY > SCROLLED_PAST));
+  useWindowEvent("scroll", () => setScrolled(window.scrollY > SCROLLED_PAST), {
+    passive: true,
+  });
   const { pathname } = useLocation();
   const parts = pathname.split("/");
   const routes = useRouteItems();

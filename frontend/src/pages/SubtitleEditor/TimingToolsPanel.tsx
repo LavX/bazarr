@@ -1064,6 +1064,9 @@ function AutoSyncTab({
       {syncing && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div
+            role="progressbar"
+            aria-label="Synchronization progress"
+            aria-valuetext={progressMsg || "Syncing"}
             style={{
               height: 6,
               borderRadius: 3,
@@ -1072,6 +1075,7 @@ function AutoSyncTab({
             }}
           >
             <div
+              className="bz-sync-progress-bar"
               style={{
                 height: "100%",
                 borderRadius: 3,
@@ -1081,10 +1085,14 @@ function AutoSyncTab({
               }}
             />
           </div>
-          <div style={{ fontSize: 11, color: "var(--bz-text-secondary)" }}>
+          <div
+            role="status"
+            aria-live="polite"
+            style={{ fontSize: 11, color: "var(--bz-text-secondary)" }}
+          >
             {progressMsg}
           </div>
-          <style>{`@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }`}</style>
+          <style>{`@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } } @media (prefers-reduced-motion: reduce) { .bz-sync-progress-bar { animation: none !important; } }`}</style>
         </div>
       )}
 

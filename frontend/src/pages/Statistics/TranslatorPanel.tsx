@@ -235,50 +235,57 @@ const RuntimeTranslatorPanel: FunctionComponent = () => {
             No translation jobs recorded in this period.
           </Text>
         ) : (
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Backend</Table.Th>
-                <Table.Th>Model</Table.Th>
-                <Table.Th>Jobs</Table.Th>
-                <Table.Th>Batches</Table.Th>
-                <Table.Th>Tokens</Table.Th>
-                <Table.Th>Cost</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {by_model.map((row) => (
-                <Table.Tr key={`${row.backend_type}:${row.model}`}>
-                  <Table.Td>
-                    <Text size="sm">
-                      {formatBackendLabel(row.backend_type)}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm">{row.model}</Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.jobs.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.batches.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.tokens.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm">{money(row.cost)}</Text>
-                  </Table.Td>
+          <Table.ScrollContainer
+            minWidth={560}
+            role="region"
+            aria-label="Usage by model"
+            tabIndex={0}
+          >
+            <Table>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th scope="col">Backend</Table.Th>
+                  <Table.Th scope="col">Model</Table.Th>
+                  <Table.Th scope="col">Jobs</Table.Th>
+                  <Table.Th scope="col">Batches</Table.Th>
+                  <Table.Th scope="col">Tokens</Table.Th>
+                  <Table.Th scope="col">Cost</Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {by_model.map((row) => (
+                  <Table.Tr key={`${row.backend_type}:${row.model}`}>
+                    <Table.Td>
+                      <Text size="sm">
+                        {formatBackendLabel(row.backend_type)}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{row.model}</Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.jobs.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.batches.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.tokens.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{money(row.cost)}</Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         )}
       </PanelCard>
 
@@ -287,48 +294,55 @@ const RuntimeTranslatorPanel: FunctionComponent = () => {
           title="Language pairs"
           caveat="Translation volume grouped by source and target language."
         >
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Language pair</Table.Th>
-                <Table.Th>Jobs</Table.Th>
-                <Table.Th>Completed</Table.Th>
-                <Table.Th>Tokens</Table.Th>
-                <Table.Th>Cost</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {by_language_pair.map((row) => (
-                <Table.Tr
-                  key={`${row.source_language ?? "unknown"}:${row.target_language}`}
-                >
-                  <Table.Td>
-                    <Text size="sm">
-                      {`${formatLanguageName(row.source_language)} to ${formatLanguageName(row.target_language)}`}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.jobs.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.completed.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {row.tokens.toLocaleString()}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm">{money(row.cost)}</Text>
-                  </Table.Td>
+          <Table.ScrollContainer
+            minWidth={520}
+            role="region"
+            aria-label="Language pairs"
+            tabIndex={0}
+          >
+            <Table>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th scope="col">Language pair</Table.Th>
+                  <Table.Th scope="col">Jobs</Table.Th>
+                  <Table.Th scope="col">Completed</Table.Th>
+                  <Table.Th scope="col">Tokens</Table.Th>
+                  <Table.Th scope="col">Cost</Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {by_language_pair.map((row) => (
+                  <Table.Tr
+                    key={`${row.source_language ?? "unknown"}:${row.target_language}`}
+                  >
+                    <Table.Td>
+                      <Text size="sm">
+                        {`${formatLanguageName(row.source_language)} to ${formatLanguageName(row.target_language)}`}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.jobs.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.completed.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {row.tokens.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{money(row.cost)}</Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         </PanelCard>
       )}
     </Stack>

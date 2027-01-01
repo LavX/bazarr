@@ -14,6 +14,7 @@ import {
   Text,
   Title,
   Tooltip,
+  UnstyledButton,
 } from "@mantine/core";
 import {
   faArrowUpRightFromSquare,
@@ -253,17 +254,32 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                       <Stack key={status} mt="md">
                         <Group justify="space-between" wrap="nowrap">
                           <Group gap="xs">
-                            <FontAwesomeIcon
-                              icon={
-                                collapsedSections[status]
-                                  ? faChevronDown
-                                  : faChevronUp
-                              }
-                              size="sm"
-                              style={{ opacity: 0.5, cursor: "pointer" }}
-                              onClick={() => toggleSection(status)}
-                            />
-                            <Title order={3}>{startCase(status)}</Title>
+                            <Title order={3}>
+                              <UnstyledButton
+                                type="button"
+                                aria-expanded={!collapsedSections[status]}
+                                aria-label={`${collapsedSections[status] ? "Expand" : "Collapse"} ${startCase(status)} jobs`}
+                                onClick={() => toggleSection(status)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  font: "inherit",
+                                  color: "inherit",
+                                }}
+                              >
+                                <FontAwesomeIcon
+                                  icon={
+                                    collapsedSections[status]
+                                      ? faChevronDown
+                                      : faChevronUp
+                                  }
+                                  size="sm"
+                                  style={{ opacity: 0.5 }}
+                                />
+                                <span>{startCase(status)}</span>
+                              </UnstyledButton>
+                            </Title>
                             {status !== "running" && (
                               <Menu
                                 position="bottom-end"
@@ -281,6 +297,7 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                     variant="subtle"
                                     color="gray"
                                     size="sm"
+                                    aria-label={`${startCase(status)} queue actions`}
                                   >
                                     <FontAwesomeIcon icon={faEllipsis} />
                                   </ActionIcon>
@@ -358,68 +375,87 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                           label={`${job.progress_value}/${job.progress_max}`}
                                           position="right"
                                         >
-                                          <RingProgress
-                                            size={
-                                              status === "running" ? 76 : 58
+                                          <div
+                                            role="progressbar"
+                                            aria-label={`${job?.job_name ?? "Job"} progress`}
+                                            aria-valuemin={0}
+                                            aria-valuemax={100}
+                                            aria-valuenow={
+                                              status === "completed" &&
+                                              job.progress_max == 0 &&
+                                              job.progress_value == 0
+                                                ? 100
+                                                : Math.round(
+                                                    progressPercent(
+                                                      job.progress_value,
+                                                      job.progress_max,
+                                                    ),
+                                                  )
                                             }
-                                            thickness={
-                                              status === "running" ? 6 : 4
-                                            }
-                                            sections={[
-                                              {
-                                                value:
-                                                  status === "completed" &&
+                                          >
+                                            <RingProgress
+                                              size={
+                                                status === "running" ? 76 : 58
+                                              }
+                                              thickness={
+                                                status === "running" ? 6 : 4
+                                              }
+                                              sections={[
+                                                {
+                                                  value:
+                                                    status === "completed" &&
+                                                    job.progress_max == 0 &&
+                                                    job.progress_value == 0
+                                                      ? 100
+                                                      : progressPercent(
+                                                          job.progress_value,
+                                                          job.progress_max,
+                                                        ),
+                                                  color:
+                                                    status === "completed"
+                                                      ? "green"
+                                                      : status === "failed"
+                                                        ? "red"
+                                                        : "brand",
+                                                },
+                                              ]}
+                                              label={
+                                                <Text
+                                                  ta="center"
+                                                  size={
+                                                    status === "running"
+                                                      ? "sm"
+                                                      : "xs"
+                                                  }
+                                                  fw={700}
+                                                  c={
+                                                    status === "completed"
+                                                      ? "green"
+                                                      : status === "failed"
+                                                        ? "red"
+                                                        : undefined
+                                                  }
+                                                >
+                                                  {status === "completed" &&
                                                   job.progress_max == 0 &&
                                                   job.progress_value == 0
                                                     ? 100
-                                                    : progressPercent(
-                                                        job.progress_value,
-                                                        job.progress_max,
-                                                      ),
-                                                color:
-                                                  status === "completed"
-                                                    ? "green"
-                                                    : status === "failed"
-                                                      ? "red"
-                                                      : "brand",
-                                              },
-                                            ]}
-                                            label={
-                                              <Text
-                                                ta="center"
-                                                size={
-                                                  status === "running"
-                                                    ? "sm"
-                                                    : "xs"
-                                                }
-                                                fw={700}
-                                                c={
-                                                  status === "completed"
-                                                    ? "green"
-                                                    : status === "failed"
-                                                      ? "red"
-                                                      : undefined
-                                                }
-                                              >
-                                                {status === "completed" &&
-                                                job.progress_max == 0 &&
-                                                job.progress_value == 0
-                                                  ? 100
-                                                  : Math.round(
-                                                      progressPercent(
-                                                        job.progress_value,
-                                                        job.progress_max,
-                                                      ),
-                                                    )}
-                                                %
-                                              </Text>
-                                            }
-                                            className={
-                                              status === "running"
-                                                ? classes.pulse
-                                                : undefined
-                                            }
-                                          />
+                                                    : Math.round(
+                                                        progressPercent(
+                                                          job.progress_value,
+                                                          job.progress_max,
+                                                        ),
+                                                      )}
+                                                  %
+                                                </Text>
+                                              }
+                                              className={
+                                                status === "running"
+                                                  ? classes.pulse
+                                                  : undefined
+                                              }
+                                            />
+                                          </div>
                                         </Tooltip>
                                       )}
                                       <Stack
@@ -467,6 +503,7 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                                     variant="subtle"
                                                     color="red"
                                                     size="sm"
+                                                    aria-label={`Stop ${job?.job_name ?? "job"}`}
                                                     onClick={() =>
                                                       job?.job_id &&
                                                       debouncedActionOnJobs({
@@ -504,6 +541,7 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                                     variant="subtle"
                                                     color="gray"
                                                     size="sm"
+                                                    aria-label={`Actions for ${job?.job_name ?? "job"}`}
                                                   >
                                                     <FontAwesomeIcon
                                                       icon={faEllipsis}

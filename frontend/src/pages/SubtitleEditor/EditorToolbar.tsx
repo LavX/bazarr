@@ -1,4 +1,12 @@
-import { Fragment, useMemo } from "react";
+import {
+  type FocusEvent,
+  Fragment,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { ActionIcon, Badge, Group, Menu, Tooltip } from "@mantine/core";
 import {
   faBook,
@@ -123,11 +131,97 @@ export default function EditorToolbar({
     return groupPluginActions(matching);
   }, [format, mediaType, pluginActions]);
 
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+
+  const getToolbarButtons = useCallback((): HTMLButtonElement[] => {
+    const root = toolbarRef.current;
+    if (!root) return [];
+    return Array.from(
+      root.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+    ).filter((btn) => btn.closest('[role="menu"]') === null);
+  }, []);
+
+  const syncRovingTabIndex = useCallback(
+    (activeButton?: HTMLButtonElement | null) => {
+      const buttons = getToolbarButtons();
+      if (buttons.length === 0) return;
+      const target =
+        (activeButton && buttons.includes(activeButton)
+          ? activeButton
+          : buttons.find((btn) => btn.tabIndex === 0)) ?? buttons[0];
+      for (const btn of buttons) {
+        btn.tabIndex = btn === target ? 0 : -1;
+      }
+    },
+    [getToolbarButtons],
+  );
+
+  useEffect(() => {
+    syncRovingTabIndex();
+  }, [
+    syncRovingTabIndex,
+    canUndo,
+    canRedo,
+    canSaveAs,
+    saveDisabled,
+    translating,
+    canTranslate,
+    previewGroups.length,
+    bookmarkCount,
+  ]);
+
+  const handleToolbarFocusCapture = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      if (target instanceof HTMLButtonElement) {
+        syncRovingTabIndex(target);
+      }
+    },
+    [syncRovingTabIndex],
+  );
+
+  const handleToolbarKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (
+        event.key !== "ArrowRight" &&
+        event.key !== "ArrowLeft" &&
+        event.key !== "Home" &&
+        event.key !== "End"
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (!(target instanceof HTMLButtonElement)) return;
+      const buttons = getToolbarButtons();
+      const idx = buttons.indexOf(target);
+      if (idx === -1) return;
+
+      event.preventDefault();
+      let nextIndex = idx;
+      if (event.key === "ArrowRight") {
+        nextIndex = (idx + 1) % buttons.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIndex = (idx - 1 + buttons.length) % buttons.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = buttons.length - 1;
+      }
+      const nextButton = buttons[nextIndex];
+      syncRovingTabIndex(nextButton);
+      nextButton.focus();
+    },
+    [getToolbarButtons, syncRovingTabIndex],
+  );
+
   return (
     <Group
+      ref={toolbarRef}
       role="toolbar"
       aria-label="Editor toolbar"
       aria-orientation="horizontal"
+      onFocusCapture={handleToolbarFocusCapture}
+      onKeyDown={handleToolbarKeyDown}
       gap="xs"
       wrap="nowrap"
       justify="space-between"

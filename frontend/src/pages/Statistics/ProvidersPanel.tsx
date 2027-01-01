@@ -92,36 +92,43 @@ const ProvidersPanel: FunctionComponent<Props> = ({ filters }) => {
               Nothing scored in this period.
             </Text>
           ) : (
-            <Table>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Provider</Table.Th>
-                  <Table.Th>Downloads</Table.Th>
-                  <Table.Th>Mean quality</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {leaderboard.map((row) => (
-                  <Table.Tr key={row.provider}>
-                    <Table.Td>
-                      <Text size="sm">{row.provider}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" c="dimmed">
-                        {row.count}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">
-                        {row.avgScorePct === null
-                          ? "-"
-                          : `${row.avgScorePct.toFixed(1)}%`}
-                      </Text>
-                    </Table.Td>
+            <Table.ScrollContainer
+              minWidth={420}
+              role="region"
+              aria-label="Match quality by provider"
+              tabIndex={0}
+            >
+              <Table>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th scope="col">Provider</Table.Th>
+                    <Table.Th scope="col">Downloads</Table.Th>
+                    <Table.Th scope="col">Mean quality</Table.Th>
                   </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
+                </Table.Thead>
+                <Table.Tbody>
+                  {leaderboard.map((row) => (
+                    <Table.Tr key={row.provider}>
+                      <Table.Td>
+                        <Text size="sm">{row.provider}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" c="dimmed">
+                          {row.count}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">
+                          {row.avgScorePct === null
+                            ? "-"
+                            : `${row.avgScorePct.toFixed(1)}%`}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
           )}
         </PanelCard>
 
@@ -154,6 +161,7 @@ const ProvidersPanel: FunctionComponent<Props> = ({ filters }) => {
                     mt={4}
                     value={Math.min(100, row.ratePct)}
                     color={rateColor(row.ratePct)}
+                    aria-label={`${row.provider} blacklist rate: ${row.ratePct.toFixed(1)}%`}
                   />
                 </div>
               ))}

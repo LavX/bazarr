@@ -291,6 +291,7 @@ const SeriesView: FunctionComponent = () => {
                       ? 0
                       : (1.0 - episodeMissingCount / episodeFileCount) * 100.0
                   }
+                  aria-label={`${title}: ${label} episodes have subtitles`}
                   color={episodeMissingCount === 0 ? "brand" : "yellow"}
                   style={{ borderRadius: "var(--bz-radius-xl)" }}
                 >

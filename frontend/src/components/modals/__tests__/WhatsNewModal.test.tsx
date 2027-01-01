@@ -255,4 +255,59 @@ describe("WhatsNewView wizard", () => {
       pauseSpy.mockRestore();
     }
   });
+
+  it("dismisses the video theater on backdrop click even when HTMLDialogElement.prototype.closedBy exists", async () => {
+    const user = userEvent.setup();
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+
+    const hadClosedBy = Object.prototype.hasOwnProperty.call(
+      HTMLDialogElement.prototype,
+      "closedBy",
+    );
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLDialogElement.prototype,
+      "closedBy",
+    );
+    Object.defineProperty(HTMLDialogElement.prototype, "closedBy", {
+      configurable: true,
+      get: () => "any",
+    });
+
+    try {
+      customRender(<WhatsNewView version="2.8.0" slides={VIDEO_SLIDES} />);
+
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
+      const theater = screen.getByTestId("whats-new-video-theater");
+      expect(theater).toBeInTheDocument();
+
+      await user.click(theater);
+
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("whats-new-video-theater"),
+        ).not.toBeInTheDocument(),
+      );
+    } finally {
+      if (hadClosedBy && originalDescriptor) {
+        Object.defineProperty(
+          HTMLDialogElement.prototype,
+          "closedBy",
+          originalDescriptor,
+        );
+      } else {
+        delete (
+          HTMLDialogElement.prototype as unknown as Record<string, unknown>
+        ).closedBy;
+      }
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
 });

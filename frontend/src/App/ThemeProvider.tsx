@@ -26,6 +26,7 @@ import paginationClasses from "@/assets/pagination.module.scss";
 import progressClasses from "@/assets/progress.module.scss";
 
 const themeProvider = createTheme({
+  respectReducedMotion: true,
   fontFamily:
     "'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
   colors: {

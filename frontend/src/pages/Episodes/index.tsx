@@ -271,7 +271,7 @@ const SeriesEpisodesView: FunctionComponent = () => {
           <Anchor component={Link} to="/series" size="sm">
             Series
           </Anchor>
-          <Text size="sm" c="var(--bz-text-primary)">
+          <Text size="sm" c="var(--bz-text-primary)" aria-current="page">
             {series?.title ?? "Loading..."}
           </Text>
         </Breadcrumbs>

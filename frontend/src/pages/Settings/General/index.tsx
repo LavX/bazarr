@@ -7,7 +7,6 @@ import {
   PasswordInput,
   Text as MantineText,
 } from "@mantine/core";
-import { useClipboard } from "@mantine/hooks";
 import {
   faCheck,
   faClipboard,
@@ -32,7 +31,8 @@ import {
 import { useFormActions } from "@/pages/Settings/utilities/FormValues";
 import { useBaseInput } from "@/pages/Settings/utilities/hooks";
 import { useSettings } from "@/pages/Settings/utilities/SettingsProvider";
-import { Environment, toggleState } from "@/utilities";
+import { Environment } from "@/utilities";
+import { useCopyText } from "@/utilities/clipboard";
 import ExternalWebhookSelector from "./ExternalWebhookSelector";
 import LogFiles from "./LogFiles";
 import {
@@ -172,9 +172,11 @@ export function MetadataLanguage() {
 
 const SettingsGeneralView: FunctionComponent = () => {
   const { data: status } = useSystemStatus();
-  const [copied, setCopy] = useState(false);
-
-  const clipboard = useClipboard();
+  const {
+    copied,
+    statusMessage: copyStatusMessage,
+    copy: copyApiKey,
+  } = useCopyText(1500);
 
   return (
     <Layout name="General">
@@ -298,31 +300,22 @@ const SettingsGeneralView: FunctionComponent = () => {
         </CollapseBox>
         <Text
           label="API Key"
-          // User can copy through the clipboard button
-          disabled={window.isSecureContext}
-          // Enable user to at least copy when not in secure context
-          readOnly={!window.isSecureContext}
+          readOnly
           rightSectionWidth={95}
           rightSectionProps={{ style: { justifyContent: "flex-end" } }}
           rightSection={
             <MantineGroup gap="xs" mx="xs" justify="right">
-              {
-                // Clipboard API is only available in secure contexts See: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API#interfaces
-                window.isSecureContext && (
-                  <Action
-                    label="Copy API Key"
-                    settingKey={settingApiKey}
-                    c={copied ? "green" : undefined}
-                    icon={copied ? faCheck : faClipboard}
-                    onClick={(update, value) => {
-                      if (value) {
-                        clipboard.copy(value);
-                        toggleState(setCopy, 1500);
-                      }
-                    }}
-                  />
-                )
-              }
+              <Action
+                label={copied ? "Copied API Key" : "Copy API Key"}
+                settingKey={settingApiKey}
+                c={copied ? "green" : undefined}
+                icon={copied ? faCheck : faClipboard}
+                onClick={(_update, value) => {
+                  if (value) {
+                    void copyApiKey(String(value));
+                  }
+                }}
+              />
               <Action
                 label="Regenerate"
                 settingKey={settingApiKey}
@@ -332,6 +325,19 @@ const SettingsGeneralView: FunctionComponent = () => {
                   update(generateApiKey());
                 }}
               ></Action>
+              <span
+                role="status"
+                aria-live="polite"
+                style={{
+                  position: "absolute",
+                  width: 1,
+                  height: 1,
+                  overflow: "hidden",
+                  clipPath: "inset(50%)",
+                }}
+              >
+                {copyStatusMessage}
+              </span>
             </MantineGroup>
           }
           settingKey={settingApiKey}

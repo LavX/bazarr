@@ -10,10 +10,8 @@ import {
   Box,
   Button,
   Center,
-  FocusTrap,
   Group,
   Image,
-  Portal,
   Stack,
   Text,
   Title,
@@ -49,6 +47,7 @@ export const WhatsNewView: FunctionComponent<WhatsNewViewProps> = ({
 }) => {
   const [index, setIndex] = useState(0);
   const [theaterOpen, setTheaterOpen] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewButtonRef = useRef<HTMLButtonElement | null>(null);
   const backdropPointerDownRef = useRef(false);
@@ -60,12 +59,34 @@ export const WhatsNewView: FunctionComponent<WhatsNewViewProps> = ({
     if (video && typeof video.pause === "function") {
       video.pause();
     }
+    const dialog = dialogRef.current;
+    if (dialog) {
+      if (typeof dialog.close === "function" && dialog.open) {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+      }
+    }
     backdropPointerDownRef.current = false;
     setTheaterOpen(false);
     if (restoreFocus) {
       window.setTimeout(() => previewButtonRef.current?.focus(), 0);
     }
   }, []);
+
+  useEffect(() => {
+    if (!theaterOpen) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    videoRef.current?.focus();
+  }, [theaterOpen]);
 
   const attachVideoRef = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node;
@@ -236,57 +257,61 @@ export const WhatsNewView: FunctionComponent<WhatsNewViewProps> = ({
       </Stack>
 
       {theaterOpen && activeVideo ? (
-        <Portal>
-          <FocusTrap active={theaterOpen}>
-            <div
-              className={styles.theaterBackdrop}
-              role="dialog"
-              aria-modal="true"
-              aria-label={slide.title}
-              data-testid="whats-new-video-theater"
-              onMouseDown={(event) => {
-                backdropPointerDownRef.current =
-                  event.target === event.currentTarget;
-              }}
-              onClick={(event) => {
-                if (
-                  backdropPointerDownRef.current &&
-                  event.target === event.currentTarget
-                ) {
-                  closeTheater();
-                }
-                backdropPointerDownRef.current = false;
-              }}
-            >
-              <button
-                type="button"
-                className={styles.theaterClose}
-                aria-label="Close video"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  closeTheater();
-                }}
-              >
-                <FontAwesomeIcon icon={faXmark} size="lg" />
-              </button>
-              <div className={styles.theaterStage}>
-                <video
-                  ref={attachVideoRef}
-                  data-testid="whats-new-video-player"
-                  data-autofocus
-                  tabIndex={0}
-                  className={styles.theaterVideo}
-                  src={activeVideo.src}
-                  poster={activeVideo.poster}
-                  controls
-                  autoPlay
-                  playsInline
-                  muted={false}
-                />
-              </div>
-            </div>
-          </FocusTrap>
-        </Portal>
+        <dialog
+          ref={dialogRef}
+          className={styles.theaterBackdrop}
+          aria-label={slide.title}
+          data-testid="whats-new-video-theater"
+          {...({ closedby: "any" } as Record<string, string>)}
+          onCancel={(event) => {
+            event.preventDefault();
+            closeTheater();
+          }}
+          onClose={() => {
+            if (theaterOpen) {
+              closeTheater();
+            }
+          }}
+          onMouseDown={(event) => {
+            backdropPointerDownRef.current =
+              event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            if (
+              backdropPointerDownRef.current &&
+              event.target === event.currentTarget
+            ) {
+              closeTheater();
+            }
+            backdropPointerDownRef.current = false;
+          }}
+        >
+          <button
+            type="button"
+            className={styles.theaterClose}
+            aria-label="Close video"
+            onClick={(event) => {
+              event.stopPropagation();
+              closeTheater();
+            }}
+          >
+            <FontAwesomeIcon icon={faXmark} size="lg" />
+          </button>
+          <div className={styles.theaterStage}>
+            <video
+              ref={attachVideoRef}
+              data-testid="whats-new-video-player"
+              tabIndex={0}
+              className={styles.theaterVideo}
+              src={activeVideo.src}
+              poster={activeVideo.poster}
+              controls
+              autoPlay
+              playsInline
+              muted={false}
+            />
+          </div>
+        </dialog>
       ) : null}
     </>
   );
