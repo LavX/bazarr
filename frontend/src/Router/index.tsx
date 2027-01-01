@@ -286,6 +286,15 @@ const STATIC_ROUTES: CustomRouteObject[] = [
         ],
       },
       {
+        path: "subtitles",
+        permission: "library.read",
+        element: (
+          <Lazy>
+            <SubtitlesManagerView />
+          </Lazy>
+        ),
+      },
+      {
         path: "history",
         permission: "library.read",
         children: [
@@ -690,6 +699,7 @@ export function useUnfilteredRoutes(): CustomRouteObject[] {
             icon: faClosedCaptioning,
             name: "Subtitles",
             path: "subtitles",
+            permission: "library.read",
             hidden: !seriesActivity && !movieActivity && !sportsActivity,
             element: (
               <Lazy>
