@@ -1332,6 +1332,10 @@ def worker_spec(
     extra_execute_files: Iterable[str | os.PathLike[str]] = (),
     companion_names: Mapping[str, tuple[str, ...]] | None = None,
     granted_host_calls: Iterable[str] = (),
+    egress_proxy_url: str | None = None,
+    egress_router_port: int | None = None,
+    egress_kill_switch: bool = False,
+    leased_ports: Iterable[int] = (),
 ):
     """The sandboxed RuntimeSpec of one worker process."""
     from app.get_args import args
@@ -1544,15 +1548,33 @@ def worker_spec(
                     seen.add(sibling_target)
                     execute_files.append(sibling)
 
+    effective_ports = ports
+    include_dns_tcp = True
+    reserved = _reserved_ports()
+    effective_proxy_url: str | None = None
+    if egress_proxy_url and egress_router_port is not None and len(ports) > 0:
+        effective_proxy_url = egress_proxy_url
+        reserved = reserved - {int(egress_router_port)}
+        if egress_kill_switch:
+            # Landlock ABI >= 4 Kill-Switch: physically restrict TCP connect to
+            # only the host loopback EgressProxyRouter and any host-leased fronts.
+            effective_ports = frozenset(
+                {int(egress_router_port), *(int(p) for p in leased_ports if p)}
+            )
+            include_dns_tcp = False
+        else:
+            effective_ports = frozenset(ports | {int(egress_router_port)})
+
     policy = SandboxPolicy.for_interpreter(
         resolved.interpreter,
         read_only=extra_ro,
         read_write=read_write_paths,
         read_files=read_files,
         execute_files=execute_files,
-        connect_ports=ports,
-        reserved_ports=_reserved_ports(),
+        connect_ports=effective_ports,
+        reserved_ports=reserved,
         protected_paths=protected,
+        include_dns_tcp=include_dns_tcp,
     )
     default_path_entries = set(DEFAULT_PATH.split(":"))
     interp_bin = os.fspath(resolved.interpreter.parent)
@@ -1576,6 +1598,7 @@ def worker_spec(
                 sorted({str(name) for name in granted_host_calls if name})
             ),
         },
+        egress_proxy_url=effective_proxy_url,
     )
     if is_transcriber:
         limits = PROVIDER_LIMITS
@@ -1602,6 +1625,7 @@ def worker_spec(
         seccomp=True,
         block_mptcp=True,
         require_capabilities=True,
+        allow_proxy_env=bool(effective_proxy_url),
     )
 
 
@@ -1825,6 +1849,44 @@ def call_plugin(
         session_host_calls = {
             name: _wrap_host_call(fn) for name, fn in raw_host_calls.items()
         }
+        egress_worker_id: str | None = None
+        egress_proxy_url: str | None = None
+        egress_router_port: int | None = None
+        egress_kill_switch = False
+        leased_ports: tuple[int, ...] = ()
+        if len(ports) > 0:
+            from urllib.parse import urlsplit as _urlsplit
+
+            from .egress_router import _is_local_hostname
+            from .kinds.egress_proxy import worker_egress_binding
+
+            leased_targets: list[tuple[str, int]] = []
+            if endpoint_hint and isinstance(endpoint_hint, str):
+                try:
+                    parsed_hint = _urlsplit(endpoint_hint.strip())
+                    hint_host = (parsed_hint.hostname or "").lower().strip("[]")
+                    hint_port = parsed_hint.port or (
+                        443
+                        if parsed_hint.scheme.lower() == "https"
+                        else (80 if parsed_hint.scheme.lower() == "http" else None)
+                    )
+                    if hint_host and hint_port and _is_local_hostname(hint_host):
+                        leased_targets.append((hint_host, int(hint_port)))
+                        leased_ports = (int(hint_port),)
+                except ValueError:
+                    pass
+
+            candidate_wid = f"plugin-{resolved.plugin_id}-{uuid.uuid4().hex[:12]}"
+            egress_proxy_url, egress_router_port, egress_kill_switch = (
+                worker_egress_binding(
+                    candidate_wid,
+                    kind=resolved.kind,
+                    leased_targets=leased_targets,
+                )
+            )
+            if egress_proxy_url is not None:
+                egress_worker_id = candidate_wid
+
         probe, require_sandbox = _sandbox_spawn_options()
         spawn = launcher_spawn(
             lambda: worker_spec(
@@ -1838,6 +1900,10 @@ def call_plugin(
                 extra_execute_files=execute_files,
                 companion_names=companions,
                 granted_host_calls=sorted(raw_host_calls),
+                egress_proxy_url=egress_proxy_url,
+                egress_router_port=egress_router_port,
+                egress_kill_switch=egress_kill_switch,
+                leased_ports=leased_ports,
             ),
             probe=probe,
             require_sandbox=require_sandbox,
@@ -1966,6 +2032,11 @@ def call_plugin(
     finally:
         if call_cancel_event is not None:
             call_cancel_event.set()
+        egress_wid = locals().get("egress_worker_id")
+        if egress_wid:
+            from .kinds.egress_proxy import release_worker_egress_binding
+
+            release_worker_egress_binding(egress_wid)
         with _POOL_LOCK:
             _ACTIVE_SESSIONS.pop(session_key, None)
         if session is not None:

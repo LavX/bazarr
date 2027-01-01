@@ -1850,3 +1850,98 @@ def test_data_quiesce_timeout_keeps_busy_translator_worker_serving():
 
     port = PoolWorkers(BusyPool(), lambda plugin_id: None)
     assert not port.settle_data(PLUGIN, 0)
+
+
+def test_translator_worker_spec_preserves_local_endpoints_and_distinct_tokens(tmp_path):
+    import base64
+    from unittest import mock
+    from urllib.parse import urlsplit
+
+    from provider_hub import egress_router as egress_router_mod
+    from provider_hub.runtime import front as front_server
+
+    router = egress_router_mod.EgressProxyRouter(local_targets_provider=lambda: [])
+    try:
+        router.apply_route(
+            egress_router_mod.EgressRoute(
+                plugin_id="vpn_a",
+                mode="external_proxy",
+                upstream_proxy_url="http://127.0.0.1:8888",
+                kill_switch=True,
+            )
+        )
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        sdk_root = tmp_path / "sdk"
+        sdk_root.mkdir()
+        interp = Path(sys.executable)
+        resolved = worker_binding.Resolved(
+            plugin_id="ai_translator",
+            interpreter=interp,
+            bundle=bundle,
+            entry="mod:Plugin",
+            manifest={"id": "ai_translator", "endpoints": []},
+        )
+        tw = worker_binding.TranslatorWorkers(
+            hub_dir=lambda: tmp_path / "hub",
+            config_dir=lambda: str(tmp_path / "cfg"),
+            reserved_ports=lambda: set(),
+            sdk_root=sdk_root,
+        )
+        with mock.patch.object(
+            egress_router_mod, "get_egress_router", return_value=router
+        ):
+            # Resident worker with public ports (80, 443), AI harness FRONT_PORT, and local backend (8765)
+            spec_res = tw._worker_spec(
+                resolved,
+                tmp_path / "res_data",
+                tmp_path / "res_tmp",
+                {80, 443, front_server.FRONT_PORT, 8765},
+                worker_token_id="translator-ai_translator-res1",
+                local_ports={8765},
+                leased_targets=[("127.0.0.1", 8765)],
+            )
+            # Short-lived one-call worker for the same plugin
+            call_id = "0123456789ab"
+            spec_call = tw._worker_spec(
+                resolved,
+                tmp_path / "call_data",
+                tmp_path / "call_tmp",
+                {80, 443, 8765},
+                worker_token_id=f"translator-ai_translator-call-{call_id}",
+                local_ports={8765},
+                leased_targets=[("127.0.0.1", 8765)],
+            )
+
+            assert router.port is not None
+            # Kill-Switch narrows Landlock ports to router_port + FRONT_PORT + local backend (dropping 80/443)
+            assert spec_res.policy.connect_ports == frozenset(
+                {router.port, front_server.FRONT_PORT, 8765}
+            )
+            assert 53 not in spec_res.policy.connect_ports
+
+            # Resident and one-call workers have distinct colon-free tokens that both authenticate
+            p_res = urlsplit(spec_res.env["HTTP_PROXY"])
+            p_call = urlsplit(spec_call.env["HTTP_PROXY"])
+            assert p_res.username != p_call.username
+            assert p_res.username is not None and ":" not in p_res.username
+            assert p_call.username is not None and ":" not in p_call.username
+
+            auth_res = "Basic " + base64.b64encode(
+                f"{p_res.username}:{p_res.password}".encode("utf-8")
+            ).decode("ascii")
+            auth_call = "Basic " + base64.b64encode(
+                f"{p_call.username}:{p_call.password}".encode("utf-8")
+            ).decode("ascii")
+            res_auth = router._authenticate(auth_res)
+            assert res_auth is not None
+            assert ("127.0.0.1", 8765) in res_auth[1]
+            assert ("127.0.0.1", front_server.FRONT_PORT) in res_auth[1]
+            assert router._authenticate(auth_call) is not None
+
+            # Finishing one-call revokes ONLY the one-call token; resident token survives
+            tw.one_call_done("ai_translator", call_id)
+            assert router._authenticate(auth_call) is None
+            assert router._authenticate(auth_res) is not None
+    finally:
+        router.shutdown()

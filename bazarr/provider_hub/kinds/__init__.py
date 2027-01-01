@@ -31,6 +31,7 @@ NOTIFIER = "notifier"
 MEDIA_SOURCE = "media_source"
 WORKFLOW = "workflow"
 EXTENSION = "extension"
+EGRESS_PROXY = "egress_proxy"
 
 ATTACH_ON_RESTART = "restart"
 ATTACH_LIVE = "live"
@@ -286,3 +287,4 @@ from . import notifier as _notifier  # noqa: E402,F401
 from . import media_source as _media_source  # noqa: E402,F401
 from . import workflow as _workflow  # noqa: E402,F401
 from . import extension as _extension  # noqa: E402,F401
+from . import egress_proxy as _egress_proxy  # noqa: E402,F401

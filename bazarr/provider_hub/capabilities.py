@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import endpoints, leases, service_health
-from .kinds import SUBTITLE_PROVIDER, get_kind, kind_of
+from .kinds import EGRESS_PROXY, SUBTITLE_PROVIDER, get_kind, kind_of
 from .plugin_manifest import PluginManifest
 from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 
@@ -48,6 +48,7 @@ HOST_SUBTITLES = "host.subtitles.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
 HOST_EVENTS = "host.events.v1"
+HOST_EGRESS = "host.egress.v1"
 AI_TRANSFORM_BACKEND_CAPABILITY = "ai_translator.backend.v1"
 
 _SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
@@ -77,6 +78,7 @@ CAPABILITIES: Mapping[str, str] = {
     HOST_PLUGINS: DELIVERY_CALL,
     HOST_JOBS: DELIVERY_CALL,
     HOST_EVENTS: DELIVERY_CALL,
+    HOST_EGRESS: DELIVERY_CALL,
 }
 
 # Catalog manifests that predate ``requires`` say the same thing with a flag.
@@ -191,6 +193,12 @@ def _eligible(capability: str, installation) -> bool:
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
+    if capability == HOST_EGRESS:
+        return kind_of(
+            installation
+        ) == EGRESS_PROXY and HOST_EGRESS in declared_capabilities(
+            _manifest_of(installation)
+        )
     if capability in (
         AI_HARNESS,
         HOST_CAPTCHA,
@@ -317,7 +325,13 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                     "No enabled AI Subtitle Translator connection is configured.",
                 )
             return Binding(capability, SOURCE_HOST, True)
-        if capability in (HOST_MEDIA, HOST_SUBTITLES, HOST_JOBS, HOST_EVENTS):
+        if capability in (
+            HOST_MEDIA,
+            HOST_SUBTITLES,
+            HOST_JOBS,
+            HOST_EVENTS,
+            HOST_EGRESS,
+        ):
             return Binding(capability, SOURCE_HOST, True)
         if capability == HOST_PLUGINS:
             manifest = _manifest_of(installation)
@@ -1592,6 +1606,18 @@ def host_call_handlers(
 
         handlers[HOST_EVENTS] = lambda payload, timeout, cancelled: (
             host_ops.host_events_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
+        )
+    if _eligible(HOST_EGRESS, installation):
+        from . import host_ops
+
+        handlers[HOST_EGRESS] = lambda payload, timeout, cancelled: (
+            host_ops.host_egress_call(
                 payload,
                 timeout,
                 cancelled,

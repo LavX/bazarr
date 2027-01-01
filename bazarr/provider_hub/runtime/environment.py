@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import re
 from typing import Mapping, Sequence
+from urllib.parse import urlsplit
 
 from ..plugin_manifest import KIND_RE
 from ..sandbox.policy import SYSTEM_READ_PATHS, PolicyError, clean_env, is_proxy_key
@@ -100,6 +101,28 @@ def host_timezone(host_env: Mapping[str, str] | None = None) -> str | None:
     return value
 
 
+_EGRESS_NO_PROXY = "127.0.0.1,localhost,::1"
+
+
+def _validate_egress_proxy_url(url: str) -> str:
+    if (
+        not isinstance(url, str)
+        or not url.strip()
+        or any(ch.isspace() or ord(ch) < 32 for ch in url)
+    ):
+        raise PolicyError("egress_proxy_url must be a clean loopback HTTP proxy URL")
+    parsed = urlsplit(url)
+    if parsed.scheme != "http" or parsed.hostname != "127.0.0.1":
+        raise PolicyError("egress_proxy_url must target http://127.0.0.1:<port>")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise PolicyError("egress_proxy_url port is invalid") from exc
+    if port is None or not (1 <= port <= 65535):
+        raise PolicyError("egress_proxy_url must specify a valid TCP port")
+    return url
+
+
 def worker_environment(
     kind: str,
     *,
@@ -109,6 +132,7 @@ def worker_environment(
     ca_bundle: str | None = None,
     path_prepend: Sequence[str | os.PathLike] = (),
     extra: Mapping[str, str] | None = None,
+    egress_proxy_url: str | None = None,
 ) -> dict[str, str]:
     """The environment for one worker of ``kind``, ready for ``RuntimeSpec(env=...)``.
 
@@ -119,6 +143,10 @@ def worker_environment(
     the same test (a readable file the profile grants, by name and after symlinks); leave
     it out to discover one. ``extra`` is merged last and may add names but never
     replace the ones the policy owns, and never a proxy variable.
+
+    When the host passes ``egress_proxy_url`` (a loopback ``EgressProxyRouter``
+    address with a per-worker token), the policy injects the standard proxy
+    variables itself while continuing to refuse any proxy variable in ``extra``.
     """
     if not isinstance(kind, str) or not KIND_RE.match(kind):
         raise PolicyError("unknown kind syntax: %r" % (kind,))
@@ -144,4 +172,10 @@ def worker_environment(
     if bundle:
         for name in CA_BUNDLE_VARIABLES:
             env[name] = os.fspath(bundle)
+    if egress_proxy_url is not None:
+        validated_url = _validate_egress_proxy_url(egress_proxy_url)
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            env[key] = validated_url
+        env["NO_PROXY"] = _EGRESS_NO_PROXY
+        env["no_proxy"] = _EGRESS_NO_PROXY
     return env
