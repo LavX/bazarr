@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import apiClient from "@/apis/raw/client";
 import { inlineWhen } from "@/apis/raw/inlineWrites";
 import type {
   CreateRoleRequest,
@@ -108,11 +109,14 @@ export function useRotateUserKey() {
   return useMutation({
     mutationKey: [...usersKey, QueryKeys.Actions, "rotate-key"],
     mutationFn: inlineWhen(true, (id: number) => api.users.rotateKey(id)),
-    onSuccess: (_result, id) => {
-      void client.invalidateQueries({ queryKey: usersKey });
+    onSuccess: (result, id) => {
       if (readSession()?.user.id === id) {
+        if (result.api_key) {
+          apiClient.setApiKey(result.api_key);
+        }
         void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
       }
+      void client.invalidateQueries({ queryKey: usersKey });
     },
     onError: (error) => {
       showNotification({
@@ -212,7 +216,10 @@ export function useRotateOwnApiKey() {
   return useMutation({
     mutationKey: [...usersKey, QueryKeys.Actions, "rotate-own-api-key"],
     mutationFn: inlineWhen(true, () => api.users.rotateOwnApiKey()),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (result.api_key) {
+        apiClient.setApiKey(result.api_key);
+      }
       void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
     },
   });
