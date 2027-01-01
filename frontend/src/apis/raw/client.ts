@@ -251,6 +251,10 @@ class BazarrClient {
       window.Bazarr.apiKey = apikey;
     }
   }
+
+  reconnectSocket() {
+    socketio.reconnect();
+  }
 }
 
 const client = new BazarrClient();

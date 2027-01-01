@@ -33,3 +33,7 @@ export function readSession(): SessionInfo | undefined {
   }
   return undefined;
 }
+
+export function readPermissions(): Permission[] {
+  return readSession()?.permissions ?? [];
+}

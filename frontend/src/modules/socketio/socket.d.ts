@@ -35,6 +35,14 @@ declare namespace SocketIO {
 
   type PayloadType = number | string | CustomEvent.SourceRemoved;
 
+  type Permission =
+    | "discover.search"
+    | "library.read"
+    | "subtitles.write"
+    | "subtitles.translate"
+    | "library.manage"
+    | "admin";
+
   type ReducerGroup<
     E extends EventType,
     U extends PayloadType | undefined,
@@ -42,6 +50,7 @@ declare namespace SocketIO {
   > = ValueOf<{
     [P in E]: {
       key: P;
+      permission?: Permission;
       any?: ActionHandler<undefined>;
       update?: ActionHandler<U>;
       delete?: ActionHandler<D>;

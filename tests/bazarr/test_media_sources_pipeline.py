@@ -56,7 +56,7 @@ def world(source_db, tmp_path, monkeypatch, languages_loaded):
     monkeypatch.setattr(
         event_handler.socketio,
         "emit",
-        lambda event, payload: events.append((event, payload)),
+        lambda event, payload, **_kwargs: events.append((event, payload)),
     )
     monkeypatch.setattr(notifier, "database", source_db)
     original_update_pool = pool._update_pool
@@ -584,10 +584,10 @@ def test_a_search_saves_a_subtitle_next_to_the_file_and_writes_history_and_the_i
     asked = _download(monkeypatch)
     emit = event_handler.socketio.emit
 
-    def emit_source_item(event, payload):
+    def emit_source_item(event, payload, **kwargs):
         if payload.get("type") == "source-item":
             raise RuntimeError("Fixture Socket.IO emission failed")
-        emit(event, payload)
+        emit(event, payload, **kwargs)
 
     if socket_failure:
         monkeypatch.setattr(event_handler.socketio, "emit", emit_source_item)

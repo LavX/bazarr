@@ -19,8 +19,10 @@ import {
 import api from "@/apis/raw";
 import type { HiddenTrackMediaType } from "@/apis/raw/subtitles";
 import { notifyJobOutcome, observeJobSession } from "@/modules/jobs";
+import type { Permission } from "@/types/session";
 import { LOG } from "@/utilities/console";
 import { setOnlineStatus } from "@/utilities/event";
+import { hasPermission, readPermissions } from "@/utilities/permissions";
 
 // A hide or unhide re-indexes the row, and the event that refreshes the row
 // refreshes the hidden embedded tracks of that media type too. Another tab
@@ -129,6 +131,9 @@ function isSameJob(
 }
 
 function refreshJobsForSession(session: string | undefined) {
+  if (!hasPermission(readPermissions(), "library.read")) {
+    return;
+  }
   if (session !== undefined && observeJobSession(session) === "changed") {
     void queryClient.resetQueries({ queryKey: JOBS_KEY, exact: true });
     return;
@@ -136,7 +141,21 @@ function refreshJobsForSession(session: string | undefined) {
   void queryClient.invalidateQueries({ queryKey: JOBS_KEY, exact: true });
 }
 
+export function permittedReducers(
+  reducers: readonly SocketIO.Reducer[],
+  permissions: readonly Permission[],
+): SocketIO.Reducer[] {
+  return reducers.filter(
+    (reducer) =>
+      reducer.permission === undefined ||
+      hasPermission(permissions, reducer.permission),
+  );
+}
+
 export function invalidateMediaAfterReconnect() {
+  if (!hasPermission(readPermissions(), "library.read")) {
+    return;
+  }
   void queryClient.invalidateQueries({
     queryKey: [QueryKeys.Movies],
     predicate: skipScoredRangeQueries,
@@ -162,6 +181,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
   return [
     {
       key: "sports",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.Sports] });
         void queryClient.invalidateQueries({
@@ -176,12 +196,14 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "sports-blacklist",
+      permission: "library.read",
       any: () => {
         void invalidateSourceSportsReleaseActivity(queryClient);
       },
     },
     {
       key: "source-sports",
+      permission: "library.read",
       update: (ids) => {
         for (const sourceId of new Set(ids)) {
           void invalidateSportsSource(queryClient, { owner: { sourceId } });
@@ -222,6 +244,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "series",
+      permission: "library.read",
       // Multi-instance note (#156): the per-id invalidation below targets the
       // emitted payload id. The unconditional list-prefix invalidation
       // ([QueryKeys.Series]) is the cross-instance-safe refresh: it invalidates
@@ -259,6 +282,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "movie",
+      permission: "library.read",
       // Multi-instance note (#156): same as "series" - the list-prefix
       // invalidation ([QueryKeys.Movies]) is the cross-instance-safe refresh
       // that covers non-default movie detail pages regardless of the payload id.
@@ -299,6 +323,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "episode",
+      permission: "library.read",
       // Multi-instance note (#156): the backend now emits the LOCAL episode id
       // here (subtitles/indexer/series.py), which is the id the episode cache is
       // keyed by ([QueryKeys.Episodes, <local id>]). The getQueryData lookup
@@ -362,6 +387,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "episode-wanted",
+      permission: "library.read",
       update: () => {
         // Find a better way to update wanted
         void queryClient.invalidateQueries({
@@ -376,6 +402,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "movie-wanted",
+      permission: "library.read",
       update: () => {
         // Find a better way to update wanted
         void queryClient.invalidateQueries({
@@ -390,6 +417,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "settings",
+      permission: "admin",
       any: () => {
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.System] });
       },
@@ -404,6 +432,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "badges",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.System, QueryKeys.Badges],
@@ -415,6 +444,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "backup",
+      permission: "admin",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.System, QueryKeys.Backups],
@@ -423,6 +453,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "movie-history",
+      permission: "library.read",
       any: () => {
         scheduleSubtitleScoresRefresh(queryClient, QueryKeys.Movies);
         void queryClient.invalidateQueries({
@@ -432,6 +463,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "movie-blacklist",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.Movies, QueryKeys.Blacklist],
@@ -440,6 +472,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "episode-history",
+      permission: "library.read",
       // New history writes carry the canonical local series id. Legacy events
       // without a payload still refresh the general history page via `any`.
       update: (seriesIds) => {
@@ -456,6 +489,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "episode-blacklist",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.Series, QueryKeys.Episodes, QueryKeys.Blacklist],
@@ -464,6 +498,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "source-item",
+      permission: "library.read",
       update: (itemIds) => {
         void invalidateSourceSubtitleDocuments(queryClient, itemIds);
         invalidateHiddenTracks("source");
@@ -485,6 +520,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "source-group",
+      permission: "library.read",
       any: () => {
         invalidateSourceLibrary();
         void invalidateSportsSource(queryClient, {});
@@ -492,6 +528,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "source-removed",
+      permission: "library.read",
       update: (items) => {
         void queryClient.invalidateQueries({
           queryKey: mediaSourcesKey,
@@ -509,6 +546,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "reset-episode-wanted",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.Series, QueryKeys.Wanted],
@@ -517,6 +555,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "reset-movie-wanted",
+      permission: "library.read",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.Movies, QueryKeys.Wanted],
@@ -525,6 +564,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "task",
+      permission: "admin",
       any: () => {
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.System, QueryKeys.Tasks],
@@ -533,6 +573,7 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
     },
     {
       key: "jobs",
+      permission: "library.read",
       update: (items) => {
         const keys = [QueryKeys.System, QueryKeys.Jobs];
 

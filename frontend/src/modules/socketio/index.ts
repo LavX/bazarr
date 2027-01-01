@@ -3,7 +3,12 @@ import { debounce, forIn, remove, uniq } from "lodash";
 import { io, Socket } from "socket.io-client";
 import { Environment, isDevEnv, isTestEnv } from "@/utilities";
 import { ENSURE, GROUP, LOG } from "@/utilities/console";
-import { createDefaultReducer, invalidateMediaAfterReconnect } from "./reducer";
+import { readPermissions } from "@/utilities/permissions";
+import {
+  createDefaultReducer,
+  invalidateMediaAfterReconnect,
+  permittedReducers,
+} from "./reducer";
 
 class SocketIOClient {
   private socket: Socket;
@@ -87,6 +92,15 @@ class SocketIOClient {
     this.socket.disconnect();
   }
 
+  reconnect() {
+    if (isTestEnv) {
+      return;
+    }
+    LOG("info", "Reconnecting Socket.IO client...");
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
   addReducer(reducer: SocketIO.Reducer) {
     this.reducers.push(reducer);
   }
@@ -121,11 +135,12 @@ class SocketIOClient {
       }
     });
 
+    const allowedReducers = permittedReducers(this.reducers, readPermissions());
+
     forIn(records, (element, type) => {
       if (element) {
-        const handlers = this.reducers.filter((v) => v.key === type);
+        const handlers = allowedReducers.filter((v) => v.key === type);
         if (handlers.length === 0) {
-          LOG("warning", "Unhandled SocketIO event", type);
           return;
         }
 

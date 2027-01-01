@@ -49,7 +49,12 @@ vi.mock("@/utilities/event", () => ({
   setOnlineStatus: vi.fn(),
 }));
 
-import { createDefaultReducer, invalidateMediaAfterReconnect } from "./reducer";
+import * as permissions from "@/utilities/permissions";
+import {
+  createDefaultReducer,
+  invalidateMediaAfterReconnect,
+  permittedReducers,
+} from "./reducer";
 
 function episodeReducer() {
   const reducer = createDefaultReducer().find(({ key }) => key === "episode");
@@ -77,6 +82,7 @@ function emitEpisode(event: "update" | "delete", ids: number[]) {
 describe("socketio reducer", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   beforeEach(() => {
@@ -565,6 +571,7 @@ describe("socketio reducer", () => {
   });
 
   it("refreshes media lists and subtitle contents caches after a Socket.IO reconnect", () => {
+    vi.spyOn(permissions, "readPermissions").mockReturnValue(["library.read"]);
     invalidateMediaAfterReconnect();
 
     expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
@@ -584,5 +591,63 @@ describe("socketio reducer", () => {
     expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
       queryKey: subtitleContentsQueryKeys.root,
     });
+  });
+
+  it("skips media reconnect invalidation for sessions without library.read", () => {
+    vi.spyOn(permissions, "readPermissions").mockReturnValue([
+      "discover.search",
+    ]);
+    invalidateMediaAfterReconnect();
+
+    expect(queryClientMock.invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("filters default reducers by granted permissions", () => {
+    const all = createDefaultReducer();
+
+    const searcherKeys = permittedReducers(all, ["discover.search"]).map(
+      (r) => r.key,
+    );
+    expect(searcherKeys).toContain("languages");
+    expect(searcherKeys).toContain("connect");
+    expect(searcherKeys).toContain("session");
+    expect(searcherKeys).not.toContain("series");
+    expect(searcherKeys).not.toContain("movie");
+    expect(searcherKeys).not.toContain("jobs");
+    expect(searcherKeys).not.toContain("badges");
+    expect(searcherKeys).not.toContain("settings");
+    expect(searcherKeys).not.toContain("backup");
+    expect(searcherKeys).not.toContain("task");
+
+    const viewerKeys = permittedReducers(all, [
+      "library.read",
+      "discover.search",
+    ]).map((r) => r.key);
+    expect(viewerKeys).toContain("series");
+    expect(viewerKeys).toContain("movie");
+    expect(viewerKeys).toContain("jobs");
+    expect(viewerKeys).toContain("badges");
+    expect(viewerKeys).toContain("languages");
+    expect(viewerKeys).not.toContain("settings");
+    expect(viewerKeys).not.toContain("backup");
+    expect(viewerKeys).not.toContain("task");
+
+    const adminKeys = permittedReducers(all, ["admin"]).map((r) => r.key);
+    expect(adminKeys).toHaveLength(all.length);
+    expect(adminKeys).toContain("settings");
+    expect(adminKeys).toContain("backup");
+    expect(adminKeys).toContain("task");
+  });
+
+  it("skips job session refresh for principals without library.read", () => {
+    vi.spyOn(permissions, "readPermissions").mockReturnValue([
+      "discover.search",
+    ]);
+    const handler = reducerFor("session").update as
+      | ((sessions: string[]) => void)
+      | undefined;
+    handler?.(["run-1"]);
+
+    expect(queryClientMock.invalidateQueries).not.toHaveBeenCalled();
   });
 });
