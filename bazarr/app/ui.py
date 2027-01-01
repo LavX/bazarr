@@ -55,6 +55,8 @@ from .host_policy import (
 )
 from .logger import CoverStreamAborted
 
+_DEFAULT_CHECK_CREDENTIALS = check_credentials
+
 frontend_build_path = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend", "build"
 )
@@ -133,8 +135,13 @@ def check_login(actual_method):
                 principal, _ = authenticate_password(
                     auth.username, auth.password, use_basic_cache=True
                 )
+            legacy_config_active = bool(
+                getattr(settings.auth, "username", "")
+                or getattr(settings.auth, "password", "")
+            ) or (check_credentials is not _DEFAULT_CHECK_CREDENTIALS)
             if principal is None and not (
-                auth
+                legacy_config_active
+                and auth
                 and check_credentials(
                     auth.username,
                     auth.password,

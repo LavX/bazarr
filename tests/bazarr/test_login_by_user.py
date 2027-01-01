@@ -374,3 +374,98 @@ def test_password_confirm_blocks_cross_user_bypass_and_works_for_second_admin_ba
         json={"password": "alice-password-2"},
     )
     assert reset_ok.status_code == 200
+
+
+def test_dummy_pbkdf2_runs_for_unknown_disabled_key_only_and_legacy_md5_users(
+    monkeypatch, tmp_path
+):
+    """All password failure fast paths run dummy PBKDF2 work to avoid leaking
+    username existence, disabled state, key-only accounts, or MD5 hashes."""
+    from utilities import helper
+
+    _app, client, _admin_id, admin_key = _setup(monkeypatch, tmp_path, auth_type="form")
+
+    # Create a disabled user, a key-only user (no password), and a legacy MD5 user.
+    disabled_res = client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "disabled_u",
+            "role_id": _role_id("searcher"),
+            "password": "disabled-password-1",
+            "enabled": False,
+        },
+    )
+    assert disabled_res.status_code == 201
+
+    keyonly_res = client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "keyonly_u",
+            "role_id": _role_id("searcher"),
+        },
+    )
+    assert keyonly_res.status_code == 201
+
+    md5_res = client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "md5_u",
+            "role_id": _role_id("searcher"),
+            "password": "placeholder-password-1",
+        },
+    )
+    assert md5_res.status_code == 201
+    md5_id = md5_res.get_json()["data"]["id"]
+    md5_hash = hashlib.md5(b"md5-secret-pw").hexdigest()  # NOSONAR
+    auth_store.database.execute(
+        update(TableUsers).where(TableUsers.id == md5_id).values(password_hash=md5_hash)
+    )
+    auth_store.invalidate_cache()
+
+    dummy_hash = helper._get_dummy_password_hash()
+    seen_hashes: list[str] = []
+    real_verify = helper._verify_password
+
+    def spy_verify(pw, stored_hash):
+        seen_hashes.append(stored_hash)
+        return real_verify(pw, stored_hash)
+
+    monkeypatch.setattr(helper, "_verify_password", spy_verify)
+
+    # 1. Unknown username
+    seen_hashes.clear()
+    assert auth_store.authenticate_password("no_such_user", "guess") == (None, False)
+    assert seen_hashes == [dummy_hash]
+
+    # 2. Disabled user (direct store call and form login endpoint)
+    seen_hashes.clear()
+    assert auth_store.authenticate_password("disabled_u", "disabled-password-1") == (
+        None,
+        False,
+    )
+    assert seen_hashes == [dummy_hash]
+
+    seen_hashes.clear()
+    resp = client.post(
+        "/api/system/account",
+        data={
+            "action": "login",
+            "username": "disabled_u",
+            "password": "disabled-password-1",
+        },
+    )
+    assert resp.status_code == 403
+    assert seen_hashes == [dummy_hash]
+
+    # 3. Key-only account (empty password_hash)
+    seen_hashes.clear()
+    assert auth_store.authenticate_password("keyonly_u", "guess") == (None, False)
+    assert seen_hashes == [dummy_hash]
+
+    # 4. Legacy MD5 account with wrong password still executes dummy PBKDF2 work.
+    seen_hashes.clear()
+    assert auth_store.authenticate_password("md5_u", "wrong-guess") == (None, False)
+    assert seen_hashes == [md5_hash, dummy_hash]

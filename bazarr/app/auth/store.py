@@ -239,14 +239,24 @@ def authenticate_password(
     ):
         return None, False
 
+    from utilities.helper import (
+        _get_dummy_password_hash,
+        _is_legacy_md5,
+        _verify_password,
+        hash_password,
+    )
+
     pair = lookup_user_by_username(username)
     if pair is None:
+        _verify_password(password, _get_dummy_password_hash())
         return None, False
     user_row, role_row = pair
     if int(user_row.enabled) != 1:
+        _verify_password(password, _get_dummy_password_hash())
         return None, False
     stored_hash = str(user_row.password_hash or "")
     if not stored_hash:
+        _verify_password(password, _get_dummy_password_hash())
         return None, False
 
     via = "basic" if use_basic_cache else "session"
@@ -261,9 +271,13 @@ def authenticate_password(
             if hit is not None and hit[0] > now and hit[1].auth_epoch == epoch:
                 return _row_to_principal(user_row, role_row, via="basic"), False
 
-    from utilities.helper import _is_legacy_md5, _verify_password, hash_password
-
-    if not _verify_password(password, stored_hash):
+    is_legacy = _is_legacy_md5(stored_hash)
+    valid = _verify_password(password, stored_hash)
+    if is_legacy:
+        # Legacy MD5 verification is fast; run dummy PBKDF2 work so response
+        # timing does not distinguish MD5 accounts from PBKDF2 accounts.
+        _verify_password(password, _get_dummy_password_hash())
+    if not valid:
         return None, False
 
     upgraded = False

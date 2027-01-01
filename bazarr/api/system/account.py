@@ -229,6 +229,12 @@ class SystemAccount(Resource):
                     and row_pair is not None
                     and int(row_pair[0].enabled) != 1
                 ):
+                    from utilities.helper import (
+                        _get_dummy_password_hash,
+                        _verify_password,
+                    )
+
+                    _verify_password(password, _get_dummy_password_hash())
                     login_rate_limiter.record_failure(ip, username)
                     clear_authentication()
                     return "Authentication failed", 403
@@ -285,13 +291,14 @@ class SystemAccount(Resource):
             if settings.auth.type == "basic":
                 return "Browser must be closed to invalidate basic authentication", 406
             else:
-                uid = session_user_id()
-                if uid is not None:
-                    bump_user_epoch(uid)
-                if uid is None or settings.auth.username or settings.auth.password:
-                    # Asked before the session is cleared, because clearing is what
-                    # it reads.
-                    revoke_signed_in_sessions()
+                if is_session_authenticated():
+                    uid = session_user_id()
+                    if uid is not None:
+                        bump_user_epoch(uid)
+                    if uid is None or settings.auth.username or settings.auth.password:
+                        # Asked before the session is cleared, because clearing is what
+                        # it reads.
+                        revoke_signed_in_sessions()
                 session.clear()
                 gc.collect()
                 return "", 204, {"Clear-Site-Data": '"cookies", "storage", "cache"'}

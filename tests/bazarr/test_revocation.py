@@ -195,3 +195,82 @@ def test_revocation_on_disable_role_change_and_admin_key_rotation(
         ).status_code
         == 200
     )
+
+
+def test_stale_logout_cookie_does_not_revoke_newer_active_session(
+    monkeypatch, tmp_path
+):
+    """A delayed logout with an already-revoked session cookie carrying uid must
+    not bump TableUsers.auth_epoch and sign out a newer active session."""
+    from app.config import settings
+    from utilities import helper
+
+    monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
+    monkeypatch.setitem(settings.auth, "type", "form")
+    monkeypatch.setitem(settings.auth, "username", "")
+    monkeypatch.setitem(settings.auth, "password", "")
+    _admin_id, admin_key = seed_bootstrap_admin(
+        None,
+        monkeypatch,
+        api_key="admin-key-stale-logout-000001",
+        username="admin",
+        password_hash=helper.hash_password("admin-secret-pw"),
+    )
+    app = _build_app(monkeypatch, tmp_path)
+    admin_client = app.test_client()
+    tab_a = app.test_client()
+    tab_b = app.test_client()
+
+    created = admin_client.post(
+        "/api/system/users",
+        headers={"X-API-KEY": admin_key},
+        json={
+            "username": "carol",
+            "role_id": _role_id("searcher"),
+            "password": "carol-password-1",
+        },
+    )
+    assert created.status_code == 201
+    carol_id = created.get_json()["data"]["id"]
+
+    # Tab A signs in (epoch 1), then gets revoked by a role edit (epoch 2).
+    assert (
+        tab_a.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "carol",
+                "password": "carol-password-1",
+            },
+        ).status_code
+        == 204
+    )
+    assert (
+        admin_client.patch(
+            f"/api/system/users/{carol_id}",
+            headers={"X-API-KEY": admin_key},
+            json={"role_id": _role_id("viewer")},
+        ).status_code
+        == 200
+    )
+
+    # Tab B signs in freshly (epoch 2) and is authenticated.
+    assert (
+        tab_b.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "carol",
+                "password": "carol-password-1",
+            },
+        ).status_code
+        == 204
+    )
+    assert "apiKey" in _extract_inject(tab_b.get("/").get_data(as_text=True))
+
+    # Stale Tab A calls logout: returns 204 to clear its own cookie, but MUST
+    # NOT bump carol's auth_epoch or invalidate Tab B's active session.
+    assert (
+        tab_a.post("/api/system/account", data={"action": "logout"}).status_code == 204
+    )
+    assert "apiKey" in _extract_inject(tab_b.get("/").get_data(as_text=True))

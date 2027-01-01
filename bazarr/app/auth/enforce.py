@@ -225,7 +225,7 @@ def _resolve_browser_principal() -> Principal | None:
         )
         if principal is not None:
             return principal
-        if getattr(settings.auth, "username", "") and getattr(
+        if getattr(settings.auth, "username", "") or getattr(
             settings.auth, "password", ""
         ):
             from utilities.helper import check_credentials
