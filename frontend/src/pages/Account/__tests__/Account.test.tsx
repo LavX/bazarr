@@ -2,6 +2,7 @@
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import apiClient from "@/apis/raw/client";
 import AccountView from "@/pages/Account";
 import { customRender, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
@@ -29,6 +30,7 @@ describe("Account page", () => {
       ),
     );
 
+    const reconnectSpy = vi.spyOn(apiClient, "reconnectSocket");
     const onReload = vi.fn();
     const user = userEvent.setup();
     customRender(<AccountView onReload={onReload} />);
@@ -55,6 +57,7 @@ describe("Account page", () => {
         new_password: "new-pass-456",
       });
     });
+    expect(reconnectSpy).toHaveBeenCalledTimes(1);
 
     // Reveal own key from Environment.apiKey.
     await user.click(screen.getByRole("button", { name: /reveal key/i }));
@@ -73,6 +76,8 @@ describe("Account page", () => {
     expect(
       await screen.findByText("fresh-own-api-key-abcdef"),
     ).toBeInTheDocument();
+    expect(reconnectSpy).toHaveBeenCalledTimes(2);
+    reconnectSpy.mockRestore();
     await user.click(screen.getByRole("button", { name: /^done$/i }));
     expect(onReload).toHaveBeenCalledTimes(1);
   });

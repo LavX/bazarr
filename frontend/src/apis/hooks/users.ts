@@ -69,10 +69,13 @@ export function useUpdateUser() {
       ({ id, body }: { id: number; body: UpdateUserRequest }) =>
         api.users.update(id, body),
     ),
-    onSuccess: (_updated, { id }) => {
+    onSuccess: (_updated, { id, body }) => {
       void client.invalidateQueries({ queryKey: usersKey });
       void client.invalidateQueries({ queryKey: rolesKey });
       if (readSession()?.user.id === id) {
+        if (body.password) {
+          apiClient.reconnectSocket();
+        }
         void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
       }
     },
@@ -114,6 +117,7 @@ export function useRotateUserKey() {
         if (result.api_key) {
           apiClient.setApiKey(result.api_key);
         }
+        apiClient.reconnectSocket();
         void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
       }
       void client.invalidateQueries({ queryKey: usersKey });
@@ -199,6 +203,7 @@ export function useChangeOwnPassword() {
     ),
     onSuccess: () => {
       showNotification({ color: "green", message: "Password updated" });
+      apiClient.reconnectSocket();
       void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
     },
   });
@@ -220,6 +225,7 @@ export function useRotateOwnApiKey() {
       if (result.api_key) {
         apiClient.setApiKey(result.api_key);
       }
+      apiClient.reconnectSocket();
       void client.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
     },
   });

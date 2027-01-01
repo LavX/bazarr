@@ -92,6 +92,15 @@ class SocketIOClient {
     this.socket.disconnect();
   }
 
+  reconnect() {
+    if (isTestEnv) {
+      return;
+    }
+    LOG("info", "Reconnecting Socket.IO client...");
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
   addReducer(reducer: SocketIO.Reducer) {
     this.reducers.push(reducer);
   }

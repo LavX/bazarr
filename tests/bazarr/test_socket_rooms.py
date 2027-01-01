@@ -163,3 +163,53 @@ def test_socket_connect_rooms_per_permission_delivery_and_revocation(
     assert not reconnect.is_connected()
 
     admin_client.disconnect()
+
+
+def test_authorize_socket_rechecks_principal_after_recording_sid(monkeypatch):
+    """Revocation racing between credential resolution and sid registration refuses the connect."""
+    from flask import Flask
+    from app.config import settings
+    from utilities import helper
+
+    auth_socket.clear_tracked_sockets()
+    monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
+    monkeypatch.setitem(settings.auth, "type", "form")
+    monkeypatch.setitem(settings.auth, "username", "")
+    monkeypatch.setitem(settings.auth, "password", "")
+
+    seed_bootstrap_admin(
+        None,
+        monkeypatch,
+        api_key="admin-toctou-key-000000000000001",
+        username="admin",
+        password_hash=helper.hash_password("admin-secret-pw"),
+    )
+    user, user_key = auth_service.create_user(
+        "raced_user", _role_id("searcher"), password="raced-secret-pw"
+    )
+    user_id = int(user["id"])
+
+    joined_rooms: list[str] = []
+    monkeypatch.setattr(auth_socket, "join_room", joined_rooms.append)
+
+    real_record_sid = auth_socket._record_sid
+
+    def racing_record_sid(uid: int, sid: str) -> None:
+        # Simulate disabling the user right before their sid is recorded.
+        auth_service.update_user(uid, enabled=False)
+        real_record_sid(uid, sid)
+
+    monkeypatch.setattr(auth_socket, "_record_sid", racing_record_sid)
+
+    flask_app = Flask(__name__)
+    with flask_app.test_request_context("/api/socket.io/"):
+        from flask import request as flask_request
+
+        setattr(flask_request, "sid", "sid-raced-1")
+        allowed = auth_socket.authorize_socket_connection(
+            {"apiKey": user_key}, settings_obj=settings
+        )
+
+    assert allowed is False
+    assert joined_rooms == []
+    assert auth_socket.disconnect_user_sockets(user_id) == 0

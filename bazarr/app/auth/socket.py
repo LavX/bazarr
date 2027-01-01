@@ -158,10 +158,19 @@ def authorize_socket_connection(
 
         sid = getattr(request, "sid", None)
         if sid:
+            sid_str = str(sid)
+            if principal.user_id > 0:
+                _record_sid(principal.user_id, sid_str)
+                live = resolve_user_id(principal.user_id, via=principal.via)
+                if (
+                    live is None
+                    or live.auth_epoch != principal.auth_epoch
+                    or live.permissions != principal.permissions
+                ):
+                    _drop_sid(sid_str)
+                    return False
             for room in _rooms_for_principal(principal):
                 join_room(room)
-            if principal.user_id > 0:
-                _record_sid(principal.user_id, str(sid))
         return True
     except Exception:
         logger.exception("Socket authorization failed, refusing the connection")
