@@ -155,6 +155,7 @@ class SystemSessionPassword(Resource):
         """Change the current user's password and re-issue their active browser session."""
         principal: Principal = g.principal
         payload = _read_payload()
+        was_signed_in = is_session_authenticated()
         try:
             new_epoch = service.change_own_password(
                 principal.user_id,
@@ -164,7 +165,7 @@ class SystemSessionPassword(Resource):
         except service.AuthServiceError as exc:
             return _error_response(exc)
 
-        if is_session_authenticated():
+        if was_signed_in:
             generation = current_generation()
             if generation is not None:
                 establish_session(generation)

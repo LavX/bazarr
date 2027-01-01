@@ -74,6 +74,9 @@ def _setup_env(monkeypatch, tmp_path, *, auth_type="form"):
     monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
     monkeypatch.setitem(settings.auth, "type", auth_type)
     monkeypatch.setitem(settings.auth, "password_min_length", 8)
+    monkeypatch.setitem(
+        settings.auth, "session_generation", settings.auth.get("session_generation", 0)
+    )
     admin_id, admin_key = seed_bootstrap_admin(
         None,
         monkeypatch,
@@ -351,63 +354,141 @@ def test_mutations_return_409_when_auth_none_and_enable_signin_activates_form(
     # even when stale settings.auth.username was left behind from earlier config.
     monkeypatch.setitem(settings.auth, "username", "stale-config-user")
     monkeypatch.setitem(settings.auth, "password", "")
-    enabled = client.post(
-        "/api/system/account",
-        headers=headers,
-        data={
-            "action": "enable_signin",
-            "username": "owner",
-            "password": "brand-new-admin-pw",
-        },
-    )
-    assert enabled.status_code == 204
-    assert enabled.headers.get("Cache-Control") == "no-store"
-    assert settings.auth.type == "form"
-    assert settings.auth.username == ""
-    assert settings.auth.password == ""
-
-    # Next request without credentials already requires sign-in (401).
-    assert client.get("/api/series").status_code == 401
-
-    # Signing in immediately via action=login works with the new credentials
-    # (and rejects wrong credentials with 403), and the session cookie works on
-    # GET /api/system/session without X-API-KEY.
-    bad_login = client.post(
-        "/api/system/account",
-        data={
-            "action": "login",
-            "username": "owner",
-            "password": "wrong-password-123",
-        },
-    )
-    assert bad_login.status_code == 403
-
-    good_login = client.post(
-        "/api/system/account",
-        data={
-            "action": "login",
-            "username": "owner",
-            "password": "brand-new-admin-pw",
-        },
-    )
-    assert good_login.status_code == 204
-    sess_after_login = client.get("/api/system/session")
-    assert sess_after_login.status_code == 200
-    assert sess_after_login.get_json()["user"]["username"] == "owner"
-
-    # Repeating enable_signin now returns 409.
-    assert (
-        client.post(
+    try:
+        enabled = client.post(
             "/api/system/account",
             headers=headers,
-            data={"action": "enable_signin", "password": "another-password"},
-        ).status_code
-        == 409
+            data={
+                "action": "enable_signin",
+                "username": "owner",
+                "password": "brand-new-admin-pw",
+            },
+        )
+        assert enabled.status_code == 204
+        assert enabled.headers.get("Cache-Control") == "no-store"
+        assert settings.auth.type == "form"
+        assert settings.auth.username == ""
+        assert settings.auth.password == ""
+
+        # Next request without credentials already requires sign-in (401).
+        assert client.get("/api/series").status_code == 401
+
+        # Signing in immediately via action=login works with the new credentials
+        # (and rejects wrong credentials with 403), and the session cookie works on
+        # GET /api/system/session without X-API-KEY.
+        bad_login = client.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "owner",
+                "password": "wrong-password-123",
+            },
+        )
+        assert bad_login.status_code == 403
+
+        good_login = client.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "owner",
+                "password": "brand-new-admin-pw",
+            },
+        )
+        assert good_login.status_code == 204
+        sess_after_login = client.get("/api/system/session")
+        assert sess_after_login.status_code == 200
+        assert sess_after_login.get_json()["user"]["username"] == "owner"
+
+        # Repeating enable_signin now returns 409.
+        assert (
+            client.post(
+                "/api/system/account",
+                headers=headers,
+                data={"action": "enable_signin", "password": "another-password"},
+            ).status_code
+            == 409
+        )
+        # Mutations now succeed with the admin key.
+        created = client.post(
+            "/api/system/users",
+            headers={"X-API-KEY": admin_key},
+            json={"username": "u1", "role_id": searcher_role_id},
+        )
+        assert created.status_code == 201
+    finally:
+        settings.set("auth.type", None)
+
+
+def test_patch_user_password_requires_confirmation_and_revokes_bootstrap_sessions(
+    monkeypatch, tmp_path
+):
+    """PATCH /api/system/users/<id> with password requires a live password
+    confirmation under form/basic auth (rejecting API-key-only calls with 403
+    code=confirm_password) and revokes existing bootstrap admin sessions."""
+    import time
+
+    from app.auth.generation import current_generation
+    from app.auth.session import PASSWORD_CONFIRM_KEY
+    from app.config import settings
+
+    app, client, admin_id, admin_key = _setup_env(
+        monkeypatch, tmp_path, auth_type="form"
     )
-    # Mutations now succeed with the admin key.
-    created = client.post(
-        "/api/system/users",
+    monkeypatch.setitem(settings.auth, "username", "")
+    monkeypatch.setitem(settings.auth, "password", "")
+    other_browser = app.test_client()
+
+    gen_before = current_generation()
+    with other_browser.session_transaction() as sess:
+        sess["logged_in"] = True
+        sess["gen"] = gen_before
+    assert other_browser.get("/api/system/session").status_code == 200
+
+    # API-key-only password reset is refused with 403 confirm_password.
+    refused = client.patch(
+        f"/api/system/users/{admin_id}",
         headers={"X-API-KEY": admin_key},
-        json={"username": "u1", "role_id": searcher_role_id},
+        json={"password": "attacker-reset-pw"},
     )
-    assert created.status_code == 201
+    assert refused.status_code == 403
+    assert refused.get_json()["code"] == "confirm_password"
+    assert other_browser.get("/api/system/session").status_code == 200
+
+    # Signed-in browser with fresh password confirmation succeeds and revokes
+    # outstanding bootstrap admin browser cookies.
+    with client.session_transaction() as sess:
+        sess["logged_in"] = True
+        sess["gen"] = gen_before
+        sess[PASSWORD_CONFIRM_KEY] = time.time() + 300
+
+    ok = client.patch(
+        f"/api/system/users/{admin_id}",
+        headers={"X-API-KEY": admin_key},
+        json={"password": "confirmed-reset-pw"},
+    )
+    assert ok.status_code == 200
+    assert current_generation() > gen_before
+    assert other_browser.get("/api/system/session").status_code == 401
+
+
+def test_rotate_bootstrap_key_rolls_back_db_when_config_mirror_fails(
+    monkeypatch, tmp_path
+):
+    """When mirroring the bootstrap admin's rotated key to config.yaml raises,
+    the users table row is restored so the prior key stays valid."""
+    _app, _client, admin_id, admin_key = _setup_env(
+        monkeypatch, tmp_path, auth_type="form"
+    )
+    epoch_before = _auth_epoch(admin_id)
+    assert auth_store.resolve_api_key(admin_key) is not None
+
+    def _boom(_new_key: str) -> None:
+        raise RuntimeError("disk full")
+
+    with pytest.raises(RuntimeError, match="disk full"):
+        service.rotate_user_key(admin_id, mirror_fn=_boom)
+
+    assert _auth_epoch(admin_id) == epoch_before
+    restored = auth_store.resolve_api_key(admin_key)
+    assert restored is not None
+    assert restored.user_id == admin_id

@@ -220,7 +220,7 @@ def test_session_endpoint_accepts_browser_auth_without_api_key(monkeypatch, tmp_
     assert client.get("/api/system/session").status_code == 401
     with client.session_transaction() as sess:
         sess["logged_in"] = True
-        sess["session_generation"] = current_generation()
+        sess["gen"] = current_generation()
     form_resp = client.get("/api/system/session")
     assert form_resp.status_code == 200
     assert form_resp.get_json()["user"]["username"] == "admin"
@@ -239,3 +239,54 @@ def test_session_endpoint_accepts_browser_auth_without_api_key(monkeypatch, tmp_
     assert basic_ok.status_code == 200
     assert basic_ok.get_json()["user"]["username"] == "admin"
     assert basic_ok.get_json()["auth"]["type"] == "basic"
+
+
+def test_self_service_password_change_revokes_other_sessions_and_keeps_caller(
+    monkeypatch, tmp_path
+):
+    """POST /api/system/session/password advances auth.session_generation for
+    the bootstrap admin so other browser cookies become 401 while the caller's
+    session is re-stamped and stays 200."""
+    from app.auth.generation import current_generation
+    from app.config import settings
+    from utilities import helper
+
+    monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
+    monkeypatch.setitem(settings.auth, "type", "form")
+    monkeypatch.setitem(settings.auth, "username", "")
+    monkeypatch.setitem(settings.auth, "password", "")
+    monkeypatch.setitem(
+        settings.auth, "session_generation", settings.auth.get("session_generation", 0)
+    )
+    seed_bootstrap_admin(
+        None,
+        monkeypatch,
+        api_key="admin-key-session-revoke-0000001",
+        username="admin",
+        password_hash=helper.hash_password("initial-admin-pw"),
+    )
+    app = _build_app(monkeypatch, tmp_path)
+    caller = app.test_client()
+    other = app.test_client()
+
+    gen_before = current_generation()
+    for client in (caller, other):
+        with client.session_transaction() as sess:
+            sess["logged_in"] = True
+            sess["gen"] = gen_before
+        assert client.get("/api/system/session").status_code == 200
+
+    resp = caller.post(
+        "/api/system/session/password",
+        json={
+            "current_password": "initial-admin-pw",
+            "new_password": "rotated-admin-pw",
+        },
+    )
+    assert resp.status_code == 204
+    assert current_generation() > gen_before
+
+    # Caller's browser session was re-stamped and stays signed in.
+    assert caller.get("/api/system/session").status_code == 200
+    # Other browser cookie carrying the old generation is now revoked (401).
+    assert other.get("/api/system/session").status_code == 401

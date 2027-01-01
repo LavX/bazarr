@@ -135,9 +135,13 @@ def _validate_password(
 
 
 def _sync_bootstrap_login_after_credential_change(
-    settings_obj: Any, *, is_bootstrap: bool
+    settings_obj: Any,
+    *,
+    is_bootstrap: bool,
+    revoke_sessions: bool = False,
 ) -> None:
-    """Clear cached credential checks and blank stale legacy config.yaml fields.
+    """Clear cached credential checks, blank stale legacy config.yaml fields,
+    and advance ``auth.session_generation`` when requested.
 
     ``utilities.helper.read_stored_login()`` and ``app.config.validate_auth()``
     delegate to ``app.auth.store.bootstrap_login()`` (backed by ``users``) once
@@ -145,12 +149,17 @@ def _sync_bootstrap_login_after_credential_change(
     those legacy config fields blank prevents stale values from shadowing the
     updated bootstrap admin row and avoids writing password hashes back to disk.
     """
+    from app.config import settings as live_settings
     from utilities.helper import clear_verified_credentials_cache
 
     clear_verified_credentials_cache()
     if is_bootstrap and hasattr(settings_obj, "auth"):
         settings_obj.auth.username = ""
         settings_obj.auth.password = ""
+    if revoke_sessions and is_bootstrap and settings_obj is live_settings:
+        from app.auth.generation import revoke_all_sessions
+
+        revoke_all_sessions()
 
 
 def _validate_permissions(permissions: Any) -> list[str]:
@@ -628,7 +637,9 @@ def update_user(
         db.flush()
         if "password_hash" in updates:
             _sync_bootstrap_login_after_credential_change(
-                cfg, is_bootstrap=int(user.is_bootstrap) == 1
+                cfg,
+                is_bootstrap=int(user.is_bootstrap) == 1,
+                revoke_sessions=True,
             )
         auth_store.invalidate_cache()
 
@@ -694,6 +705,12 @@ def rotate_user_key(
     user, role = row
 
     master_key = _master_key_for(cfg)
+    prior_hash = user.api_key_hash
+    prior_enc = user.api_key_enc
+    prior_prefix = user.api_key_prefix
+    prior_epoch = int(user.auth_epoch)
+    prior_updated_at = user.updated_at
+
     new_key = generate_key()
     db.execute(
         update(TableUsers)
@@ -702,19 +719,35 @@ def rotate_user_key(
             api_key_hash=hash_key(new_key, master_key=master_key),
             api_key_enc=encrypt_key(new_key, master_key=master_key),
             api_key_prefix=key_prefix(new_key),
-            auth_epoch=int(user.auth_epoch) + 1,
+            auth_epoch=prior_epoch + 1,
             updated_at=_utcnow(),
         )
     )
     db.flush()
 
     if int(user.is_bootstrap) == 1:
-        if mirror_fn is not None:
-            mirror_fn(new_key)
-        else:
-            from app.config import mirror_admin_apikey
+        try:
+            if mirror_fn is not None:
+                mirror_fn(new_key)
+            else:
+                from app.config import mirror_admin_apikey
 
-            mirror_admin_apikey(new_key)
+                mirror_admin_apikey(new_key)
+        except Exception:
+            db.execute(
+                update(TableUsers)
+                .where(TableUsers.id == int(user.id))
+                .values(
+                    api_key_hash=prior_hash,
+                    api_key_enc=prior_enc,
+                    api_key_prefix=prior_prefix,
+                    auth_epoch=prior_epoch,
+                    updated_at=prior_updated_at,
+                )
+            )
+            db.flush()
+            auth_store.invalidate_cache()
+            raise
 
     auth_store.invalidate_cache()
     refreshed = db.execute(
@@ -842,7 +875,9 @@ def change_own_password(
     )
     db.flush()
     _sync_bootstrap_login_after_credential_change(
-        cfg, is_bootstrap=int(user.is_bootstrap) == 1
+        cfg,
+        is_bootstrap=int(user.is_bootstrap) == 1,
+        revoke_sessions=True,
     )
     auth_store.invalidate_cache()
     return new_epoch

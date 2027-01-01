@@ -9,6 +9,10 @@ from typing import Any
 from flask import after_this_request, g, request
 from flask_restx import Namespace, Resource
 
+from api.password_confirm import (
+    password_confirm_refusal,
+    password_confirmation_live,
+)
 from api.utils import authenticate
 from app.auth import service
 
@@ -133,6 +137,8 @@ class SystemUserDetail(Resource):
                 else None
             )
             password = payload["password"] if "password" in payload else None
+            if password is not None and not password_confirmation_live():
+                return password_confirm_refusal()
             user = service.update_user(
                 user_id,
                 role_id=role_id,
