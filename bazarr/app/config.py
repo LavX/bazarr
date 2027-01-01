@@ -824,6 +824,15 @@ validators = [
         is_type_of=str,
         is_in=["auto", "always", "never"],
     ),
+    Validator(
+        "auth.password_min_length",
+        must_exist=True,
+        default=8,
+        is_type_of=int,
+        gte=1,
+        lte=128,
+        condition=is_not_bool,
+    ),
     # Which batch of signed session cookies is still honoured. Logout, a
     # password change and an auth-type change advance it, and a cookie issued
     # under an earlier number stops working. Server-owned: the settings read

@@ -7,7 +7,7 @@ import threading
 from collections import OrderedDict
 from functools import wraps
 
-from flask import after_this_request, request, session
+from flask import after_this_request, g, request, session
 from flask_restx import Resource, Namespace, reqparse
 
 from api.utils import authenticate
@@ -16,7 +16,10 @@ from app.auth import (
     establish_session,
     is_session_authenticated,
     mark_password_confirmed,
+    service as auth_service,
 )
+from app.auth.store import resolve_api_key
+from app.authz import is_allowed
 from app.config import settings
 from app.auth.generation import between_saves, revoke_signed_in_sessions, stamp_session
 from utilities.helper import (
@@ -124,12 +127,50 @@ class SystemAccount(Resource):
     @api_ns_system_account.response(429, "Too many failed login attempts")
     @api_ns_system_account.response(500, "Unknown authentication type define in config")
     def post(self):
-        """Login or logout from Bazarr UI when using form login"""
+        """Login, logout, or enable sign-in from no-login mode"""
         args = self.post_request_parser.parse_args()
+        action = args.get("action")
+        if action == "enable_signin":
+            if settings.auth.type is not None:
+                return {"message": "Sign-in is already enabled"}, 409
+            header_key = request.headers.get("X-API-KEY")
+            if header_key:
+                principal = resolve_api_key(header_key)
+                if principal is None:
+                    return {
+                        "message": "Authentication required",
+                        "reason": "unauthenticated",
+                        "permission": None,
+                    }, 401
+                if not is_allowed(principal.permissions, {"admin"}):
+                    return {
+                        "message": "Permission 'admin' is required",
+                        "reason": "forbidden",
+                        "permission": "admin",
+                    }, 403
+            elif getattr(g, "principal", None) is not None and not is_allowed(
+                g.principal.permissions, {"admin"}
+            ):
+                return {
+                    "message": "Permission 'admin' is required",
+                    "reason": "forbidden",
+                    "permission": "admin",
+                }, 403
+            try:
+                auth_service.enable_signin(
+                    password=args.get("password") or "",
+                    username=args.get("username"),
+                )
+            except auth_service.AuthServiceError as exc:
+                payload = {"message": exc.message}
+                if exc.code:
+                    payload["code"] = exc.code
+                return payload, exc.status_code
+            return "", 204
+
         if settings.auth.type not in ["form", "basic"]:
             return "Unknown authentication type define in config", 500
 
-        action = args.get("action")
         if action == "login":
             ip = _get_client_ip()
             if _is_rate_limited(ip):

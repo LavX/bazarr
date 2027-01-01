@@ -223,12 +223,22 @@ ROUTES: dict[str, dict[str, Requirement]] = {
     "system/compat/health": {"GET": PUBLIC},
     # --- Authenticated API routes (any signed-in principal) ---
     "system/account/confirm": {"POST": AUTHENTICATED},
+    "system/session": {"GET": AUTHENTICATED},
+    "system/session/password": {"POST": AUTHENTICATED},
+    "system/session/api-key": {"GET": AUTHENTICATED},
+    "system/session/api-key/rotate": {"POST": AUTHENTICATED},
     "system/languages": {"GET": AUTHENTICATED},
     "system/languages/audio": {"GET": AUTHENTICATED},
     "system/languages/profiles": {"GET": AUTHENTICATED},
     "system/releases": {"GET": AUTHENTICATED},
     "system/announcements": {"GET": AUTHENTICATED, "POST": _ADMIN},
     "system/announcements/legacy-translator-stopped": {"POST": _ADMIN},
+    # --- Users and roles administration ---
+    "system/users": {"GET": _ADMIN, "POST": _ADMIN},
+    "system/users/<int:user_id>": {"GET": _ADMIN, "PATCH": _ADMIN, "DELETE": _ADMIN},
+    "system/users/<int:user_id>/api-key/rotate": {"POST": _ADMIN},
+    "system/roles": {"GET": _ADMIN, "POST": _ADMIN},
+    "system/roles/<int:role_id>": {"GET": _ADMIN, "PATCH": _ADMIN, "DELETE": _ADMIN},
     # --- Discover ---
     "discover/search": {"POST": _DISCOVER},
     "discover/preview": {"GET": _DISCOVER},

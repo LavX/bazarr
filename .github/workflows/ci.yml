@@ -699,12 +699,15 @@ jobs:
             tests/bazarr/test_provider_hub_language_fallback.py \
             tests/bazarr/test_provider_hub_release_scoring.py \
             tests/bazarr/test_provider_score_modifier.py \
+            tests/bazarr/test_roles_api.py \
             tests/bazarr/test_scheduler_session_cleanup.py \
             tests/bazarr/test_secret_store_crypto.py \
             tests/bazarr/test_secret_store_e2e.py \
             tests/bazarr/test_secret_store_migration.py \
             tests/bazarr/test_secret_store_registry.py \
             tests/bazarr/test_secret_store_scrub.py \
+            tests/bazarr/test_session_endpoint.py \
+            tests/bazarr/test_settings_projection.py \
             tests/bazarr/test_signalr_client.py \
             tests/bazarr/test_sonarr_sync_episodes.py \
             tests/bazarr/test_sql_profiler.py \
@@ -730,6 +733,7 @@ jobs:
             tests/bazarr/test_machine_translated_history_migration.py \
             tests/bazarr/test_upgrade_embedded_history.py \
             tests/bazarr/test_upgrade_subtitle_toggles.py \
+            tests/bazarr/test_users_api.py \
             tests/test_save_hi_metadata.py \
             tests/subliminal_patch/test_core.py \
             tests/subliminal_patch/test_episode_gate.py \
