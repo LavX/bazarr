@@ -49,6 +49,7 @@ HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
 HOST_EVENTS = "host.events.v1"
 HOST_EGRESS = "host.egress.v1"
+HOST_MANAGED_SERVICE = "host.managed_service.v1"
 AI_TRANSFORM_BACKEND_CAPABILITY = "ai_translator.backend.v1"
 
 _SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
@@ -79,6 +80,7 @@ CAPABILITIES: Mapping[str, str] = {
     HOST_JOBS: DELIVERY_CALL,
     HOST_EVENTS: DELIVERY_CALL,
     HOST_EGRESS: DELIVERY_CALL,
+    HOST_MANAGED_SERVICE: DELIVERY_CALL,
 }
 
 # Catalog manifests that predate ``requires`` say the same thing with a flag.
@@ -193,10 +195,10 @@ def _eligible(capability: str, installation) -> bool:
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
-    if capability == HOST_EGRESS:
+    if capability in (HOST_EGRESS, HOST_MANAGED_SERVICE):
         return kind_of(
             installation
-        ) == EGRESS_PROXY and HOST_EGRESS in declared_capabilities(
+        ) == EGRESS_PROXY and capability in declared_capabilities(
             _manifest_of(installation)
         )
     if capability in (
@@ -331,6 +333,7 @@ def resolve(capability: str, installation, settings=None) -> Binding:
             HOST_JOBS,
             HOST_EVENTS,
             HOST_EGRESS,
+            HOST_MANAGED_SERVICE,
         ):
             return Binding(capability, SOURCE_HOST, True)
         if capability == HOST_PLUGINS:
@@ -1622,6 +1625,18 @@ def host_call_handlers(
 
         handlers[HOST_EGRESS] = lambda payload, timeout, cancelled: (
             host_ops.host_egress_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
+        )
+    if _eligible(HOST_MANAGED_SERVICE, installation):
+        from . import host_ops
+
+        handlers[HOST_MANAGED_SERVICE] = lambda payload, timeout, cancelled: (
+            host_ops.host_managed_service_call(
                 payload,
                 timeout,
                 cancelled,

@@ -40,6 +40,7 @@ trickles bytes therefore cannot hold a connection slot for longer than that.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import http.client
@@ -55,6 +56,7 @@ import socketserver
 import sys
 import threading
 import time
+import urllib.parse
 
 from typing import Any, Mapping
 
@@ -63,7 +65,10 @@ __all__ = [
     "ADMIN_PORT",
     "ENV_ADMIN_SHA256",
     "ENV_ADMIN_PORT",
+    "ENV_ALLOW_EGRESS_NET",
     "ENV_ALLOW_NET",
+    "ENV_CONTROL_PORT",
+    "ENV_EGRESS_PROXY_URL",
     "ENV_MAX_BODY",
     "ENV_MAX_RESPONSE",
     "ENV_PORT",
@@ -78,8 +83,10 @@ __all__ = [
     "MAX_CONCURRENT",
     "MAX_LEASES",
     "ROUTE_PROFILE_AI_HARNESS",
+    "ROUTE_PROFILE_EGRESS_PROXY",
     "ROUTE_PROFILE_FLARESOLVERR",
     "ROUTE_PROFILE_WHISPER_GPU",
+    "inject_flaresolverr_proxy",
     "main",
     "token_digest",
 ]
@@ -92,6 +99,9 @@ ENV_UPSTREAM = "BAZARR_FRONT_UPSTREAM"
 ENV_PORT = "BAZARR_FRONT_PORT"
 ENV_ADMIN_PORT = "BAZARR_FRONT_ADMIN_PORT"
 ENV_ALLOW_NET = "BAZARR_FRONT_ALLOW_NET"
+ENV_ALLOW_EGRESS_NET = "BAZARR_FRONT_ALLOW_EGRESS_NET"
+ENV_CONTROL_PORT = "BAZARR_FRONT_CONTROL_PORT"
+ENV_EGRESS_PROXY_URL = "BAZARR_FRONT_EGRESS_PROXY_URL"
 ENV_MAX_BODY = "BAZARR_FRONT_MAX_BODY"
 ENV_MAX_RESPONSE = "BAZARR_FRONT_MAX_RESPONSE"
 ENV_UPSTREAM_TIMEOUT = "BAZARR_FRONT_UPSTREAM_TIMEOUT"
@@ -99,10 +109,12 @@ ENV_ROUTE_PROFILE = "BAZARR_FRONT_ROUTE_PROFILE"
 ROUTE_PROFILE_FLARESOLVERR = "flaresolverr"
 ROUTE_PROFILE_AI_HARNESS = "ai_harness"
 ROUTE_PROFILE_WHISPER_GPU = "whisper_gpu"
+ROUTE_PROFILE_EGRESS_PROXY = "egress_proxy"
 _ROUTE_PROFILES = (
     ROUTE_PROFILE_FLARESOLVERR,
     ROUTE_PROFILE_AI_HARNESS,
     ROUTE_PROFILE_WHISPER_GPU,
+    ROUTE_PROFILE_EGRESS_PROXY,
 )
 
 MAX_LEASES = 256
@@ -155,6 +167,40 @@ _WHISPER_GPU_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     ("POST", re.compile(r"\A/v1/audio/transcriptions\Z")),
     ("POST", re.compile(r"\A/v1/audio/translations\Z")),
 )
+_EGRESS_CONTROL_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    ("GET", re.compile(r"\A/v1/vpn/status\Z")),
+    ("PUT", re.compile(r"\A/v1/vpn/status\Z")),
+    ("GET", re.compile(r"\A/v1/publicip/ip\Z")),
+    ("GET", re.compile(r"\A/v1/vpn/settings\Z")),
+    ("GET", re.compile(r"\A/v1/portforward\Z")),
+    ("GET", re.compile(r"\A/v1/dns/status\Z")),
+)
+_EGRESS_PROXY_URL_RE = re.compile(r"\Ahttp://[A-Za-z0-9._-]+:[0-9]{1,5}\Z")
+_CONNECT_AUTHORITY_RE = re.compile(
+    r"\A(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]{1,253}):[0-9]{1,5}\Z"
+)
+
+
+def inject_flaresolverr_proxy(body: bytes, proxy_url: str | None) -> bytes:
+    """Inject ``proxy: {url}`` into FlareSolverr ``sessions.create`` and unproxied ``request.*`` payloads."""
+    if not proxy_url or not body:
+        return body
+    try:
+        doc = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return body
+    if not isinstance(doc, dict):
+        return body
+    cmd = str(doc.get("cmd") or "").strip()
+    if cmd == "sessions.create" or (
+        cmd.startswith("request.") and not doc.get("proxy")
+    ):
+        updated = dict(doc)
+        updated["proxy"] = {"url": proxy_url}
+        return json.dumps(updated, separators=(",", ":")).encode("utf-8")
+    return body
+
+
 _UPSTREAM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9.-]{0,252}):([0-9]{1,5})\Z")
 _CONTENT_TYPE_RE = re.compile(r'[A-Za-z0-9!#$&^_.+/;=" -]{1,200}\Z')
 _UNAUTHORIZED = b'{"error": "unauthorized"}'
@@ -208,6 +254,9 @@ class FrontConfig:
         port: int = FRONT_PORT,
         admin_port: int = ADMIN_PORT,
         allow_net: str | None = None,
+        allow_egress_net: str | None = None,
+        control_port: int | None = None,
+        egress_proxy_url: str | None = None,
         max_body: int = DEFAULT_MAX_BODY,
         max_response: int = DEFAULT_MAX_RESPONSE,
         upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT,
@@ -221,6 +270,12 @@ class FrontConfig:
             or not 0 <= admin_port <= 65535
         ):
             raise ValueError("a port is out of range")
+        if control_port is not None and not 1 <= control_port <= 65535:
+            raise ValueError("control_port is out of range")
+        if egress_proxy_url is not None and not _EGRESS_PROXY_URL_RE.fullmatch(
+            egress_proxy_url
+        ):
+            raise ValueError("egress_proxy_url must be http://host:port")
         if port and port == admin_port:
             raise ValueError("the proxy and admin ports must differ")
         if (
@@ -235,10 +290,17 @@ class FrontConfig:
         self.admin_digest = bytes.fromhex(admin_sha256)
         self.upstream_host = upstream_host
         self.upstream_port = upstream_port
+        self.control_port = control_port
+        self.egress_proxy_url = egress_proxy_url
         self.port = port
         self.admin_port = admin_port
         self.allow_net = (
             ipaddress.ip_network(allow_net, strict=False) if allow_net else None
+        )
+        self.allow_egress_net = (
+            ipaddress.ip_network(allow_egress_net, strict=False)
+            if allow_egress_net
+            else None
         )
         self.max_body = max_body
         self.max_response = max_response
@@ -251,13 +313,17 @@ class FrontConfig:
         found = _UPSTREAM_RE.fullmatch(env.get(ENV_UPSTREAM, ""))
         if not found:
             raise ValueError("the upstream must be host:port")
+        raw_ctrl = env.get(ENV_CONTROL_PORT) or ""
         return cls(
             admin_sha256=env.get(ENV_ADMIN_SHA256, ""),
             upstream_host=found.group(1),
             upstream_port=int(found.group(2)),
+            control_port=int(raw_ctrl) if raw_ctrl.strip() else None,
+            egress_proxy_url=(env.get(ENV_EGRESS_PROXY_URL) or "").strip() or None,
             port=int(env.get(ENV_PORT) or FRONT_PORT),
             admin_port=int(env.get(ENV_ADMIN_PORT) or ADMIN_PORT),
             allow_net=env.get(ENV_ALLOW_NET) or None,
+            allow_egress_net=env.get(ENV_ALLOW_EGRESS_NET) or None,
             max_body=int(env.get(ENV_MAX_BODY) or DEFAULT_MAX_BODY),
             max_response=int(env.get(ENV_MAX_RESPONSE) or DEFAULT_MAX_RESPONSE),
             upstream_timeout=float(
@@ -403,6 +469,39 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if target != ADMIN_PATH:
                 return self._unauthorized()
             return self._admin(server)
+        if server.config.route_profile == ROUTE_PROFILE_EGRESS_PROXY:
+            if self.command == "CONNECT":
+                return self._handle_egress_connect(server)
+            if target.startswith(("http://", "https://")):
+                return self._handle_egress_http_proxy(server)
+            if server.config.control_port is None:
+                return self._reply(404, b'{"error": "not found"}')
+            matched = _AI_HARNESS_PATH_RE.fullmatch(target)
+            if matched is None or not server.leases.allows(matched.group(1)):
+                return self._unauthorized()
+            subpath = matched.group(2)
+            path_known = any(
+                pat.fullmatch(subpath) is not None for _, pat in _EGRESS_CONTROL_ROUTES
+            )
+            if not path_known:
+                return self._reply(404, b'{"error": "not found"}')
+            allowed = any(
+                m == self.command and pat.fullmatch(subpath) is not None
+                for m, pat in _EGRESS_CONTROL_ROUTES
+            )
+            if not allowed:
+                return self._reply(405, b"{}")
+            extra_headers = {}
+            api_key = server.upstream_state.get("control_api_key")
+            if api_key:
+                extra_headers["X-API-Key"] = str(api_key)
+            return self._proxy(
+                server,
+                method=self.command,
+                upstream_path=subpath,
+                upstream_port=server.config.control_port,
+                extra_headers=extra_headers,
+            )
         if server.config.route_profile in (
             ROUTE_PROFILE_AI_HARNESS,
             ROUTE_PROFILE_WHISPER_GPU,
@@ -435,7 +534,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(405, b"{}")
         self._proxy(server, method="POST", upstream_path="/v1")
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _handle
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = (
+        do_CONNECT
+    ) = _handle
 
     def _bearer_ok(self, server: "FrontServer") -> bool:
         header = self.headers.get("Authorization") or ""
@@ -479,8 +580,254 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("bad lease set")
         except (ValueError, KeyError, TypeError):
             return self._reply(400, b'{"error": "bad request"}')
+
+        def _valid_header_val(raw: Any) -> str | None:
+            if not isinstance(raw, str):
+                return None
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+                return None
+            return raw
+
+        pending_updates: dict[str, str | None] = {}
+        for key in ("control_api_key", "proxy_auth_header"):
+            if key in document and document[key] is not None:
+                val = _valid_header_val(document[key])
+                if val is None:
+                    return self._reply(400, b'{"error": "bad request"}')
+                pending_updates[key] = val or None
+        if "egress_proxy_url" in document and document["egress_proxy_url"] is not None:
+            raw_ep = document["egress_proxy_url"]
+            if not isinstance(raw_ep, str):
+                return self._reply(400, b'{"error": "bad request"}')
+            if raw_ep == "":
+                pending_updates["egress_proxy_url"] = None
+            elif _EGRESS_PROXY_URL_RE.fullmatch(raw_ep):
+                pending_updates["egress_proxy_url"] = raw_ep
+            else:
+                return self._reply(400, b'{"error": "bad request"}')
         count = server.leases.replace(bytes.fromhex(item) for item in tokens)
+        for key, val in pending_updates.items():
+            if val is None:
+                server.upstream_state.pop(key, None)
+            else:
+                server.upstream_state[key] = val
         self._reply(200, json.dumps({"count": count}).encode())
+
+    def _egress_proxy_authorized(self, server: "FrontServer") -> bool:
+        """Authorize an egress proxy request via lease Basic auth or Internal egress-net peer."""
+        egress_net = server.config.allow_egress_net
+        if egress_net is not None:
+            try:
+                peer = ipaddress.ip_address(self.client_address[0])
+                if peer in egress_net:
+                    return True
+            except ValueError:
+                pass
+        auth = self.headers.get("Proxy-Authorization") or ""
+        if auth.lower().startswith("basic "):
+            try:
+                raw = base64.b64decode(
+                    auth[6:].strip().encode("ascii"), validate=True
+                ).decode("utf-8")
+            except Exception:
+                return False
+            _, _, pwd = raw.partition(":")
+            token = pwd or raw
+            if server.leases.allows(token):
+                return True
+        return False
+
+    def _handle_egress_connect(self, server: "FrontServer") -> None:
+        if not self._egress_proxy_authorized(server):
+            return self._unauthorized()
+        target = self.path.strip()
+        if not _CONNECT_AUTHORITY_RE.fullmatch(target):
+            return self._reply(400, b'{"error": "bad request"}')
+        cfg = server.config
+        try:
+            up = socket.create_connection(
+                (cfg.upstream_host, cfg.upstream_port),
+                timeout=min(cfg.upstream_timeout, 15.0),
+            )
+        except OSError:
+            return self._reply(502, b'{"error": "upstream unavailable"}')
+        try:
+            req_lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+            up_auth = server.upstream_state.get("proxy_auth_header")
+            if up_auth:
+                req_lines.append(f"Proxy-Authorization: {up_auth}")
+            up.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("latin-1"))
+            head = bytearray()
+            while len(head) < 16384 and b"\r\n\r\n" not in head:
+                chunk = up.recv(4096)
+                if not chunk:
+                    break
+                head.extend(chunk)
+            idx = head.find(b"\r\n\r\n")
+            if idx < 0:
+                return self._reply(502, b'{"error": "upstream reply refused"}')
+            status_line = bytes(head[: head.find(b"\r\n")]).decode(
+                "latin-1", errors="replace"
+            )
+            parts = status_line.split(" ")
+            code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 502
+            if not 200 <= code < 300:
+                return self._reply(502, b'{"error": "upstream refused connect"}')
+            rem = bytes(head[idx + 4 :])
+            self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if rem:
+                self.request.sendall(rem)
+            socks = [self.request, up]
+            while socks:
+                readable, _, errored = select.select(
+                    socks, [], socks, cfg.upstream_timeout
+                )
+                if errored or not readable:
+                    break
+                for src in list(readable):
+                    dst = up if src is self.request else self.request
+                    data = src.recv(CHUNK)
+                    if not data:
+                        try:
+                            dst.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                        socks.remove(src)
+                        continue
+                    dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                up.close()
+            except OSError:
+                pass
+            self.close_connection = True
+
+    @staticmethod
+    def _hop_by_hop_headers(header_items: list[tuple[str, str]]) -> frozenset[str]:
+        names = {
+            "connection",
+            "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "proxy-connection",
+            "te",
+            "trailers",
+            "transfer-encoding",
+            "upgrade",
+        }
+        for k, v in header_items:
+            if k.lower() == "connection":
+                for tok in v.split(","):
+                    cleaned = tok.strip().lower()
+                    if cleaned:
+                        names.add(cleaned)
+        return frozenset(names)
+
+    def _handle_egress_http_proxy(self, server: "FrontServer") -> None:
+        if not self._egress_proxy_authorized(server):
+            return self._unauthorized()
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in self.path):
+            return self._reply(400, b'{"error": "bad request"}')
+        try:
+            parsed_target = urllib.parse.urlsplit(self.path)
+            host = (parsed_target.hostname or "").strip()
+            port = parsed_target.port
+        except ValueError:
+            return self._reply(400, b'{"error": "bad request"}')
+        if not host or any(ch.isspace() or ord(ch) < 0x20 for ch in host):
+            return self._reply(400, b'{"error": "bad request"}')
+        rendered = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        target_host = f"{rendered}:{port}" if port is not None else rendered
+
+        config = server.config
+        req_headers = list(self.headers.items())
+        req_hop = self._hop_by_hop_headers(req_headers)
+        body: bytes = b""
+        if self.headers.get("Content-Length") is not None or self.command in (
+            "POST",
+            "PUT",
+            "PATCH",
+        ):
+            if self.headers.get("Content-Length") is not None:
+                read_body = self._read_body(config.max_body)
+                if read_body is None:
+                    return
+                body = read_body
+            elif self.headers.get("Transfer-Encoding"):
+                return self._reply(411, b"{}")
+
+        connection = http.client.HTTPConnection(
+            config.upstream_host, config.upstream_port, timeout=config.upstream_timeout
+        )
+        connection.set_debuglevel(0)
+        deadline = _Deadline(
+            config.upstream_timeout, lambda: self.request, lambda: connection.sock
+        )
+        try:
+            try:
+                connection.putrequest(
+                    self.command,
+                    self.path,
+                    skip_host=True,
+                    skip_accept_encoding=True,
+                )
+                connection.putheader("Host", target_host)
+                connection.putheader("Connection", "close")
+                for h_name, h_val in req_headers:
+                    low = h_name.lower()
+                    if low in req_hop or low in ("host", "content-length"):
+                        continue
+                    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in h_name) or any(
+                        (ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F
+                        for ch in h_val
+                    ):
+                        continue
+                    connection.putheader(h_name, h_val)
+                up_auth = server.upstream_state.get("proxy_auth_header")
+                if up_auth:
+                    connection.putheader("Proxy-Authorization", str(up_auth))
+                if body or self.headers.get("Content-Length") is not None:
+                    connection.putheader("Content-Length", str(len(body)))
+                connection.endheaders()
+                if body:
+                    connection.send(body)
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException):
+                return self._reply(502, b'{"error": "upstream unavailable"}')
+
+            resp_headers = list(response.getheaders())
+            resp_hop = self._hop_by_hop_headers(resp_headers)
+            resp_body = bytearray()
+            while True:
+                chunk = response.read(CHUNK)
+                if not chunk:
+                    break
+                if len(resp_body) + len(chunk) > config.max_response:
+                    return self._reply(502, b'{"error": "upstream response too large"}')
+                resp_body.extend(chunk)
+            try:
+                self.send_response(response.status, response.reason)
+                for h_name, h_val in resp_headers:
+                    low = h_name.lower()
+                    if low in resp_hop or low == "content-length":
+                        continue
+                    self.send_header(h_name, h_val)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command != "HEAD" and resp_body:
+                    self.wfile.write(bytes(resp_body))
+            except (OSError, ValueError):
+                pass
+            self.close_connection = True
+        finally:
+            deadline.cancel()
+            try:
+                connection.close()
+            except Exception:
+                pass
 
     # ---------------------------------------------------------------- proxy
 
@@ -537,36 +884,61 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return data
 
     def _proxy(
-        self, server: "FrontServer", *, method: str = "POST", upstream_path: str = "/v1"
+        self,
+        server: "FrontServer",
+        *,
+        method: str = "POST",
+        upstream_path: str = "/v1",
+        upstream_port: int | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        host_header: str | None = None,
     ) -> None:
         config = server.config
+        target_port = config.upstream_port if upstream_port is None else upstream_port
         content_length = 0
         first_chunk = b""
         body_limit = BODY_DEADLINE
         upload_started = time.monotonic()
-        if method == "POST":
+        flaresolverr_proxy = (
+            server.upstream_state.get("egress_proxy_url") or config.egress_proxy_url
+            if config.route_profile == ROUTE_PROFILE_FLARESOLVERR
+            else None
+        )
+        if method in ("POST", "PUT"):
             parsed_length = self._parse_content_length(config.max_body)
             if parsed_length is None:
                 return
             content_length = parsed_length
             body_limit = self._body_deadline_for(content_length)
             upload_started = time.monotonic()
-            first_target = min(CHUNK, content_length)
-            if first_target > 0:
-                first_deadline = _Deadline(body_limit, lambda: self.request)
+            if flaresolverr_proxy and content_length <= config.max_body:
+                body_deadline = _Deadline(body_limit, lambda: self.request)
                 try:
-                    data = self._read_exact(first_target)
+                    full_body = self._read_exact(content_length)
                 finally:
-                    first_deadline.cancel()
-                if data is None:
+                    body_deadline.cancel()
+                if full_body is None:
                     self.close_connection = True
                     return
-                first_chunk = data
+                first_chunk = inject_flaresolverr_proxy(full_body, flaresolverr_proxy)
+                content_length = len(first_chunk)
+            else:
+                first_target = min(CHUNK, content_length)
+                if first_target > 0:
+                    first_deadline = _Deadline(body_limit, lambda: self.request)
+                    try:
+                        data = self._read_exact(first_target)
+                    finally:
+                        first_deadline.cancel()
+                    if data is None:
+                        self.close_connection = True
+                        return
+                    first_chunk = data
         content_type = self.headers.get("Content-Type") or "application/json"
         if not _CONTENT_TYPE_RE.fullmatch(content_type):
             content_type = "application/json"
         connection = http.client.HTTPConnection(
-            config.upstream_host, config.upstream_port, timeout=config.upstream_timeout
+            config.upstream_host, target_port, timeout=config.upstream_timeout
         )
         connection.set_debuglevel(0)
         upstream_sock = None
@@ -589,10 +961,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     skip_accept_encoding=True,
                 )
                 connection.putheader(
-                    "Host", "%s:%d" % (config.upstream_host, config.upstream_port)
+                    "Host",
+                    host_header
+                    if host_header is not None
+                    else "%s:%d" % (config.upstream_host, target_port),
                 )
                 connection.putheader("Connection", "close")
-                if method == "POST":
+                if extra_headers:
+                    for h_name, h_val in extra_headers.items():
+                        connection.putheader(h_name, h_val)
+                if method in ("POST", "PUT"):
                     connection.putheader("Content-Type", content_type)
                     connection.putheader("Content-Length", str(content_length))
                 connection.endheaders()
@@ -767,12 +1145,16 @@ class FrontServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         *,
         role: str = ROLE_PROXY,
         clock=time.monotonic,
+        upstream_state: dict[str, Any] | None = None,
     ):
         if role not in (ROLE_PROXY, ROLE_ADMIN):
             raise ValueError("role must be proxy or admin")
         self.role = role
         self.config = config
         self.leases = leases if leases is not None else LeaseSet()
+        self.upstream_state: dict[str, Any] = (
+            upstream_state if upstream_state is not None else {}
+        )
         self._slots = threading.BoundedSemaphore(
             MAX_ADMIN_CONCURRENT if role == ROLE_ADMIN else MAX_CONCURRENT
         )
@@ -790,13 +1172,18 @@ class FrontServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
     def on_allowed_network(self, connection: socket.socket) -> bool:
         net = self.config.allow_net
-        if net is None:
+        egress_net = self.config.allow_egress_net
+        if net is None and egress_net is None:
             return True
         try:
             local = ipaddress.ip_address(connection.getsockname()[0])
         except (OSError, ValueError, IndexError):
             return False
-        return local in net
+        if net is not None and local in net:
+            return True
+        if self.role == ROLE_PROXY and egress_net is not None and local in egress_net:
+            return True
+        return False
 
     def verify_request(self, request, client_address) -> bool:
         """Drop a connection from outside the allowed network before a byte of it is read."""
@@ -856,8 +1243,21 @@ def main(environ: Mapping[str, str] | None = None) -> int:
     http.client._MAXLINE = 16384
     http.client._MAXHEADERS = 32
     leases = LeaseSet()
-    proxy = FrontServer(("0.0.0.0", config.port), config, leases, role=ROLE_PROXY)
-    admin = FrontServer(("0.0.0.0", config.admin_port), config, leases, role=ROLE_ADMIN)
+    shared_state: dict[str, Any] = {}
+    proxy = FrontServer(
+        ("0.0.0.0", config.port),
+        config,
+        leases,
+        role=ROLE_PROXY,
+        upstream_state=shared_state,
+    )
+    admin = FrontServer(
+        ("0.0.0.0", config.admin_port),
+        config,
+        leases,
+        role=ROLE_ADMIN,
+        upstream_state=shared_state,
+    )
 
     def stop(_signum, _frame) -> None:
         for server in (proxy, admin):

@@ -46,7 +46,10 @@ from typing import Any, Callable, Mapping, Sequence
 
 from secret_store.scrub import scrub_text
 
-from ..service_spec import is_allowed_cache_volume_target
+from ..service_spec import (
+    is_allowed_cache_volume_target,
+    is_allowed_state_volume_target,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,8 @@ __all__ = [
     "ALLOWED_CACHE_VOLUME_TARGETS",
     "ALLOWED_GPU_DEVICES",
     "ALLOWED_ROUTES",
+    "ALLOWED_TUN_DEVICE",
+    "ALLOWED_VPN_CAP",
     "API_VERSION_CEILING",
     "API_VERSION_FLOOR",
     "CACHE_VOLUME_NAME_RE",
@@ -65,12 +70,14 @@ __all__ = [
     "DockerRefused",
     "DockerUnavailable",
     "Endpoint",
+    "STATE_VOLUME_NAME_RE",
     "check_create_body",
     "endpoint_from_env",
     "excluded_gpu_gids",
     "is_allowed_gpu_device",
     "is_valid_cache_volume_mount",
     "is_valid_gpu_group_add",
+    "is_valid_state_volume_mount",
     "parse_endpoint",
 ]
 
@@ -102,12 +109,19 @@ MAX_IMAGE_REF_CHARS = 255 + len("@sha256:") + 64
 _IMAGE_SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*\Z")
 
 _ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
+_MANAGED_CONTAINER_NAME_PAT = r"bazarr-plus-[0-9a-f]{8}-[a-z][a-z0-9_]{1,63}-daemon"
 _CACHE_VOLUME_NAME_PAT = r"bazarr-plus-[0-9a-f]{8}-[a-z][a-z0-9_]{1,63}-cache"
 CACHE_VOLUME_NAME_RE = re.compile(rf"^{_CACHE_VOLUME_NAME_PAT}\Z")
+_STATE_VOLUME_NAME_PAT = r"bazarr-plus-[0-9a-f]{8}-[a-z][a-z0-9_]{1,63}-state"
+STATE_VOLUME_NAME_RE = re.compile(rf"^{_STATE_VOLUME_NAME_PAT}\Z")
 # The cache target the built-in legacy GPU specs use. Any target ``is_allowed_cache_volume_target`` accepts is
 # allowed; this set stays for callers that name the legacy target.
 ALLOWED_CACHE_VOLUME_TARGETS = frozenset({"/home/ubuntu/.cache/huggingface"})
 ALLOWED_GPU_DEVICES = frozenset({"/dev/dri", "/dev/kfd"})
+ALLOWED_TUN_DEVICE = "/dev/net/tun"
+ALLOWED_VPN_CAP = "NET_ADMIN"
+_MAX_ARCHIVE_BYTES = 2 * MIB
+_MAX_LOGS_BYTES = 256 * 1024
 _RENDER_NODE_RE = re.compile(r"^/dev/dri/renderD[0-9]{1,6}\Z")
 _NUMERIC_GID_RE = re.compile(r"^[1-9][0-9]{0,9}\Z")
 # (method, path after the version prefix). The pull route is the one streaming answer.
@@ -121,6 +135,8 @@ ALLOWED_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = tuple(
         ("POST", rf"^/containers/{_ID}/start$"),
         ("POST", rf"^/containers/{_ID}/stop$"),
         ("DELETE", rf"^/containers/{_ID}$"),
+        ("PUT", rf"^/containers/{_ID}/archive$"),
+        ("GET", rf"^/containers/{_MANAGED_CONTAINER_NAME_PAT}/logs$"),
         (
             "GET",
             r"^/images/(?!.*(?:\.\.|//))[a-z0-9][a-z0-9._:/@-]{0,%d}/json$"
@@ -135,6 +151,8 @@ ALLOWED_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = tuple(
         ("POST", rf"^/networks/{_ID}/disconnect$"),
         ("GET", rf"^/volumes/{_CACHE_VOLUME_NAME_PAT}$"),
         ("DELETE", rf"^/volumes/{_CACHE_VOLUME_NAME_PAT}$"),
+        ("GET", rf"^/volumes/{_STATE_VOLUME_NAME_PAT}$"),
+        ("DELETE", rf"^/volumes/{_STATE_VOLUME_NAME_PAT}$"),
     )
 )
 
@@ -327,8 +345,13 @@ def is_valid_gpu_group_add(
     return True
 
 
-def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool:
-    """Whether ``mount`` is a strictly allowlisted Bazarr-managed named cache volume mount."""
+def _is_valid_named_volume_mount(
+    mount: Any,
+    *,
+    name_re: re.Pattern[str],
+    target_ok: Callable[[str], bool],
+    strict_keys: bool = True,
+) -> bool:
     if not isinstance(mount, Mapping) or mount.get("Type") != "volume":
         return False
     allowed_keys = (
@@ -353,9 +376,9 @@ def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool
     target = mount.get("Target")
     if (
         not isinstance(source, str)
-        or CACHE_VOLUME_NAME_RE.fullmatch(source) is None
+        or name_re.fullmatch(source) is None
         or not isinstance(target, str)
-        or not is_allowed_cache_volume_target(target)
+        or not target_ok(target)
     ):
         return False
     if "ReadOnly" in mount and mount["ReadOnly"] is not None:
@@ -384,6 +407,26 @@ def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool
     return True
 
 
+def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool:
+    """Whether ``mount`` is a strictly allowlisted Bazarr-managed named cache volume mount."""
+    return _is_valid_named_volume_mount(
+        mount,
+        name_re=CACHE_VOLUME_NAME_RE,
+        target_ok=is_allowed_cache_volume_target,
+        strict_keys=strict_keys,
+    )
+
+
+def is_valid_state_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool:
+    """Whether ``mount`` is a strictly allowlisted Bazarr-managed named state volume mount at ``/data``."""
+    return _is_valid_named_volume_mount(
+        mount,
+        name_re=STATE_VOLUME_NAME_RE,
+        target_ok=is_allowed_state_volume_target,
+        strict_keys=strict_keys,
+    )
+
+
 def check_create_body(body: Mapping[str, Any]) -> None:
     """Refuse a container configuration a managed container must never have.
 
@@ -397,7 +440,6 @@ def check_create_body(body: Mapping[str, Any]) -> None:
         raise DockerRefused("privileged containers are never created")
     for key in (
         "Binds",
-        "CapAdd",
         "VolumesFrom",
         "Links",
         "Sysctls",
@@ -412,6 +454,7 @@ def check_create_body(body: Mapping[str, Any]) -> None:
             )
     devices = host.get("Devices")
     has_gpu_devices = False
+    has_tun_device = False
     if devices is not None:
         if not isinstance(devices, list):
             raise DockerRefused(
@@ -427,14 +470,37 @@ def check_create_body(body: Mapping[str, Any]) -> None:
                     or not isinstance(entry.get("PathOnHost"), str)
                     or not isinstance(entry.get("PathInContainer"), str)
                     or not isinstance(entry.get("CgroupPermissions"), str)
-                    or not is_allowed_gpu_device(entry["PathOnHost"])
                     or entry["PathOnHost"] != entry["PathInContainer"]
                     or entry["CgroupPermissions"] != "rw"
                 ):
                     raise DockerRefused(
                         "HostConfig.Devices is not allowed on a managed container"
                     )
-            has_gpu_devices = True
+                path = entry["PathOnHost"]
+                if is_allowed_gpu_device(path):
+                    has_gpu_devices = True
+                elif path == ALLOWED_TUN_DEVICE:
+                    has_tun_device = True
+                else:
+                    raise DockerRefused(
+                        "HostConfig.Devices is not allowed on a managed container"
+                    )
+    cap_add = host.get("CapAdd")
+    if cap_add is not None:
+        if not isinstance(cap_add, list):
+            raise DockerRefused(
+                "HostConfig.CapAdd is not allowed on a managed container"
+            )
+        if cap_add:
+            cap_drop = host.get("CapDrop")
+            if (
+                cap_add != [ALLOWED_VPN_CAP]
+                or not has_tun_device
+                or cap_drop != ["ALL"]
+            ):
+                raise DockerRefused(
+                    "HostConfig.CapAdd is not allowed on a managed container"
+                )
     group_add = host.get("GroupAdd")
     if group_add is not None:
         if not isinstance(group_add, list):
@@ -519,6 +585,7 @@ def check_create_body(body: Mapping[str, Any]) -> None:
         if not isinstance(raw_mounts, (list, tuple)):
             raise DockerRefused("a managed container mounts nothing from the host")
         volume_mounts = 0
+        state_mounts = 0
         for mount in raw_mounts:
             if not isinstance(mount, Mapping):
                 raise DockerRefused("a managed container mounts nothing from the host")
@@ -532,6 +599,15 @@ def check_create_body(body: Mapping[str, Any]) -> None:
                 if volume_mounts > 1:
                     raise DockerRefused(
                         "a managed container mounts at most one managed cache volume"
+                    )
+                continue
+            if mount_type == "volume" and is_valid_state_volume_mount(
+                mount, strict_keys=True
+            ):
+                state_mounts += 1
+                if state_mounts > 1:
+                    raise DockerRefused(
+                        "a managed container mounts at most one managed state volume"
                     )
                 continue
             raise DockerRefused("a managed container mounts nothing from the host")
@@ -847,6 +923,73 @@ class DockerClient:
         except DockerNotFound:
             pass
 
+    def put_container_archive(self, ident: str, *, path: str, tar_bytes: bytes) -> None:
+        """Upload a bounded POSIX tar archive into ``/data`` or ``/data/secrets`` before start."""
+        if path not in ("/data", "/data/secrets"):
+            raise DockerRefused("container archive uploads are limited to /data")
+        if not isinstance(tar_bytes, (bytes, bytearray)) or not (
+            0 < len(tar_bytes) <= _MAX_ARCHIVE_BYTES
+        ):
+            raise DockerRefused("container archive payload size is out of bounds")
+        route = f"/containers/{self._name(ident, 'container')}/archive"
+        self._check_route("PUT", route)
+        target = self._prefix(route) + "?" + urllib.parse.urlencode({"path": path})
+        headers = {
+            "User-Agent": "bazarr-plus",
+            "Content-Type": "application/x-tar",
+            "Content-Length": str(len(tar_bytes)),
+            "Connection": "close",
+        }
+        connection = self._connection(self.timeout)
+        try:
+            connection.request("PUT", target, body=bytes(tar_bytes), headers=headers)
+            response = connection.getresponse()
+            raw = self._read(response, MAX_BODY_BYTES)
+            if response.status not in (200, 204):
+                self._raise_for(response.status, raw)
+        except DockerApiError:
+            raise
+        except (OSError, http.client.HTTPException) as error:
+            raise DockerUnavailable(
+                f"the Docker daemon could not be reached: {type(error).__name__}"
+            ) from error
+        finally:
+            connection.close()
+
+    def container_logs(self, ident: str, *, tail: int = 120) -> list[str]:
+        """Fetch scrubbed tail log lines from a managed container (bounded to 256 KiB)."""
+        clamped = max(1, min(int(tail), 500))
+        route = f"/containers/{self._name(ident, 'container')}/logs"
+        self._check_route("GET", route)
+        target = (
+            self._prefix(route)
+            + "?"
+            + urllib.parse.urlencode(
+                {"stdout": "1", "stderr": "1", "tail": str(clamped)}
+            )
+        )
+        headers = {
+            "User-Agent": "bazarr-plus",
+            "Connection": "close",
+        }
+        connection = self._connection(min(self.timeout, 15.0))
+        try:
+            connection.request("GET", target, headers=headers)
+            response = connection.getresponse()
+            raw = response.read(_MAX_LOGS_BYTES + 1)[:_MAX_LOGS_BYTES]
+            if response.status != 200:
+                self._raise_for(response.status, raw)
+        except DockerApiError:
+            raise
+        except (OSError, http.client.HTTPException) as error:
+            raise DockerUnavailable(
+                f"the Docker daemon could not be reached: {type(error).__name__}"
+            ) from error
+        finally:
+            connection.close()
+        text = _demux_docker_logs(raw)
+        return [scrub_text(line) for line in text.splitlines()[-clamped:]]
+
     # ------------------------------------------------------------ images
 
     def inspect_image(self, reference: str) -> dict:
@@ -1033,18 +1176,21 @@ class DockerClient:
         except DockerNotFound:
             pass
 
-    # ------------------------------------------------------------ managed cache volumes
+    # ------------------------------------------------------------ managed cache/state volumes
 
     @staticmethod
-    def _cache_volume_name(value: str) -> str:
-        if not isinstance(value, str) or not CACHE_VOLUME_NAME_RE.fullmatch(value):
+    def _managed_volume_name(value: str) -> str:
+        if not isinstance(value, str) or (
+            CACHE_VOLUME_NAME_RE.fullmatch(value) is None
+            and STATE_VOLUME_NAME_RE.fullmatch(value) is None
+        ):
             raise DockerRefused(
-                f"volume {str(value)[:40]!r} is not an allowlisted managed cache volume"
+                f"volume {str(value)[:40]!r} is not an allowlisted managed volume"
             )
         return value
 
     def inspect_volume(self, name: str) -> dict:
-        result = self._call("GET", f"/volumes/{self._cache_volume_name(name)}")
+        result = self._call("GET", f"/volumes/{self._managed_volume_name(name)}")
         if not isinstance(result, dict):
             raise DockerUnavailable(
                 "the Docker daemon answered with something unexpected"
@@ -1052,14 +1198,36 @@ class DockerClient:
         return result
 
     def remove_volume(self, name: str, *, force: bool = False) -> None:
-        """Remove an allowlisted managed cache volume. A missing volume is not an error."""
+        """Remove an allowlisted managed cache or state volume. A missing volume is not an error."""
         query = {"force": "1"} if force else None
         try:
             self._call(
                 "DELETE",
-                f"/volumes/{self._cache_volume_name(name)}",
+                f"/volumes/{self._managed_volume_name(name)}",
                 query=query,
                 ok=(204,),
             )
         except DockerNotFound:
             pass
+
+
+def _demux_docker_logs(raw: bytes) -> str:
+    """Strip Docker's 8-byte multiplexed stdout/stderr framing headers when present."""
+    if len(raw) >= 8 and raw[0] in (1, 2) and raw[1:4] == b"\x00\x00\x00":
+        chunks: list[bytes] = []
+        pos = 0
+        total = len(raw)
+        while pos + 8 <= total:
+            stream_type = raw[pos]
+            if (
+                stream_type not in (0, 1, 2)
+                or raw[pos + 1 : pos + 4] != b"\x00\x00\x00"
+            ):
+                chunks.append(raw[pos:])
+                break
+            size = int.from_bytes(raw[pos + 4 : pos + 8], "big")
+            pos += 8
+            chunks.append(raw[pos : pos + size])
+            pos += size
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace")

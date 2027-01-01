@@ -25,7 +25,11 @@ from .closure import Closure, Member, installed_plugins
 from .compatibility import host_platform
 from .kinds import SUBTITLE_PROVIDER
 from .plugin_manifest import ARCHIVE, OCI, PluginManifest
-from .service_spec import GPU_PROFILE_CUDA, GPU_PROFILE_VULKAN
+from .service_spec import (
+    GPU_PROFILE_CUDA,
+    GPU_PROFILE_VULKAN,
+    NETWORK_PROFILE_VPN_TUNNEL,
+)
 
 DIGEST_PREFIX = "sha256:"
 ENFORCED = "enforced"
@@ -100,8 +104,13 @@ def _hardware_access(plugin: PluginManifest) -> list[str]:
     if plugin.artifact != OCI:
         return []
     if plugin.service_spec is not None:
+        spec_access: list[str] = []
         label = _GPU_PROFILE_LABELS.get(plugin.service_spec.gpu_profile)
-        return [label] if label else []
+        if label:
+            spec_access.append(label)
+        if plugin.service_spec.network_profile == NETWORK_PROFILE_VPN_TUNNEL:
+            spec_access.append("VPN Tunnel (NET_ADMIN + /dev/net/tun)")
+        return spec_access
     access: list[str] = []
     if (
         _WHISPER_GPU_CUDA_CAPABILITY in plugin.provides
