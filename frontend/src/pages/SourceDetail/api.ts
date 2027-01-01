@@ -116,6 +116,7 @@ type StoredSubtitle = [
   number | null,
   (string | null)?,
   (string | null)?,
+  (number | null)?,
 ];
 type RawSourceItem = Omit<SourceItem, "subtitles" | "missing_subtitles"> & {
   subtitles: (Subtitle | StoredSubtitle)[];
@@ -149,6 +150,7 @@ export function normalizeSourceItem(item: RawSourceItem): SourceItem {
               path: subtitle[1],
               codec: subtitle[3] ?? null,
               ...(subtitle[4] ? { title: subtitle[4] } : {}),
+              stream_index: subtitle[5] ?? null,
             }
           : subtitle,
       ),

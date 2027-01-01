@@ -506,9 +506,11 @@ class Subtitles(Resource):
                 if not mv_meta:
                     return "Movie not found", 404
 
+            from subtitles.indexer.entries import normalize_stream_index
             from subtitles.tools.embedded_streams import is_ocr_codec
 
             source_codec = (args.get("codec") or "").strip().lower() or None
+            source_stream_index = normalize_stream_index(args.get("stream_index"))
             ocr_source = is_ocr_codec(source_codec)
             if media_type == "sports":
                 if ocr_source:
@@ -529,6 +531,8 @@ class Subtitles(Resource):
                     hi=source_hi,
                     forced=source_forced,
                     arr_instance_id=arr_instance_id,
+                    codec=source_codec,
+                    stream_index=source_stream_index,
                 )
                 if not extracted:
                     return (
@@ -549,9 +553,6 @@ class Subtitles(Resource):
                 }
                 if source_codec:
                     embedded_source["codec"] = source_codec
-                from subtitles.indexer.entries import normalize_stream_index
-
-                source_stream_index = normalize_stream_index(args.get("stream_index"))
                 if source_stream_index is not None:
                     embedded_source["stream_index"] = source_stream_index
                 if ocr_source:

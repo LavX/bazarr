@@ -421,3 +421,210 @@ def test_stream_index_migration_postgresql():
             connection.execute(sa.text(f"DROP SCHEMA {schema} CASCADE"))
     finally:
         engine.dispose()
+
+
+def test_media_sources_embedded_listing_respects_ignore_signs_only(monkeypatch):
+    from media_sources import indexer as ms_indexer
+    from utilities.video_analyzer import EmbeddedSubtitleTrack
+
+    monkeypatch.setattr(ms_indexer.settings.general, "use_embedded_subs", True)
+    monkeypatch.setattr(ms_indexer.settings.general, "ignore_pgs_subs", False)
+    monkeypatch.setattr(ms_indexer.settings.general, "ignore_vobsub_subs", False)
+    monkeypatch.setattr(ms_indexer.settings.general, "ignore_ass_subs", False)
+    monkeypatch.setattr(ms_indexer, "alpha2_from_alpha3", lambda lang: "en")
+    monkeypatch.setattr(
+        ms_indexer,
+        "embedded_subtitles_from_metadata",
+        lambda _data: [
+            EmbeddedSubtitleTrack(
+                ["eng", False, False, "ass", "Signs & Songs"], stream_index=0
+            ),
+            EmbeddedSubtitleTrack(
+                ["eng", False, False, "ass", "English Dialogue"], stream_index=1
+            ),
+        ],
+    )
+
+    listing = ms_indexer._embedded_listing({"fake": True}, ignore_signs_only=True)
+    assert len(listing) == 1
+    assert listing[0][4] == "English Dialogue"
+    assert listing[0][5] == 1
+
+
+def test_extract_files_identified_text_stream_raises_without_bitmap_fallback(
+    monkeypatch, tmp_path
+):
+    from languages import get_languages
+    from subtitles.tools import embedded_extract
+    from subtitles.tools.translate import batch as translate_batch
+
+    monkeypatch.setattr(
+        get_languages,
+        "languages_dict",
+        [{"name": "English", "code2": "en", "code3": "eng"}],
+        raising=False,
+    )
+
+    video = tmp_path / "Match.mkv"
+    video.write_bytes(b"v")
+    track = embedded_extract.EmbeddedTrack(
+        media_type="movie",
+        media_id=10,
+        arr_instance_id=1,
+        language="en",
+        hi=False,
+        forced=False,
+        video_path=str(video),
+        db_path=str(video),
+        series_id=None,
+        title="Match",
+        local_id=1,
+    )
+
+    monkeypatch.setattr(
+        translate_batch, "embedded_track_family", lambda *a, **kw: "text"
+    )
+    monkeypatch.setattr(
+        translate_batch, "extract_embedded_subtitle", lambda *a, **kw: None
+    )
+    bitmap_called = []
+    monkeypatch.setattr(
+        translate_batch,
+        "extract_embedded_bitmap",
+        lambda *a, **kw: bitmap_called.append((a, kw)),
+    )
+
+    with pytest.raises(embedded_extract.NotExtractable):
+        embedded_extract._extract_files(
+            track,
+            None,
+            str(tmp_path),
+            text_only=False,
+            stream_index=1,
+        )
+    assert bitmap_called == []
+
+
+def test_embedded_source_read_refuses_hidden_stream_index_beside_visible_sibling(
+    monkeypatch, tmp_path
+):
+    from api.subtitles import embedded_source
+    from app.database import Base, TableMovies
+    from sqlalchemy.orm import scoped_session, sessionmaker
+    from subtitles.tools.embedded_extract import EmbeddedTrack
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'emb_hidden_read.db'}")
+    Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(bind=engine))
+    try:
+        video = tmp_path / "Film.mkv"
+        video.write_bytes(b"v")
+        # Stream 0 is visible; stream 1 was hidden (omitted from table_movies.subtitles).
+        session.add(
+            TableMovies(
+                id=1,
+                radarrId=10,
+                tmdbId="10",
+                title="Film",
+                path=str(video),
+                monitored="True",
+                subtitles=str([["en", None, None, "subrip", None, 0]]),
+            )
+        )
+        session.commit()
+
+        monkeypatch.setattr(embedded_source, "database", session)
+        extract_calls = []
+        monkeypatch.setattr(
+            embedded_source,
+            "extract_embedded_subtitle",
+            lambda *a, **kw: extract_calls.append((a, kw)) or str(tmp_path / "x.srt"),
+        )
+
+        track = EmbeddedTrack(
+            media_type="movie",
+            media_id=10,
+            arr_instance_id=None,
+            language="en",
+            hi=False,
+            forced=False,
+            video_path=str(video),
+            db_path=str(video),
+            series_id=None,
+            title="Film",
+            local_id=1,
+        )
+        result = embedded_source._read(track, "en", codec=None, stream_index=1)
+        assert result == ("No embedded track for this language", 404)
+        assert extract_calls == []
+    finally:
+        session.remove()
+        engine.dispose()
+
+
+def test_extract_embedded_subtitle_validates_codec_before_trusting_stream_index(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from languages import get_languages
+    from subtitles.tools.translate import batch as translate_batch
+
+    monkeypatch.setattr(
+        get_languages,
+        "languages_dict",
+        [{"name": "English", "code2": "en", "code3": "eng", "code3b": "eng"}],
+        raising=False,
+    )
+
+    video = tmp_path / "Reordered.mkv"
+    video.write_bytes(b"v")
+
+    # Container tracks were reordered: stream 0 is now subrip, stream 1 is ass.
+    tracks = [
+        {
+            "language": "eng",
+            "forced": False,
+            "hearing_impaired": False,
+            "format": "SubRip",
+        },
+        {
+            "language": "eng",
+            "forced": False,
+            "hearing_impaired": False,
+            "format": "ASS",
+        },
+    ]
+    monkeypatch.setattr(
+        translate_batch, "embedded_subtitle_tracks", lambda *a, **kw: tracks
+    )
+    monkeypatch.setattr(translate_batch, "alpha3_from_alpha2", lambda lang: "eng")
+    monkeypatch.setattr(translate_batch, "get_binary", lambda name: "/usr/bin/ffmpeg")
+
+    seen_cmds = []
+
+    def _fake_run(cmd, **kwargs):
+        seen_cmds.append(cmd)
+        out_path = cmd[-1]
+        Path(out_path).write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nASS line\n", encoding="utf-8"
+        )
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(translate_batch.subprocess, "run", _fake_run)
+    monkeypatch.setattr(
+        translate_batch, "extracted_subtitles_dir", lambda: str(tmp_path)
+    )
+
+    extracted = translate_batch.extract_embedded_subtitle(
+        str(video),
+        "en",
+        "movie",
+        hi=False,
+        forced=False,
+        exact=True,
+        codec="ass",
+        stream_index=0,
+    )
+    assert extracted is not None
+    assert seen_cmds and "0:s:1" in seen_cmds[0]

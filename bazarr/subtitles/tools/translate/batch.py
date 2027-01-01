@@ -454,7 +454,11 @@ def extract_embedded_subtitle(
             hi=hi,
             forced=forced,
             und_default_language=und_default_language,
-            accept=lambda found: not is_bitmap_codec(found),
+            accept=(
+                (lambda found: found == text_codec)
+                if text_codec
+                else (lambda found: not is_bitmap_codec(found))
+            ),
         )
         if matched is not None:
             found_track = matched

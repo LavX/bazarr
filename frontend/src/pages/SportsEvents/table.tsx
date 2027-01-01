@@ -119,6 +119,8 @@ export function toSportsSubtitle([
   path,
   ,
   codec,
+  title,
+  streamIndex,
 ]: SportsSubtitleTuple): Subtitle {
   const [code2, ...modifiers] = language.split(":");
   const lower = modifiers.map((modifier) => modifier.toLowerCase());
@@ -135,6 +137,9 @@ export function toSportsSubtitle([
     hi: lower.includes("hi"),
     path,
     codec: codec ?? null,
+    ...(title ? { title } : {}),
+    // eslint-disable-next-line camelcase
+    stream_index: streamIndex ?? null,
   };
 }
 
@@ -158,6 +163,10 @@ export function buildSportsSubtitleToolSelections(
       from_language: isEmbedded ? subtitle.code2 : undefined,
       // eslint-disable-next-line camelcase
       arr_instance_id: event.arr_instance_id,
+      ...(isEmbedded && subtitle.stream_index != null
+        ? // eslint-disable-next-line camelcase
+          { stream_index: subtitle.stream_index }
+        : {}),
     },
   ];
 }

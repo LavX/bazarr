@@ -149,6 +149,10 @@ def _read(track, language_code, codec=None, stream_index=None):
         ]
         if by_stream:
             entries = by_stream
+        elif any(entry_stream_index(entry) is not None for entry in entries):
+            return "No embedded track for this language", 404
+        else:
+            requested_stream = None
     codecs = [entry_codec(entry) for entry in entries]
     if codec:
         if codec not in codecs:

@@ -768,7 +768,7 @@ def _embedded_listing(data, hidden=(), *, ignore_signs_only=False):
         stream_index = getattr(track, "stream_index", None)
         code = alpha2_from_alpha3(language)
         if code and not ignored.get(normalize_codec(codec)):
-            track_title = title[0] if title else None
+            track_title = title if isinstance(title, str) else None
             if ignore_signs_only and not forced and track_title:
                 from subtitles.anime_tracks import classify_track_metadata
 

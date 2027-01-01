@@ -448,6 +448,9 @@ def _extract_files(track, codec, work_dir, text_only=False, *, stream_index=None
             )
             if text:
                 return TEXT_OUTPUT_EXTENSIONS, [text]
+            raise NotExtractable(
+                f"Could not extract the {track.label} track: ffmpeg could not read it as text (see the log)."
+            )
         elif identified_family is not None:
             if text_only:
                 raise NotExtractable(
@@ -460,6 +463,9 @@ def _extract_files(track, codec, work_dir, text_only=False, *, stream_index=None
             files = copy_bitmap(bitmap_hint, copy_stream_index=stream_index)
             if files:
                 return output_extensions(_family_of(files)), files
+            raise NotExtractable(
+                f"Could not extract the {track.label} track: ffmpeg could not copy it (see the log)."
+            )
 
     if not codec and not text_only:
         files = copy_bitmap("dvb_subtitle")

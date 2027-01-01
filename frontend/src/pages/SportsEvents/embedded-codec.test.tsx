@@ -3,6 +3,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { sportarr } from "@/pages/Settings/Connections/__tests__/fixtures";
+import { normalizeSourceItem } from "@/pages/SourceDetail/api";
 import { AllProviders } from "@/providers";
 import { rawRender, screen } from "@/tests";
 import server from "@/tests/mocks/node";
@@ -24,6 +25,40 @@ describe("toSportsSubtitle", () => {
     expect(
       toSportsSubtitle(["fr", "/sports/event.fr.srt", 12]).codec,
     ).toBeNull();
+  });
+
+  it("unpacks title and stream_index from six-element embedded tuples on sports and media sources", () => {
+    expect(
+      toSportsSubtitle(["en", null, null, "webvtt", "Broadcast CC", 2]),
+    ).toMatchObject({
+      code2: "en",
+      path: null,
+      codec: "webvtt",
+      title: "Broadcast CC",
+      stream_index: 2,
+    });
+
+    const normalized = normalizeSourceItem({
+      id: 1,
+      kind: "movie",
+      source_id: 1,
+      library_id: 1,
+      group_id: null,
+      title: "Fixture",
+      path: "/media/fixture.mkv",
+      scene_name: null,
+      season: null,
+      episode: null,
+      arr_shadow: false,
+      subtitles: [["en", null, null, "subrip", "Commentary", 3]],
+      missing_subtitles: [],
+    } as unknown as Parameters<typeof normalizeSourceItem>[0]);
+    expect(normalized.subtitles[0]).toMatchObject({
+      code2: "en",
+      codec: "subrip",
+      title: "Commentary",
+      stream_index: 3,
+    });
   });
 });
 
