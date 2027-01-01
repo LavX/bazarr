@@ -24,6 +24,21 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
     "Full access to settings, users, roles, backups, logs, system status, integrations, hubs and service controls. Includes all other permissions.",
 };
 
+export const PERMISSION_IMPLIES: Record<Permission, readonly Permission[]> = {
+  "discover.search": [],
+  "library.read": [],
+  "subtitles.write": ["library.read"],
+  "subtitles.translate": ["subtitles.write", "library.read"],
+  "library.manage": ["subtitles.write", "library.read"],
+  admin: [
+    "discover.search",
+    "library.read",
+    "subtitles.write",
+    "subtitles.translate",
+    "library.manage",
+  ],
+};
+
 export interface UiSettingsGeneral {
   instance_name?: string;
   base_url?: string;

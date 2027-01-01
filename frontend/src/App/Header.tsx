@@ -25,6 +25,7 @@ const pageNames: Record<string, string> = {
   "distribution-hub": "Distribution Hub",
   settings: "Settings",
   system: "System",
+  account: "Account",
   subtitles: "Subtitle editor",
 };
 

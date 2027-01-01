@@ -21,6 +21,7 @@ import sports from "./sports";
 import subtitles from "./subtitles";
 import system from "./system";
 import translation from "./translation";
+import users from "./users";
 import utils from "./utils";
 
 const api = {
@@ -48,6 +49,7 @@ const api = {
   arrInstances,
   seerr,
   translation,
+  users,
 };
 
 export default api;

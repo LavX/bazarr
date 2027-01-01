@@ -96,6 +96,7 @@ const SettingsSubtitlesView = lazyRoute(
   () => import("@/pages/Settings/Subtitles"),
 );
 const SettingsUIView = lazyRoute(() => import("@/pages/Settings/UI"));
+const SettingsUsersView = lazyRoute(() => import("@/pages/Settings/Users"));
 const SettingsWhisperAIView = lazyRoute(
   () => import("@/pages/Settings/WhisperAI"),
 );
@@ -462,6 +463,10 @@ const STATIC_ROUTES: CustomRouteObject[] = [
           {
             path: "general",
             element: <SettingsGeneralView></SettingsGeneralView>,
+          },
+          {
+            path: "users",
+            element: <SettingsUsersView></SettingsUsersView>,
           },
           {
             path: "notifications",
@@ -947,6 +952,11 @@ export function useUnfilteredRoutes(): CustomRouteObject[] {
                 path: "general",
                 name: "General",
                 element: <SettingsGeneralView></SettingsGeneralView>,
+              },
+              {
+                path: "users",
+                name: "Users",
+                element: <SettingsUsersView></SettingsUsersView>,
               },
               {
                 path: "notifications",

@@ -244,6 +244,13 @@ class BazarrClient {
     }
     showNotification(notification.error(`Error ${code}`, message));
   }
+
+  setApiKey(apikey: string) {
+    this.axios.defaults.headers.common["X-API-KEY"] = apikey;
+    if (typeof window !== "undefined" && window.Bazarr) {
+      window.Bazarr.apiKey = apikey;
+    }
+  }
 }
 
 const client = new BazarrClient();
