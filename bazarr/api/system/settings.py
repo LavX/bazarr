@@ -283,9 +283,17 @@ def _queue_embedded_reindex_for_profiles(profile_ids):
     return queue_embedded_reindex_for_profiles(profile_ids) is not None
 
 
-def _after_settings_rows(
-    enabled_languages, profiles, signs_only_changed_profile_ids=None
-):
+def _after_signs_only_profile_changes(signs_only_changed_profile_ids):
+    """Queue embedded reindexing when an existing profile toggled ignore_signs_only_tracks."""
+    if not signs_only_changed_profile_ids or not settings.general.use_embedded_subs:
+        return True
+    return _best_effort(
+        _queue_embedded_reindex_for_profiles,
+        signs_only_changed_profile_ids,
+    )
+
+
+def _after_settings_rows(enabled_languages, profiles):
     """Announce a save whose configuration and rows are written, and queue its work.
 
     Every step runs whichever other one fails, and none raises: the save is kept
@@ -304,13 +312,6 @@ def _after_settings_rows(
     # changed. The response does not wait for it.
     if profiles is not None:
         done.append(_best_effort(_queue_recalculation))
-    if signs_only_changed_profile_ids and settings.general.use_embedded_subs:
-        done.append(
-            _best_effort(
-                _queue_embedded_reindex_for_profiles,
-                signs_only_changed_profile_ids,
-            )
-        )
 
     # Other open pages reload the settings, as they do after any written save.
     done.append(_best_effort(event_stream, "settings"))
@@ -451,11 +452,9 @@ class SystemSettings(Resource):
         signs_only_changed_profile_ids = _write_settings_rows(
             enabled_languages, profiles, notifications
         )
-        applied = _after_settings_rows(
-            enabled_languages,
-            profiles,
-            signs_only_changed_profile_ids=signs_only_changed_profile_ids,
-        )
+        applied = _after_settings_rows(enabled_languages, profiles)
+        if not _after_signs_only_profile_changes(signs_only_changed_profile_ids):
+            applied = False
         if isinstance(refresh_error, MetadataFollowupError):
             return {
                 "code": "discover_settings_refresh_failed",

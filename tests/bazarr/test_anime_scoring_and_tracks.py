@@ -744,21 +744,13 @@ def test_settings_save_queues_embedded_reindex_only_when_ignore_signs_toggles():
         patch.object(settings_api.settings.general, "use_embedded_subs", True),
     ):
         # No signs-only change -> only recalculation queued.
-        assert (
-            settings_api._after_settings_rows(
-                [], [{"profileId": 3}], signs_only_changed_profile_ids=[]
-            )
-            is True
-        )
+        assert settings_api._after_settings_rows([], [{"profileId": 3}]) is True
+        assert settings_api._after_signs_only_profile_changes([]) is True
         assert len(queued_recalc) == 1
         assert queued_reindex == []
 
         # Signs-only toggled on profile 3 -> both recalculation and embedded reindex queued.
-        assert (
-            settings_api._after_settings_rows(
-                [], [{"profileId": 3}], signs_only_changed_profile_ids=[3]
-            )
-            is True
-        )
+        assert settings_api._after_settings_rows([], [{"profileId": 3}]) is True
+        assert settings_api._after_signs_only_profile_changes([3]) is True
         assert len(queued_recalc) == 2
         assert queued_reindex == [[3]]
