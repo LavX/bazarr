@@ -907,7 +907,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Set Score...
           </Menu.Item>
         )}
-        {provisionalAi && !isEmbedded && (
+        {!readOnly && provisionalAi && !isEmbedded && (
           <Menu.Item
             disabled={selections.length === 0 || onAction === undefined}
             leftSection={<FontAwesomeIcon icon={faCheck} />}

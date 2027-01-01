@@ -295,7 +295,27 @@ def test_stream_token_binds_user_epoch_permission_and_admin_hmac_rotation(
         ).status_code
         == 200
     )
-    pw_resp = client.patch(
+    admin_browser = _app.test_client()
+    assert (
+        admin_browser.post(
+            "/api/system/account",
+            data={
+                "action": "login",
+                "username": "admin",
+                "password": "admin-secret-pw",
+            },
+        ).status_code
+        == 204
+    )
+    assert (
+        admin_browser.post(
+            "/api/system/account/confirm",
+            headers={"X-API-KEY": admin_key},
+            data={"password": "admin-secret-pw"},
+        ).status_code
+        == 204
+    )
+    pw_resp = admin_browser.patch(
         f"/api/system/users/{u1_id}",
         headers={"X-API-KEY": admin_key},
         json={"password": "librarian1-new-password"},

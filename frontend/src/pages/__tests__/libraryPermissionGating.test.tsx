@@ -8,11 +8,13 @@ import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import BlacklistMoviesView from "@/pages/Blacklist/Movies";
 import SeriesEpisodesView from "@/pages/Episodes";
 import MoviesHistoryView from "@/pages/History/Movies";
+import SubtitleTrashView from "@/pages/History/Trash";
 import MovieView from "@/pages/Movies";
 import MovieDetailView from "@/pages/Movies/Details";
 import SeriesView from "@/pages/Series";
 import SubtitleEditor from "@/pages/SubtitleEditor";
 import EditorToolbar from "@/pages/SubtitleEditor/EditorToolbar";
+import SubtitlesManagerView from "@/pages/Subtitles";
 import WantedMoviesView from "@/pages/Wanted/Movies";
 import { AllProviders } from "@/providers";
 import { fireEvent, rawRender, screen, waitFor } from "@/tests";
@@ -641,5 +643,111 @@ describe("Editor and Preview permission gating", () => {
     );
     expect(screen.getByText("Search only")).toBeInTheDocument();
     expect(screen.queryByText("Library visible")).not.toBeInTheDocument();
+  });
+
+  it("hides mutation controls on Subtitles inventory and Trash for read-only Viewer", async () => {
+    useSessionFixture(VIEWER_PERMS);
+    server.use(
+      http.get("/api/subtitles/inventory", () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: 101,
+              media_type: "movie",
+              media_id: 20,
+              series_id: null,
+              arr_instance_id: 1,
+              media_title: "Dune",
+              secondary_title: null,
+              subtitles_path: "/movies/Dune/Dune.en.srt",
+              filename: "Dune.en.srt",
+              language_raw: "en",
+              origin: "provider_human",
+              provider: "opensubtitles",
+              format: "srt",
+              variant: "normal",
+              is_embedded: false,
+              trusted: false,
+              scan: null,
+            },
+          ],
+          total: 1,
+          facets: {
+            providers: {},
+            origins: {},
+            languages: { en: 1 },
+            formats: { srt: 1 },
+            quick_counts: {
+              all: 1,
+              subtitlecat: 0,
+              third_party_mt: 0,
+              unattributed: 0,
+              user_translated: 0,
+              scan_flagged: 0,
+            },
+          },
+          capabilities: {
+            trash_enabled: true,
+            trash_retention_days: 30,
+            ai_check_available: false,
+            ai_engine_label: null,
+            block_provider_mt: true,
+          },
+        }),
+      ),
+      http.get("/api/subtitles/trash", () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: 5,
+              filename: "Dune.en.srt",
+              original_path: "/movies/Dune/Dune.en.srt",
+              language: "en",
+              action_type: "manual_delete",
+              size_bytes: 2048,
+              deleted_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          total: 1,
+          total_size_bytes: 2048,
+        }),
+      ),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/subtitles"]}>
+        <SubtitlesManagerView />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Dune.en.srt")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Preview Dune.en.srt" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /rebuild index/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete Dune.en.srt" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all on page" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/history/trash"]}>
+        <SubtitleTrashView />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Dune.en.srt")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /empty trash/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^restore$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^delete$/i }),
+    ).not.toBeInTheDocument();
   });
 });

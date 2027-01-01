@@ -17,6 +17,7 @@ import { useDocumentTitle } from "@mantine/hooks";
 import { isAxiosError } from "axios";
 import {
   useDeleteSubtitleTrash,
+  usePermissions,
   usePurgeSubtitleTrash,
   useRestoreSubtitleTrash,
   useSubtitleTrash,
@@ -76,6 +77,8 @@ function readTrashError(error: unknown): { code?: string; message: string } {
 
 const SubtitleTrashView: FunctionComponent = () => {
   useDocumentTitle("Subtitle Trash - Bazarr+");
+  const { can } = usePermissions();
+  const canWrite = can("subtitles.write");
 
   const [mediaType, setMediaType] = useState("all");
   const [actionType, setActionType] = useState("all");
@@ -171,14 +174,16 @@ const SubtitleTrashView: FunctionComponent = () => {
               {`${total} archived subtitle${total === 1 ? "" : "s"}, ${formatBytes(totalSize)}`}
             </Text>
           </div>
-          <Button
-            color="red"
-            variant="light"
-            disabled={busy || total === 0}
-            onClick={() => setEmptyOpen(true)}
-          >
-            Empty Trash
-          </Button>
+          {canWrite && (
+            <Button
+              color="red"
+              variant="light"
+              disabled={busy || total === 0}
+              onClick={() => setEmptyOpen(true)}
+            >
+              Empty Trash
+            </Button>
+          )}
         </Group>
 
         <Group gap="sm" align="flex-end" wrap="wrap">
@@ -230,7 +235,7 @@ const SubtitleTrashView: FunctionComponent = () => {
                 <Table.Th>Action</Table.Th>
                 <Table.Th>Size</Table.Th>
                 <Table.Th>Deleted</Table.Th>
-                <Table.Th>Actions</Table.Th>
+                {canWrite && <Table.Th>Actions</Table.Th>}
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -262,27 +267,29 @@ const SubtitleTrashView: FunctionComponent = () => {
                         : ""}
                     </Text>
                   </Table.Td>
-                  <Table.Td>
-                    <Group gap="xs">
-                      <Button
-                        size="compact-xs"
-                        variant="default"
-                        disabled={busy}
-                        onClick={() => void handleRestore(entry, false)}
-                      >
-                        Restore
-                      </Button>
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="red"
-                        disabled={busy}
-                        onClick={() => void handleDelete(entry)}
-                      >
-                        Delete
-                      </Button>
-                    </Group>
-                  </Table.Td>
+                  {canWrite && (
+                    <Table.Td>
+                      <Group gap="xs">
+                        <Button
+                          size="compact-xs"
+                          variant="default"
+                          disabled={busy}
+                          onClick={() => void handleRestore(entry, false)}
+                        >
+                          Restore
+                        </Button>
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          color="red"
+                          disabled={busy}
+                          onClick={() => void handleDelete(entry)}
+                        >
+                          Delete
+                        </Button>
+                      </Group>
+                    </Table.Td>
+                  )}
                 </Table.Tr>
               ))}
             </Table.Tbody>
