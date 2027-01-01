@@ -60,8 +60,6 @@ GATED_SETTINGS_SAVES = [
     {"settings-general-postprocessing_cmd": "/bin/touch /tmp/confirmed"},
     {"settings-general-use_postprocessing": "True"},
     {"settings-auth-type": "null"},
-    {"settings-auth-username": "someone-else"},
-    {"settings-auth-password": "a-new-password"},
     {"settings-general-trusted_proxy": "10.9.9.9"},
     {"settings-general-provider_hub_sandbox": "false"},
     {"settings-cors-enabled": "true"},
@@ -1121,22 +1119,43 @@ def test_the_settings_read_never_hands_out_the_password_hash(monkeypatch):
     _auth(monkeypatch)
     client = _client()
 
-    body = client.get("/api/system/settings", headers=_api_headers()).get_json()
+    response = client.get("/api/system/settings", headers=_api_headers())
+    body = response.get_json()
 
-    assert body["auth"]["password"] == "***"
-    assert PASSWORD_HASH not in client.get(
-        "/api/system/settings", headers=_api_headers()
-    ).get_data(as_text=True)
+    assert "auth" not in body
+    assert PASSWORD_HASH not in response.get_data(as_text=True)
 
 
-def test_the_settings_read_keeps_an_unset_password_empty(monkeypatch):
+def test_the_settings_read_omits_auth_even_when_password_is_unset(monkeypatch):
     _auth(monkeypatch)
     monkeypatch.setitem(settings.auth, "password", "")
     client = _client()
 
     body = client.get("/api/system/settings", headers=_api_headers()).get_json()
 
-    assert body["auth"]["password"] == ""
+    assert "auth" not in body
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"settings-auth-apikey": "new-key"},
+        {"settings-auth-username": "someone-else"},
+        {"settings-auth-password": "a-new-password"},
+    ],
+)
+def test_account_credential_writes_via_settings_endpoint_are_rejected(
+    payload, monkeypatch, settings_saves
+):
+    _auth(monkeypatch)
+    client = _client()
+    _prime(client)
+
+    response = _settings_save(client, payload)
+
+    assert response.status_code == 400
+    assert "Settings > Users" in response.get_data(as_text=True)
+    assert settings_saves == []
 
 
 @pytest.fixture

@@ -2480,7 +2480,7 @@ def _get_settings():
     for k, v in settings.as_dict().items():
         if isinstance(v, dict):
             k = k.lower()
-            if k in IMPORT_ONLY_SECTIONS:
+            if k in IMPORT_ONLY_SECTIONS or k == "auth":
                 continue
             settings_to_return[k] = dict()
             # The write-only descriptor map for this section. The key is not a

@@ -82,6 +82,23 @@ GATED_SETTINGS_KEYS = frozenset(
     }
 )
 
+# Account credentials and API keys live in the users table and are managed on
+# Settings > Users (and Account), never through the general settings endpoint.
+REJECTED_AUTH_SETTINGS_KEYS = frozenset(
+    {
+        "settings-auth-apikey",
+        "settings-auth-username",
+        "settings-auth-password",
+    }
+)
+
+
+def _save_touches_rejected_auth_keys(form_keys):
+    return any(
+        "-".join(str(key).lower().split("-")[:3]) in REJECTED_AUTH_SETTINGS_KEYS
+        for key in form_keys
+    )
+
 
 def _settings_key_is_malformed(key):
     """True for a settings key that does not name a setting the way the save writes it.
@@ -344,6 +361,8 @@ class SystemSettings(Resource):
         # leave the settings, and above all the login settings, untouched.
         if any(_settings_key_is_malformed(key) for key in request.form.keys()):
             return "Invalid settings key", 400
+        if _save_touches_rejected_auth_keys(request.form.keys()):
+            return "Manage accounts under Settings > Users", 400
         if (
             _save_needs_password_confirmation(request.form.keys())
             and not password_confirmation_live()

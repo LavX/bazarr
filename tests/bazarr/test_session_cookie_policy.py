@@ -171,6 +171,10 @@ def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypa
 
     database.close()
 
+    from app import authz
+
+    monkeypatch.setitem(authz.ENDPOINT_RULES, "scheme_probe", {"GET": authz.PUBLIC})
+
     @flask_app.route("/scheme-probe")
     def scheme_probe():
         from flask import request

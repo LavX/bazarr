@@ -97,25 +97,15 @@ def test_cookie_policy_settings_round_trip(saveable):
 
 
 def test_the_new_settings_are_exposed_to_the_ui(saveable):
-    """The settings page cannot render a field the API does not return."""
+    """Non-auth settings stay exposed while the auth section is omitted."""
     served = saveable.get_settings()
 
-    assert "session_lifetime_days" in served["auth"]
-    assert "cookie_secure" in served["auth"]
+    assert "auth" not in served
     assert "trusted_proxy" in served["general"]
 
 
 def test_the_api_key_and_password_are_not_newly_exposed(saveable):
-    """Guard against widening the auth payload while editing it."""
+    """Guard against re-exposing the auth section in the settings payload."""
     served = saveable.get_settings()
 
-    # Unchanged by this work, asserted so a future edit to the auth section
-    # has to look at it deliberately.
-    assert set(served["auth"]) == {
-        "apikey",
-        "type",
-        "username",
-        "password",
-        "session_lifetime_days",
-        "cookie_secure",
-    }
+    assert "auth" not in served

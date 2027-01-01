@@ -451,6 +451,10 @@ def test_app_teardown_calls_database_remove(tmp_path, monkeypatch):
 
     flask_app = app_module.create_app()
 
+    from app import authz
+
+    monkeypatch.setitem(authz.ENDPOINT_RULES, "_test_route", {"GET": authz.PUBLIC})
+
     @flask_app.route("/_test_db_checkout")
     def _test_route():
         val = pooled_session.execute(sa.text("SELECT 1")).scalar_one()

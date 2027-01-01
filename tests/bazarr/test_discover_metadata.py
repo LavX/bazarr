@@ -164,7 +164,7 @@ def test_real_settings_serializer_omits_write_only_value(authenticated_client):
     # carrying any part of it.
     assert result["discover"]["tmdb_token_stored"] is True
     assert result["discover"]["metadata_revision"]
-    assert result["auth"]["apikey"] == settings.auth.apikey
+    assert "auth" not in result
     assert result["general"]["enabled_providers"] == list(
         settings.general.enabled_providers
     )

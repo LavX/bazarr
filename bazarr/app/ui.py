@@ -11,6 +11,8 @@ import mimetypes
 
 from pathlib import Path
 from flask import (
+    g,
+    has_app_context,
     request,
     abort,
     render_template,
@@ -32,7 +34,6 @@ from sonarr.info import url_api_sonarr
 from radarr.info import url_api_radarr
 from utilities.helper import check_credentials
 from utilities.central import get_log_file_path
-from utilities.security_guards import api_key_matches
 
 from .auth import is_session_authenticated
 from .config import (
@@ -121,6 +122,8 @@ pwa_assets = ["registerSW.js", "manifest.webmanifest", "sw.js"]
 def check_login(actual_method):
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
+        if has_app_context() and getattr(g, "principal", None) is not None:
+            return actual_method(*args, **kwargs)
         if settings.auth.type == "basic":
             auth = request.authorization
             if not (
@@ -146,22 +149,27 @@ def check_login(actual_method):
 
 def _require_proxy_api_key():
     """The /test connection proxies forward a server-side request to a
-    user-supplied host (an SSRF surface). Require the global API key so they are
-    never reachable unauthenticated, independent of settings.auth.type (which is
-    None by default). The frontend already sends X-API-KEY on every request.
+    user-supplied host (an SSRF surface). Require an admin principal resolved
+    from the X-API-KEY header so they are never reachable unauthenticated or by
+    a non-admin user, independent of settings.auth.type (which is None by
+    default). The frontend already sends X-API-KEY on every request.
 
     Header only, unlike the deprecated query-string fallback the rest of the API
     still honours. On these routes `apikey` in the query string is the TARGET
-    arr's key, which the endpoint forwards to the host it probes. Accepting it
-    as Bazarr's credential too gave one parameter two meanings: a caller
-    authenticating that way had Bazarr's own key sent onward to an
-    attacker-choosable address, and an operator reusing one key for Sonarr and
-    Bazarr turned the target's key into a valid credential for this gate. A key
-    in a query string also lands in browser history, access logs and Referer
-    headers, which a header does not.
+    arr's key, which the endpoint forwards to the host it probes.
     """
-    if not api_key_matches(request.headers.get("X-API-KEY"), settings.auth.apikey):
+    from app.auth.store import resolve_api_key, touch_last_used
+    from app.authz import is_allowed
+
+    header_key = request.headers.get("X-API-KEY")
+    principal = resolve_api_key(header_key) if header_key else None
+    if principal is None:
         abort(401)
+    if not is_allowed(principal.permissions, {"admin"}):
+        abort(403)
+    g.principal = principal
+    if principal.user_id > 0:
+        touch_last_used(principal.user_id)
 
 
 _API_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PATCH")

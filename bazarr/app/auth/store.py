@@ -12,22 +12,13 @@ from typing import Any
 
 from sqlalchemy import select, update as sa_update
 
+from app.authz import PERMISSIONS, close_under_implication
 from app.database import TableRoles, TableUsers, database
 
 from .keys import hash_key
 from .principal import Principal
 
 logger = logging.getLogger(__name__)
-
-# Canonical permission names; moved to app.authz when authorization enforcement lands.
-PERMISSIONS: tuple[str, ...] = (
-    "discover.search",
-    "library.read",
-    "subtitles.write",
-    "subtitles.translate",
-    "library.manage",
-    "admin",
-)
 
 _ALL_PERMISSIONS: frozenset[str] = frozenset(PERMISSIONS)
 
@@ -54,12 +45,8 @@ def expand_permissions(role_slug: str, raw_permissions: str | None) -> frozenset
         return frozenset()
     if not isinstance(parsed, list):
         return frozenset()
-    granted = frozenset(
-        p for p in parsed if isinstance(p, str) and p in _ALL_PERMISSIONS
-    )
-    if "admin" in granted:
-        return _ALL_PERMISSIONS
-    return granted
+    known = [p for p in parsed if isinstance(p, str) and p in _ALL_PERMISSIONS]
+    return close_under_implication(known)
 
 
 def _row_to_principal(user_row, role_row, *, via: str) -> Principal:
