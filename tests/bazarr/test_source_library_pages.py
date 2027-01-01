@@ -309,7 +309,8 @@ def test_source_detail_profiles_and_episodes_keep_owner_scope(
     monkeypatch.setattr(
         "app.event_handler.socketio",
         SimpleNamespace(
-            server=object(), emit=lambda name, event: events.append((name, event))
+            server=object(),
+            emit=lambda name, event, **_kwargs: events.append((name, event)),
         ),
     )
     movie = f"/api/sources/items/{source_library.movie}?kind=movie"
@@ -450,7 +451,8 @@ def test_queued_profile_refresh_keeps_group_ownership_and_notifies(
     monkeypatch.setattr(
         "app.event_handler.socketio",
         SimpleNamespace(
-            server=object(), emit=lambda name, event: events.append((name, event))
+            server=object(),
+            emit=lambda name, event, **_kwargs: events.append((name, event)),
         ),
     )
     if pending_full:
@@ -487,7 +489,8 @@ def test_settings_refresh_with_no_sources_emits_no_source_events(
     monkeypatch.setattr(
         "app.event_handler.socketio",
         SimpleNamespace(
-            server=object(), emit=lambda name, event: events.append((name, event))
+            server=object(),
+            emit=lambda name, event, **_kwargs: events.append((name, event)),
         ),
     )
     assert missing_refresh.queue_missing_subtitles_recalculation()

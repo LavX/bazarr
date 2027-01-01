@@ -1124,7 +1124,7 @@ def test_manual_source_job_hashes_scores_and_saves_a_shooter_result(
     monkeypatch.setattr(
         event_handler.socketio,
         "emit",
-        lambda event, payload: events.append((event, payload)),
+        lambda event, payload, **_kwargs: events.append((event, payload)),
     )
     monkeypatch.setattr(indexer, "get_language_set", lambda: {english})
     monkeypatch.setitem(settings.general, "skip_hashing", False)

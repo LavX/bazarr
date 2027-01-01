@@ -1411,7 +1411,7 @@ def test_scanned_events_reach_the_sports_threshold_and_publish_through_the_sourc
     monkeypatch.setattr(service, "get_providers", lambda: ["fake"])
     visible_history = []
 
-    def socket_event(event, payload):
+    def socket_event(event, payload, **_kwargs):
         if event == "data" and payload["type"] == "source-sports":
             history = repository.History
             rows = (
