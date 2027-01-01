@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VPN Egress &amp; Gluetun Setup - Bazarr+</title>
+  <meta name="description" content="Route Bazarr+ outbound internet traffic, subtitle provider workers, and managed companion containers through Gluetun VPN with WireGuard or OpenVPN import, smart local Arr bypass, and a fail-closed kill-switch.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/guides/vpn-egress.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="VPN Egress &amp; Gluetun Setup - Bazarr+">
+  <meta property="og:description" content="Route Bazarr+ outbound internet traffic, subtitle provider workers, and managed companion containers through Gluetun VPN with WireGuard or OpenVPN import, smart local Arr bypass, and a fail-closed kill-switch.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/guides/vpn-egress.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ subtitle management dashboard">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="VPN Egress &amp; Gluetun Setup - Bazarr+">
+  <meta name="twitter:description" content="Route Bazarr+ outbound internet traffic, subtitle provider workers, and managed companion containers through Gluetun VPN with WireGuard or OpenVPN import, smart local Arr bypass, and a fail-closed kill-switch.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted preload -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="text-scale" content="scale">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Guides",
+        "item": "https://lavx.github.io/bazarr/guides/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "VPN Egress",
+        "item": "https://lavx.github.io/bazarr/guides/vpn-egress.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "VPN Egress & Gluetun Setup",
+    "description": "Route Bazarr+ outbound internet traffic, subtitle provider workers, and managed companion containers through Gluetun VPN with WireGuard or OpenVPN import, smart local Arr bypass, and a fail-closed kill-switch.",
+    "url": "https://lavx.github.io/bazarr/guides/vpn-egress.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+  <script type="speculationrules">
+  {
+    "prerender": [
+      {
+        "where": {
+          "and": [
+            { "href_matches": "/*" },
+            { "not": { "href_matches": "*.sh" } },
+            { "not": { "selector_matches": "[rel~='noopener']" } }
+          ]
+        },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../images/logo.svg" width="30" height="30" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="./" aria-current="page">Guides</a></li>
+        <li><a href="../plugins/">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="../">Home</a><span class="sep" aria-hidden="true">/</span></li>
+        <li><a href="./">Guides</a><span class="sep" aria-hidden="true">/</span></li>
+        <li aria-current="page">VPN Egress</li>
+      </ol>
+    </nav>
+    <h1>VPN Egress &amp; Gluetun <span class="badge-new" aria-label="New in v2.9">v2.9</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Bazarr+ routes outbound internet traffic from core HTTP clients, sandboxed subtitle provider workers, translators, and managed companion containers (such as FlareSolverr and AI Harness) through a host-level loopback egress proxy router managed by the official <strong>Gluetun VPN</strong> plugin. Local Sonarr, Radarr, Sportarr, Plex, Jellyfin, Emby, and Silo connections stay direct automatically, while external traffic fails closed whenever the VPN tunnel drops.</p>
+
+      <h2 id="connection-modes">Three connection modes</h2>
+
+      <div class="table-wrapper">
+        <table class="opts">
+          <caption class="sr-only">Three Gluetun VPN egress connection modes in Bazarr+</caption>
+          <thead>
+            <tr>
+              <th scope="col">Mode</th>
+              <th scope="col">How it works</th>
+              <th scope="col">Best for</th>
+              <th scope="col">Requirements</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Managed Container</strong></td>
+              <td data-label="How it works">Bazarr+ starts and supervises a digest-pinned <code>qmcgaw/gluetun</code> container and routes all non-bypassed traffic through it automatically.</td>
+              <td data-label="Best for">Single-click VPN setup from the Bazarr+ UI without editing Compose files.</td>
+              <td data-label="Requirements">Docker bridge network, <code>BAZARR_MANAGED_CONTAINERS=true</code>, Docker socket or proxy, and host <code>/dev/net/tun</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>External Gluetun</strong></td>
+              <td data-label="How it works">Bazarr+ connects to your own Gluetun container's built-in HTTP proxy (port <code>8888</code>) and optional Control Server (port <code>8000</code>).</td>
+              <td data-label="Best for">Existing Docker Compose stacks, Synology or Unraid hosts, or setups where Bazarr+ has no Docker socket access.</td>
+              <td data-label="Requirements">Reachable Gluetun HTTP proxy URL (for example <code>http://gluetun:8888</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Monitor-Only</strong></td>
+              <td data-label="How it works">Bazarr+ already shares Gluetun's network namespace via <code>network_mode: service:gluetun</code>; the plugin polls Gluetun's Control Server on <code>127.0.0.1:8000</code> for live status and one-click reconnect.</td>
+              <td data-label="Best for">Users already running Bazarr+ behind <code>network_mode: service:gluetun</code> who want dashboard telemetry without proxy overhead.</td>
+              <td data-label="Requirements">Gluetun Control Server enabled on port <code>8000</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="install-plugin">Install the Gluetun VPN plugin</h2>
+      <ol>
+        <li>Open <strong>Plugin Hub &gt; Browse</strong> and install <strong>Gluetun VPN</strong> (and <strong>Gluetun VPN Daemon</strong> if you plan to use Managed Container mode).</li>
+        <li>Review the install consent dialog. For the managed daemon, Bazarr+ explicitly discloses the <code>vpn_tunnel</code> permission (<code>NET_ADMIN</code> capability and <code>/dev/net/tun</code> device access only; never <code>privileged: true</code>, never <code>SYS_ADMIN</code>, and never host bind mounts).</li>
+        <li>Open <strong>Settings &gt; Plugins &gt; Gluetun VPN</strong> to launch the three-step guided setup wizard.</li>
+      </ol>
+
+      <h2 id="managed-mode">Option 1: Managed Docker container</h2>
+      <p>In Managed Container mode, Bazarr+ creates a persistent, digest-pinned <code>qmcgaw/gluetun</code> container with a read-only root filesystem, a dedicated named state volume at <code>/data</code>, and all VPN credentials uploaded as <code>0600</code> files under <code>/data/secrets/</code> before startup. Zero VPN private keys, passwords, or API keys ever appear in <code>docker inspect</code> environment variables.</p>
+      <ul>
+        <li>Prerequisites match <a href="managed-services.html#docker-requirements">Managed Services Docker requirements</a>, plus <code>/dev/net/tun</code> available on the Linux Docker host.</li>
+        <li>Managed companion containers whose manifest declares <code>egress_routing: "inherit"</code> (such as FlareSolverr and AI Harness) are isolated on an <code>Internal: true</code> Docker bridge with no direct internet gateway, forcing their browser and API calls through the Gluetun egress front.</li>
+        <li>Click <strong>Re-detect Environment</strong> in step 1 of the wizard to verify Docker socket and <code>/dev/net/tun</code> readiness before continuing.</li>
+      </ul>
+
+      <h2 id="external-compose">Option 2: External Gluetun (Docker Compose)</h2>
+      <p>If you prefer running Gluetun in your own Compose stack without granting Bazarr+ Docker access, enable Gluetun's HTTP proxy and Control Server on a shared Docker bridge network:</p>
+
+      <div class="code">
+        <div class="code-head">
+          <span class="code-lang">YAML (docker-compose.yml)</span>
+          <button type="button" class="copy" data-copy-from="external-gluetun-compose" aria-label="Copy External Gluetun Compose snippet">Copy</button>
+        </div>
+        <pre id="external-gluetun-compose" tabindex="0"><code>services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.40.0
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - VPN_SERVICE_PROVIDER=mullvad
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=YOUR_PRIVATE_KEY
+      - WIREGUARD_ADDRESSES=10.64.0.2/32
+      - SERVER_COUNTRIES=Netherlands
+      - HTTPPROXY=on
+      - HTTPPROXY_LISTENING_ADDRESS=:8888
+      - HTTP_CONTROL_SERVER_ADDRESS=:8000
+    restart: unless-stopped
+
+  bazarr:
+    image: ghcr.io/lavx/bazarr:latest
+    depends_on:
+      - gluetun
+    ports:
+      - "6767:6767"
+    volumes:
+      - ./config:/config
+    restart: unless-stopped</code></pre>
+      </div>
+
+      <p>In step 1 of the Gluetun wizard, select <strong>External Gluetun</strong>, enter <code>http://gluetun:8888</code> for the HTTP and HTTPS Proxy URL and <code>http://gluetun:8000</code> for the Control Server URL (plus proxy credentials or Control Server <code>X-API-Key</code> if configured), then click <strong>Save, Verify VPN IP, and Enable</strong>.</p>
+
+      <h2 id="monitor-only">Option 3: Monitor-Only (<code>network_mode: service:gluetun</code>)</h2>
+      <p>If Bazarr+ already runs inside Gluetun's network namespace via <code>network_mode: service:gluetun</code>, select <strong>Monitor-Only</strong> and leave the Control Server URL at <code>http://127.0.0.1:8000</code>. Bazarr+ leaves all sockets on Gluetun's native network stack and uses the Control Server strictly for the VPN Status page, Dashboard widget, public exit IP verification, and one-click tunnel reconnect.</p>
+
+      <h2 id="config-import">WireGuard <code>.conf</code> and OpenVPN <code>.ovpn</code> import</h2>
+      <p>Step 2 of the setup wizard includes a drag-and-drop and paste importer for standard provider exports:</p>
+      <ul>
+        <li><strong>WireGuard (<code>.conf</code>):</strong> Extracts <code>PrivateKey</code>, <code>Address</code>, optional <code>PresharedKey</code>, <code>MTU</code>, peer <code>PublicKey</code>, and <code>Endpoint</code>. Known providers (Mullvad, ProtonVPN, Surfshark, Windscribe, AirVPN, IVPN) are detected automatically so Gluetun's built-in server selector keeps working. Private keys are stored encrypted in Bazarr+'s secret store and never echoed back into UI logs.</li>
+        <li><strong>OpenVPN (<code>.ovpn</code>):</strong> Automatically sanitizes uploaded profiles before storage, stripping unsafe command-execution and container file-read directives (<code>script-security</code>, <code>up</code>, <code>down</code>, <code>route-up</code>, <code>plugin</code>, <code>setenv</code>, <code>config</code>, <code>cd</code>, <code>askpass</code>, <code>http-proxy-user-pass</code>, and external file-path <code>ca</code>, <code>cert</code>, <code>key</code>, <code>tls-auth</code>, <code>tls-crypt</code>, and <code>dh</code> directives) while keeping inline <code>&lt;ca&gt;</code>, <code>&lt;cert&gt;</code>, <code>&lt;key&gt;</code>, <code>&lt;tls-auth&gt;</code>, <code>&lt;tls-crypt&gt;</code>, and <code>&lt;dh&gt;</code> PEM blocks intact.</li>
+      </ul>
+
+      <h2 id="split-tunnel">Split-tunnel and smart local Arr bypass</h2>
+      <p>Bazarr+ evaluates bypass rules purely from hostnames, IP literals, and CIDRs without performing local DNS lookups for external domains (preventing DNS leaks while keeping local services fast):</p>
+      <ul>
+        <li><strong>Always direct:</strong> Loopback (<code>localhost</code>, <code>127.0.0.0/8</code>, <code>::1</code>), RFC1918 LAN subnets (<code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>), link-local, CGNAT (<code>100.64.0.0/10</code>), local suffixes (<code>.local</code>, <code>.internal</code>, <code>.lan</code>), and single-label Docker service names (such as <code>sonarr</code>, <code>radarr</code>, or <code>jellyfin</code>).</li>
+        <li><strong>Configured local Arr and Media Server targets:</strong> Every Sonarr, Radarr, Sportarr, Plex, Jellyfin, Emby, and Silo host configured in Bazarr+ is detected and bypassed automatically. Enable <strong>Route Remote Public Arr Targets Through VPN</strong> only if you connect to a remote seedbox Arr instance over a public domain and want that traffic inside the tunnel.</li>
+        <li><strong>Custom bypass rules:</strong> Add extra IP addresses, CIDRs (for example <code>198.51.100.0/24</code>), or domain suffixes (for example <code>.example.lan</code>) in step 3, and verify any URL using the <strong>Split-Tunnel Route Tester</strong> on the <strong>VPN Status</strong> page.</li>
+      </ul>
+
+      <h2 id="kill-switch">Fail-closed Kill-Switch and recovery</h2>
+      <p>With <strong>Fail-Closed Kill-Switch</strong> enabled (the default):</p>
+      <ul>
+        <li><strong>Boot hold:</strong> On startup, Bazarr+ places its loopback egress router into <code>connecting</code> hold before background provider searches or scheduled tasks run, blocking clearnet leaks until the VPN tunnel is verified up.</li>
+        <li><strong>Kernel-enforced worker containment:</strong> On Linux hosts with Landlock ABI 4 or newer, network-capable plugin workers have their allowed TCP connect ports narrowed strictly to the host loopback egress router port and any host-leased service fronts, physically blocking direct TCP 80/443 connections in the kernel. Toggling Kill-Switch ON or OFF replaces pooled workers gracefully after in-flight requests drain without restarting Bazarr+.</li>
+        <li><strong>Proxy settings coordination:</strong> While Gluetun VPN is active, <strong>Settings &gt; General &gt; Proxy</strong> displays a status banner showing that outbound traffic is managed by the active egress plugin. Your legacy proxy settings remain saved and automatically resume if you disable the plugin.</li>
+        <li><strong>Emergency Pause recovery:</strong> If your VPN provider has an outage and you need immediate direct access without uninstalling the plugin, click <strong>Emergency Pause</strong> on the <strong>VPN Status</strong> page (or disable the plugin in <strong>Plugin Hub</strong>). Direct routing restores immediately without a restart.</li>
+      </ul>
+
+      <h2 id="next-steps">Next steps</h2>
+      <ul>
+        <li><a href="managed-services.html">Managed Services &amp; FlareSolverr</a> for Docker socket proxy setup and companion container hardening</li>
+        <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> to manage installed plugins, inspect permissions, and review sandbox status</li>
+        <li><a href="getting-started.html">Getting Started</a> for base Bazarr+ installation</li>
+      </ul>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="getting-started.html">Getting Started</a></li>
+      <li><a href="migration.html">Migration</a></li>
+      <li><a href="provider-hub.html">Provider Hub</a></li>
+      <li><a href="managed-services.html">Managed Services</a></li>
+      <li><a href="ai-translation.html">AI Translation</a></li>
+      <li><a href="bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="external-integration.html">External Integration</a></li>
+      <li><a href="./">All guides</a></li>
+      <li><a href="../plugins/">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js" defer></script>
+
+</body>
+</html>

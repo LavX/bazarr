@@ -6,7 +6,7 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/</loc>
-    <lastmod>2026-12-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/guides/ai-translation.html</loc>
@@ -51,6 +51,10 @@
   <url>
     <loc>https://lavx.github.io/bazarr/guides/subtitle-processing.html</loc>
     <lastmod>2026-12-29</lastmod>
+  </url>
+  <url>
+    <loc>https://lavx.github.io/bazarr/guides/vpn-egress.html</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/</loc>
