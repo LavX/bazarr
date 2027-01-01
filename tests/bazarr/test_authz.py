@@ -66,3 +66,15 @@ def test_is_allowed_and_missing_permission():
         "library.read"
     )
     assert missing_permission(["admin"], frozenset({"library.read"})) is None
+
+
+def test_normalize_rule_handles_leading_slashless_base_url():
+    from app.authz import normalize_rule
+
+    assert normalize_rule("/bazarr/api/system/status", base_url="bazarr") == (
+        "system/status"
+    )
+    assert normalize_rule("/bazarr/api/system/status", base_url="/bazarr/") == (
+        "system/status"
+    )
+    assert normalize_rule("/bazarr", base_url="bazarr") == "/"

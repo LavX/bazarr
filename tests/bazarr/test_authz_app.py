@@ -201,3 +201,70 @@ def test_unclassified_route_is_refused_with_403_and_error_log(full_app, caplog):
     assert resp.json["reason"] == "forbidden"
     assert resp.json["permission"] is None
     assert any("Unclassified route refused" in r.getMessage() for r in caplog.records)
+
+
+def test_mutating_settings_base_url_before_restart_keeps_mounted_routes_authorized(
+    monkeypatch,
+):
+    """Editing settings.general.base_url before a restart must not lock admins
+    out of routes that Flask mounted under the boot-time app.config.base_url."""
+    from flask import Flask
+
+    from app import config as app_config
+    from app.auth.enforce import enforce_request_authz
+    from auth_test_helpers import seed_bootstrap_admin
+
+    monkeypatch.setattr(app_config, "base_url", "/bazarr")
+    monkeypatch.setattr(app_config.settings.general, "base_url", "")
+    monkeypatch.setattr(app_config.settings.auth, "type", None)
+
+    admin_key = "a" * 32
+    seed_bootstrap_admin(None, monkeypatch, api_key=admin_key)
+
+    flask_app = Flask(__name__)
+    flask_app.before_request(enforce_request_authz)
+
+    @flask_app.route("/bazarr/api/system", methods=["POST"])
+    def system_restart():
+        return {"ok": True}, 200
+
+    client = flask_app.test_client()
+    resp = client.post("/bazarr/api/system", headers={"X-API-KEY": admin_key})
+    assert resp.status_code == 200
+
+
+def test_browser_auth_endpoint_rejects_explicit_wrong_api_key_under_no_login(
+    monkeypatch,
+):
+    """An explicit invalid X-API-KEY must return 401 even on browser-auth
+    endpoints when settings.auth.type is None, rather than falling back to
+    the implicit bootstrap admin."""
+    from flask import Flask
+
+    from app import config as app_config
+    from app.auth.enforce import enforce_request_authz
+    from auth_test_helpers import seed_bootstrap_admin
+
+    monkeypatch.setattr(app_config.settings.auth, "type", None)
+    admin_key = "b" * 32
+    seed_bootstrap_admin(None, monkeypatch, api_key=admin_key)
+
+    flask_app = Flask(__name__)
+    flask_app.before_request(enforce_request_authz)
+
+    @flask_app.route("/api/swagger.json", endpoint="api.specs")
+    def specs():
+        return {"swagger": "2.0"}, 200
+
+    client = flask_app.test_client()
+    bad_header = client.get("/api/swagger.json", headers={"X-API-KEY": "wrong-key"})
+    assert bad_header.status_code == 401
+    assert bad_header.json["reason"] == "unauthenticated"
+
+    bad_query = client.get("/api/swagger.json?apikey=wrong-key")
+    assert bad_query.status_code == 401
+    assert bad_query.json["reason"] == "unauthenticated"
+
+    # Normal browser navigation without an explicit API key keeps implicit auth.
+    browser = client.get("/api/swagger.json")
+    assert browser.status_code == 200

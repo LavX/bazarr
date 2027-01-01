@@ -17,7 +17,8 @@ from app.authz import (
     is_allowed,
     missing_permission,
 )
-from app.config import base_url as configured_base_url, settings
+from app import config as app_config
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -237,9 +238,11 @@ def enforce_request_authz():
     if request.method == "OPTIONS":
         return None
 
-    active_base = getattr(settings.general, "base_url", None)
-    if not isinstance(active_base, str):
-        active_base = configured_base_url or ""
+    # Flask mounts blueprints using the boot-time app.config.base_url prefix and
+    # keeps those URL rules fixed until restart. Stripping with the mounted
+    # prefix ensures editing settings.general.base_url before restarting never
+    # locks admins out of mounted routes.
+    active_base = app_config.base_url if isinstance(app_config.base_url, str) else ""
 
     requirement = classify(
         request.method,
@@ -265,7 +268,12 @@ def enforce_request_authz():
         principal = _resolve_api_key_principal(endpoint)
         if principal is not None and principal.user_id > 0:
             touch_last_used(principal.user_id)
-    if principal is None and endpoint in _BROWSER_AUTH_ENDPOINTS:
+    if (
+        principal is None
+        and endpoint in _BROWSER_AUTH_ENDPOINTS
+        and not request.headers.get("X-API-KEY")
+        and "apikey" not in request.args
+    ):
         principal = _resolve_browser_principal()
 
     if principal is None:

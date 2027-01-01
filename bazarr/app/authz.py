@@ -133,6 +133,8 @@ def normalize_rule(rule: str, *, base_url: str = "") -> str:
     collapsed = re.sub(r"/+", "/", str(rule or "").strip())
     if base_url:
         norm_base = re.sub(r"/+", "/", base_url.strip()).rstrip("/")
+        if norm_base and not norm_base.startswith("/"):
+            norm_base = "/" + norm_base
         if norm_base and norm_base != "/":
             if collapsed == norm_base:
                 collapsed = "/"
