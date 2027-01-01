@@ -1,8 +1,11 @@
 /* eslint-disable camelcase -- Passkey API fixtures mirror backend JSON keys. */
+import { showNotification } from "@mantine/notifications";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import apiClient from "@/apis/raw/client";
 import { PasswordConfirmView } from "@/components/modals/PasswordConfirmModal";
+import { forgetPasswordConfirmation } from "@/modules/passwordConfirm";
 import AccountView from "@/pages/Account";
 import Authentication from "@/pages/Authentication";
 import { customRender, screen, waitFor } from "@/tests";
@@ -107,6 +110,7 @@ function mockSecureWebAuthn(options?: {
 
 describe("Passkeys (WebAuthn)", () => {
   afterEach(() => {
+    forgetPasswordConfirmation();
     restoreWebAuthnGlobals();
     vi.restoreAllMocks();
   });
@@ -307,6 +311,140 @@ describe("Passkeys (WebAuthn)", () => {
     });
     expect(confirmedPayload).toEqual({
       passkey_credential: { id: "cred-stepup", type: "public-key" },
+    });
+  });
+
+  it("does not emit app-auth-changed on public login probe or toast on 404 reauth probe", async () => {
+    window.Bazarr = {
+      ...window.Bazarr,
+      session: { authenticated: false, authType: "form" },
+    };
+    apiClient.bIsAuthenticated = false;
+    apiClient.bSignInBlocked = false;
+    const authEvents: boolean[] = [];
+    const onAuth = (ev: WindowEventMap["app-auth-changed"]) =>
+      authEvents.push(ev.detail.authenticated);
+    window.addEventListener("app-auth-changed", onAuth);
+
+    mockSecureWebAuthn({ conditionalGet: true });
+    server.use(
+      http.get("/system/backdrops", () => HttpResponse.json({ backdrops: [] })),
+      http.post("/api/system/passkeys/authenticate/options", () =>
+        HttpResponse.json({
+          challenge: "probe-challenge",
+          rpId: "bazarr.example.test",
+        }),
+      ),
+      http.post("/api/system/passkeys/reauth/options", () =>
+        HttpResponse.json(
+          { message: "No passkeys registered for this account" },
+          { status: 404 },
+        ),
+      ),
+    );
+
+    try {
+      const { unmount } = customRender(<Authentication />);
+      await screen.findByRole("button", { name: /sign in with passkey/i });
+      expect(authEvents).not.toContain(true);
+      unmount();
+
+      customRender(
+        <PasswordConfirmView action="delete a key" onConfirmed={vi.fn()} />,
+      );
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: /^confirm$/i }),
+        ).toBeEnabled();
+      });
+      expect(
+        screen.queryByText(/no passkeys registered for this account/i),
+      ).not.toBeInTheDocument();
+      expect(showNotification).toBeDefined();
+    } finally {
+      window.removeEventListener("app-auth-changed", onAuth);
+    }
+  });
+
+  it("gates passkey registration and sends the new credential ID to signalAllAcceptedCredentials", async () => {
+    const user = userEvent.setup();
+    const { signalAllAccepted } = mockSecureWebAuthn({
+      conditionalCreate: false,
+      createImpl: vi.fn().mockResolvedValue({
+        toJSON: () => ({ id: "cred-fresh", type: "public-key" }),
+      }),
+    });
+    useSessionFixture(PERMISSIONS, {
+      user: { id: 1, username: "admin", is_bootstrap: true },
+      auth: { type: "form", password_min_length: 8 },
+    });
+
+    let items: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get("/api/system/passkeys", () =>
+        HttpResponse.json({
+          rp_id: "bazarr.example.test",
+          passkey_user_id: "opaque-user-handle",
+          username: "admin",
+          credentials: items,
+        }),
+      ),
+      http.post("/api/system/passkeys/reauth/options", () =>
+        HttpResponse.json({ message: "No passkeys" }, { status: 404 }),
+      ),
+      http.post(
+        "/api/system/account/confirm",
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+      http.post("/api/system/passkeys/register/options", () =>
+        HttpResponse.json({
+          challenge: "reg-challenge",
+          rp: { id: "bazarr.example.test", name: "Bazarr+" },
+          user: {
+            id: "opaque-user-handle",
+            name: "admin",
+            displayName: "admin",
+          },
+        }),
+      ),
+      http.post("/api/system/passkeys/register/verify", () => {
+        const created = {
+          id: "cred-fresh",
+          nickname: "Work YubiKey",
+          aaguid: "2fc0579f-8113-47ea-b116-bb5a8db9202a",
+          device_type: "single_device",
+          backed_up: false,
+          transports: ["usb"],
+          registered_at: "2026-12-30T11:00:00+00:00",
+          last_used_at: null,
+        };
+        items = [created];
+        return HttpResponse.json({ data: created }, { status: 201 });
+      }),
+    );
+
+    customRender(<AccountView />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /add passkey/i }),
+    );
+    // Confirm password via PasswordConfirmModal gate first.
+    await user.type(
+      await screen.findByLabelText(/^password$/i, { selector: "input" }),
+      "admin-pw-123",
+    );
+    await user.click(screen.getByRole("button", { name: /^confirm$/i }));
+
+    await user.type(await screen.findByLabelText(/nickname/i), "Work YubiKey");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+
+    expect(await screen.findByText("Work YubiKey")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(signalAllAccepted).toHaveBeenCalledWith({
+        rpId: "bazarr.example.test",
+        userId: "opaque-user-handle",
+        allAcceptedCredentialIds: ["cred-fresh"],
+      });
     });
   });
 });

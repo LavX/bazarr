@@ -8,6 +8,7 @@ from functools import wraps
 from flask import after_this_request, g, request, session
 from flask_restx import Namespace, Resource
 
+from api.password_confirm import require_password_confirmation
 from api.utils import authenticate
 from app.auth import (
     establish_session,
@@ -68,6 +69,7 @@ class SystemPasskeysList(Resource):
 class SystemPasskeysRegisterOptions(Resource):
     @_no_store
     @authenticate
+    @require_password_confirmation
     def post(self):
         """Generate WebAuthn registration options for the signed-in user."""
         principal = getattr(g, "principal", None)
@@ -85,6 +87,7 @@ class SystemPasskeysRegisterOptions(Resource):
 class SystemPasskeysRegisterVerify(Resource):
     @_no_store
     @authenticate
+    @require_password_confirmation
     def post(self):
         """Verify and store a newly registered passkey for the signed-in user."""
         principal = getattr(g, "principal", None)

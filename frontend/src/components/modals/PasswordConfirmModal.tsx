@@ -16,7 +16,7 @@ import {
 } from "@mantine/core";
 import { faKey } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { useSession, useSystemSettings } from "@/apis/hooks";
+import { usePermissions, useSession, useSystemSettings } from "@/apis/hooks";
 import api from "@/apis/raw";
 import { useModals, withModal } from "@/modules/modals";
 import {
@@ -207,51 +207,92 @@ export const PasswordConfirmModal = withModal(
  */
 export function useGatedAction() {
   const modals = useModals();
+  const { can } = usePermissions();
+  const sessionQuery = useSession();
   const settingsQuery = useSystemSettings();
 
   // Latest-value refs keep the returned callback identity-stable. The
   // unsaved-changes prompt depends on the save path, so an unstable callback
   // would churn that prompt's effect on every render while it is open.
-  const latest = useRef({ modals, query: settingsQuery });
-  latest.current = { modals, query: settingsQuery };
+  const latest = useRef({
+    modals,
+    isAdmin: can("admin"),
+    sessionQuery,
+    query: settingsQuery,
+  });
+  latest.current = {
+    modals,
+    isAdmin: can("admin"),
+    sessionQuery,
+    query: settingsQuery,
+  };
 
   return useCallback(
     async (
       run: () => void | Promise<void>,
       action: string,
     ): Promise<boolean> => {
-      const { modals: modalManager, query } = latest.current;
-      let authType = query.data?.auth?.type;
-      if (query.data === undefined) {
-        // Nothing has answered about the settings yet, and an unanswered read
-        // is not a no-login answer: the setup wizard sits outside the app's
-        // settings-loading guard, so the catalog can be ready while the
-        // settings are still loading, and a batch that ran here would submit
-        // without the prompt and land on a 403. Waiting for the read settles
-        // that order, and refetch also retries one that failed.
-        const settled = await query.refetch();
-        if (settled.data === undefined) {
-          // A second unanswered read means the gate cannot decide, and the
-          // action stays blocked: running it anyway would let the wizard
-          // submit the install and meet its 403 with no prompt on the way.
-          // The modal carries the failure in its error slot instead, and
-          // invoking the gated action again repeats the read, so the error
-          // stays retryable until the auth mode is known.
-          await new Promise<void>((resolve) => {
-            modalManager.openContextModal(
-              PasswordConfirmModal,
-              {
-                action,
-                initialError:
-                  "Bazarr+ could not read its settings, so it cannot tell whether a password is needed. Try again.",
-                onConfirmed: () => resolve(),
-              },
-              { onClose: () => resolve() },
-            );
-          });
-          return false;
+      const {
+        modals: modalManager,
+        isAdmin,
+        sessionQuery: sessQuery,
+        query,
+      } = latest.current;
+      let authType: string | null | undefined;
+      if (!isAdmin) {
+        authType = sessQuery.data?.auth?.type;
+        if (sessQuery.data === undefined) {
+          const settled = await sessQuery.refetch();
+          if (settled.data === undefined) {
+            await new Promise<void>((resolve) => {
+              modalManager.openContextModal(
+                PasswordConfirmModal,
+                {
+                  action,
+                  initialError:
+                    "Bazarr+ could not read your session, so it cannot tell whether a password is needed. Try again.",
+                  onConfirmed: () => resolve(),
+                },
+                { onClose: () => resolve() },
+              );
+            });
+            return false;
+          }
+          authType = settled.data?.auth?.type;
         }
-        authType = settled.data?.auth?.type;
+      } else {
+        authType = query.data?.auth?.type ?? sessQuery.data?.auth?.type;
+        if (query.data === undefined) {
+          // Nothing has answered about the settings yet, and an unanswered read
+          // is not a no-login answer: the setup wizard sits outside the app's
+          // settings-loading guard, so the catalog can be ready while the
+          // settings are still loading, and a batch that ran here would submit
+          // without the prompt and land on a 403. Waiting for the read settles
+          // that order, and refetch also retries one that failed.
+          const settled = await query.refetch();
+          if (settled.data === undefined) {
+            // A second unanswered read means the gate cannot decide, and the
+            // action stays blocked: running it anyway would let the wizard
+            // submit the install and meet its 403 with no prompt on the way.
+            // The modal carries the failure in its error slot instead, and
+            // invoking the gated action again repeats the read, so the error
+            // stays retryable until the auth mode is known.
+            await new Promise<void>((resolve) => {
+              modalManager.openContextModal(
+                PasswordConfirmModal,
+                {
+                  action,
+                  initialError:
+                    "Bazarr+ could not read its settings, so it cannot tell whether a password is needed. Try again.",
+                  onConfirmed: () => resolve(),
+                },
+                { onClose: () => resolve() },
+              );
+            });
+            return false;
+          }
+          authType = settled.data?.auth?.type ?? sessQuery.data?.auth?.type;
+        }
       }
       if (authType !== "form" && authType !== "basic") {
         await run();

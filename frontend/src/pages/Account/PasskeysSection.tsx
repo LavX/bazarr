@@ -35,6 +35,8 @@ import {
 } from "@/apis/hooks";
 import api from "@/apis/raw";
 import type { PasskeyItem } from "@/apis/raw/passkeys";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
+import { passwordConfirmWindowLive } from "@/modules/passwordConfirm";
 import {
   aaguidProviderName,
   getPasskeyCapabilities,
@@ -63,6 +65,7 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
   username,
 }) => {
   const queryClient = useQueryClient();
+  const runGated = useGatedAction();
   const [caps, setCaps] = useState<PasskeyCapabilities>({
     supported: false,
     conditionalMediation: false,
@@ -76,6 +79,7 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<PasskeyItem | null>(null);
   const conditionalCreateAttempted = useRef(false);
+  const conditionalCreateAbortRef = useRef<AbortController | null>(null);
 
   const webAuthnReady = isWebAuthnAvailable();
   const canManagePasskeys = authType === "form" && webAuthnReady;
@@ -100,35 +104,50 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
   const rpId = passkeysQuery.data?.rp_id ?? "";
   const passkeyUserId = passkeysQuery.data?.passkey_user_id ?? "";
 
-  // Optional conditional passkey creation after password login when supported
-  // and the user does not have a passkey registered yet.
+  // Optional conditional passkey creation after password login when supported,
+  // the user's step-up confirmation window is live, and no passkey exists yet.
   useEffect(() => {
     if (
       !canManagePasskeys ||
       !caps.conditionalCreate ||
       !passkeysQuery.isSuccess ||
       credentials.length > 0 ||
-      conditionalCreateAttempted.current
+      conditionalCreateAttempted.current ||
+      !passwordConfirmWindowLive()
     ) {
       return;
     }
     conditionalCreateAttempted.current = true;
+    let cancelled = false;
+    const controller = new AbortController();
+    conditionalCreateAbortRef.current = controller;
+
     void (async () => {
       try {
         const optionsJson = await api.passkeys.beginRegistration();
+        if (cancelled || controller.signal.aborted) return;
         const publicKey = parseCreationOptions(optionsJson);
         const created = await navigator.credentials.create({
           publicKey,
           mediation: "conditional",
+          signal: controller.signal,
         } as CredentialCreationOptions);
-        if (!created) return;
+        if (cancelled || !created) return;
         const payload = serializeCredential(created);
         await api.passkeys.finishRegistration(payload, "Automatic passkey");
         await queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY });
       } catch {
-        // Conditional create is best-effort and stays silent if declined.
+        // Conditional create is best-effort and stays silent if aborted or declined.
       }
     })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (conditionalCreateAbortRef.current === controller) {
+        conditionalCreateAbortRef.current = null;
+      }
+    };
   }, [
     canManagePasskeys,
     caps.conditionalCreate,
@@ -153,6 +172,7 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
     event.preventDefault();
     if (registering) return;
     setError(null);
+    conditionalCreateAbortRef.current?.abort();
     setRegistering(true);
     try {
       const optionsJson = await api.passkeys.beginRegistration();
@@ -162,9 +182,11 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
       await api.passkeys.finishRegistration(payload, newNickname.trim());
       setAddOpen(false);
       setNewNickname("");
+      await queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY });
       const updated = await queryClient.fetchQuery({
         queryKey: PASSKEYS_QUERY_KEY,
         queryFn: () => api.passkeys.list(),
+        staleTime: 0,
       });
       await syncSignals(
         updated.credentials.map((c) => c.id),
@@ -228,9 +250,12 @@ const PasskeysSection: FunctionComponent<PasskeysSectionProps> = ({
             size="xs"
             leftSection={<FontAwesomeIcon icon={faPlus} />}
             onClick={() => {
-              setError(null);
-              setNewNickname("");
-              setAddOpen(true);
+              conditionalCreateAbortRef.current?.abort();
+              void runGated(() => {
+                setError(null);
+                setNewNickname("");
+                setAddOpen(true);
+              }, "register a passkey");
             }}
           >
             Add passkey

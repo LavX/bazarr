@@ -40,6 +40,9 @@ class PasskeysApi extends BaseApi {
     const response = await this.postRaw<Record<string, unknown>>(
       "/passkeys/register/options",
       {},
+      undefined,
+      undefined,
+      { inlineErrors: true },
     );
     return response.data;
   }
@@ -51,6 +54,9 @@ class PasskeysApi extends BaseApi {
     const response = await this.postRaw<{ data: PasskeyItem }>(
       "/passkeys/register/verify",
       { credential, nickname: nickname ?? "" },
+      undefined,
+      undefined,
+      { inlineErrors: true },
     );
     return response.data.data;
   }
@@ -59,18 +65,30 @@ class PasskeysApi extends BaseApi {
     const response = await this.patchRaw<{ data: PasskeyItem }>(
       `/passkeys/${encodeURIComponent(id)}`,
       { nickname },
+      undefined,
+      { inlineErrors: true },
     );
     return response.data.data;
   }
 
   async remove(id: string) {
-    await this.delete(`/passkeys/${encodeURIComponent(id)}`);
+    await this.delete(
+      `/passkeys/${encodeURIComponent(id)}`,
+      undefined,
+      undefined,
+      {
+        inlineErrors: true,
+      },
+    );
   }
 
   async beginAuthentication() {
     const response = await this.postRaw<Record<string, unknown>>(
       "/passkeys/authenticate/options",
       {},
+      undefined,
+      undefined,
+      { inlineErrors: true, publicProbe: true },
     );
     return response.data;
   }
@@ -79,6 +97,9 @@ class PasskeysApi extends BaseApi {
     const response = await this.postRaw<PasskeyAuthResult>(
       "/passkeys/authenticate/verify",
       { credential },
+      undefined,
+      undefined,
+      { inlineErrors: true, signingIn: true },
     );
     return response.data;
   }
@@ -87,12 +108,21 @@ class PasskeysApi extends BaseApi {
     const response = await this.postRaw<Record<string, unknown>>(
       "/passkeys/reauth/options",
       {},
+      undefined,
+      undefined,
+      { inlineErrors: true },
     );
     return response.data;
   }
 
   async confirmWithPasskey(credential: Record<string, unknown>) {
-    await this.postRaw("/account/confirm", { passkey_credential: credential });
+    await this.postRaw(
+      "/account/confirm",
+      { passkey_credential: credential },
+      undefined,
+      undefined,
+      { inlineErrors: true },
+    );
   }
 }
 

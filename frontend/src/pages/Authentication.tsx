@@ -222,6 +222,7 @@ const Authentication: FunctionComponent = () => {
       return;
     }
     let cancelled = false;
+    let enteredBusy = false;
     const controller = new AbortController();
     conditionalAbortRef.current = controller;
 
@@ -236,6 +237,7 @@ const Authentication: FunctionComponent = () => {
           signal: controller.signal,
         });
         if (cancelled || !credential) return;
+        enteredBusy = true;
         setPasskeyBusy(true);
         await verifyAssertionAndRedirect(credential);
       } catch (err) {
@@ -244,7 +246,7 @@ const Authentication: FunctionComponent = () => {
           // Conditional UI failures stay silent so password sign-in is unaffected.
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && enteredBusy) {
           setPasskeyBusy(false);
         }
       }

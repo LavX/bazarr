@@ -233,7 +233,48 @@ def test_passkey_register_login_manage_stepup_and_404_unknown(monkeypatch, tmp_p
     base = "https://bazarr.example.test"
     auth = _VirtualAuthenticator(rp_id="bazarr.example.test", origin=base)
 
-    # 1. Begin registration (requires authenticated principal).
+    # 0. API-key-only registration without password confirmation is refused with 403 confirm_password.
+    unconfirmed_opts = client.post(
+        "/api/system/passkeys/register/options",
+        base_url=base,
+        headers={"X-API-KEY": admin_key},
+    )
+    assert unconfirmed_opts.status_code == 403
+    assert unconfirmed_opts.get_json()["code"] == "confirm_password"
+
+    unconfirmed_verify = client.post(
+        "/api/system/passkeys/register/verify",
+        base_url=base,
+        headers={"X-API-KEY": admin_key},
+        json={"credential": {}, "nickname": "Blocked"},
+    )
+    assert unconfirmed_verify.status_code == 403
+    assert unconfirmed_verify.get_json()["code"] == "confirm_password"
+
+    # Sign in as admin and confirm password before registering a passkey.
+    assert (
+        client.post(
+            "/api/system/account",
+            base_url=base,
+            data={
+                "action": "login",
+                "username": "admin",
+                "password": "admin-secret-pw",
+            },
+        ).status_code
+        == 204
+    )
+    assert (
+        client.post(
+            "/api/system/account/confirm",
+            base_url=base,
+            headers={"X-API-KEY": admin_key},
+            data={"password": "admin-secret-pw"},
+        ).status_code
+        == 204
+    )
+
+    # 1. Begin registration (requires authenticated + confirmed principal).
     reg_opts_resp = client.post(
         "/api/system/passkeys/register/options",
         base_url=base,
@@ -406,6 +447,15 @@ def test_passkey_register_login_manage_stepup_and_404_unknown(monkeypatch, tmp_p
     assert cross_reauth.status_code == 403
 
     # 7d. Deleting a user cleans up their stored passkey credentials on SQLite too.
+    assert (
+        viewer_browser.post(
+            "/api/system/account/confirm",
+            base_url=base,
+            headers={"X-API-KEY": viewer_key},
+            data={"password": "ViewerPass#1"},
+        ).status_code
+        == 204
+    )
     viewer_reg_opts = viewer_browser.post(
         "/api/system/passkeys/register/options",
         base_url=base,

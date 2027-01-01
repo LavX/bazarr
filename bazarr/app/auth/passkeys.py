@@ -359,8 +359,8 @@ def begin_registration(
     settings_obj: Any | None = None,
 ) -> dict[str, Any]:
     cfg = _get_settings(settings_obj)
-    if getattr(getattr(cfg, "auth", None), "type", None) is None:
-        raise ConflictServiceError("Enable sign-in before registering a passkey")
+    if getattr(getattr(cfg, "auth", None), "type", None) != "form":
+        raise ConflictServiceError("Passkey registration requires form authentication")
 
     rp_id, rp_name, expected_origin = resolve_rp_config(req, cfg)
     db = _get_session(db_session)
@@ -420,7 +420,11 @@ def finish_registration(
     nickname: str = "",
     flask_session: Any,
     db_session: Any | None = None,
+    settings_obj: Any | None = None,
 ) -> dict[str, Any]:
+    cfg = _get_settings(settings_obj)
+    if getattr(getattr(cfg, "auth", None), "type", None) != "form":
+        raise ConflictServiceError("Passkey registration requires form authentication")
     db = _get_session(db_session)
     user = _resolve_user_row(db, user_id)
     if int(user.enabled) != 1:
