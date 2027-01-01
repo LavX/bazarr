@@ -1181,6 +1181,47 @@ class TableProvisionalSubtitles(Base):
     pinned_at = mapped_column(DateTime)
 
 
+class TableProviderCredentialPools(Base):
+    """Encrypted multi-account credential pool entries and learned quota telemetry."""
+
+    __tablename__ = "table_provider_credential_pools"
+    __table_args__ = (
+        Index(
+            "ux_provider_credential_pools_provider_label",
+            "provider_id",
+            "label",
+            unique=True,
+        ),
+        Index(
+            "ix_provider_credential_pools_provider_id",
+            "provider_id",
+        ),
+        CheckConstraint(
+            "state IN ('active', 'throttled', 'exhausted', 'auth_failed')",
+            name="ck_provider_credential_pools_state",
+        ),
+    )
+
+    id = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider_id = mapped_column(Text, nullable=False)
+    label = mapped_column(Text, nullable=False)
+    enabled = mapped_column(Boolean, nullable=False, default=True)
+    priority = mapped_column(Integer, nullable=False, default=0)
+    encrypted_secrets_json = mapped_column(Text, nullable=False, default="{}")
+    non_secret_overrides_json = mapped_column(Text)
+    state = mapped_column(Text, nullable=False, default="active")
+    cooldown_until = mapped_column(DateTime)
+    daily_limit_observed = mapped_column(Integer)
+    daily_used = mapped_column(Integer, nullable=False, default=0)
+    daily_reset_at = mapped_column(DateTime)
+    rate_limit_remaining = mapped_column(Integer)
+    rate_limit_reset_at = mapped_column(DateTime)
+    last_used_at = mapped_column(DateTime)
+    last_error_code = mapped_column(Text)
+    created_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
 class TableSettingsLanguages(Base):
     __tablename__ = "table_settings_languages"
 

@@ -760,11 +760,14 @@ def collect_database_secret_values(session) -> set[str]:
     Radarr, Sportarr), the default ones and the rest. Only the default Sonarr
     and Radarr instances mirror their key into the settings, so every other key
     is in the database alone. A key that will not decrypt is skipped."""
+    import json
+
     from sqlalchemy import select
 
     from app.database import (
         TableArrInstances,
         TableMediaServerInstances,
+        TableProviderCredentialPools,
         TableUsers,
     )
 
@@ -779,6 +782,33 @@ def collect_database_secret_values(session) -> set[str]:
         except Exception:
             continue
         for stored in stored_values:
+            if not isinstance(stored, str) or not stored:
+                continue
+            try:
+                plaintext = decrypt_secret(stored)
+            except Exception:
+                continue
+            if isinstance(plaintext, str) and plaintext:
+                values.add(plaintext)
+
+    try:
+        pool_blobs = (
+            session.execute(select(TableProviderCredentialPools.encrypted_secrets_json))
+            .scalars()
+            .all()
+        )
+    except Exception:
+        pool_blobs = []
+    for raw_blob in pool_blobs:
+        if not isinstance(raw_blob, str) or not raw_blob:
+            continue
+        try:
+            parsed = json.loads(raw_blob)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        for stored in parsed.values():
             if not isinstance(stored, str) or not stored:
                 continue
             try:

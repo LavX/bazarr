@@ -116,6 +116,7 @@ class PluginHostError(RuntimeError):
         code: str = "internal",
         status_code: int | None = None,
         field_errors: Mapping[str, str] | None = None,
+        retry_after: float | None = None,
     ):
         super().__init__(message)
         self.message = message
@@ -124,6 +125,7 @@ class PluginHostError(RuntimeError):
             status_code_for_error(code) if status_code is None else status_code
         )
         self.field_errors = dict(field_errors or {})
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -1685,6 +1687,7 @@ def translate_worker_error(exc: Exception) -> PluginHostError:
             str(exc) or "Plugin worker error",
             code=code,
             status_code=status_code_for_error(code),
+            retry_after=getattr(exc, "retry_after", None),
         )
     return PluginHostError(str(exc) or "Plugin worker error", code="internal")
 

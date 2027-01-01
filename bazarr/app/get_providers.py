@@ -409,6 +409,19 @@ def get_providers(include_throttled=False):
         if reason and not include_throttled:
             now = datetime.datetime.now()
             if now < until:
+                recovered_by_pool = False
+                try:
+                    from provider_hub.credential_pool import (
+                        has_healthy_pooled_credential,
+                    )
+
+                    if has_healthy_pooled_credential(provider):
+                        forget_provider_throttle(provider)
+                        recovered_by_pool = True
+                except Exception:
+                    pass
+                if recovered_by_pool:
+                    continue
                 # INFO rather than DEBUG: a provider being skipped until a later
                 # hour is a decision about what the reader gets, and it is the
                 # line a report about a provider that "does nothing" needs.
@@ -954,6 +967,28 @@ def provider_throttle(
         for valid_cls in VALID_THROTTLE_EXCEPTIONS:
             if issubclass(cls, valid_cls):
                 cls = valid_cls
+
+    # When a provider has a multi-account credential pool with at least one
+    # healthy entry remaining, isolate credential/quota failures per entry
+    # rather than stalling the entire provider.
+    if cls in (
+        TooManyRequests,
+        APIThrottled,
+        DownloadLimitExceeded,
+        AuthenticationError,
+    ):
+        try:
+            from provider_hub.credential_pool import has_healthy_pooled_credential
+
+            if has_healthy_pooled_credential(name):
+                logging.debug(
+                    "BAZARR skipping provider-wide throttle for %s (%s): healthy pooled credentials remain",
+                    name,
+                    cls_name,
+                )
+                return False
+        except Exception:
+            pass
 
     throttle_data = provider_throttle_map().get(
         name, provider_throttle_map()["default"]

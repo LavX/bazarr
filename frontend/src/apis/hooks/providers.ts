@@ -3,6 +3,10 @@ import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import type {
+  CreateProviderCredentialPayload,
+  UpdateProviderCredentialPayload,
+} from "@/apis/raw/providers";
 import { searchAsJob } from "@/utilities/jobs";
 
 export function useSystemProviders(history = false, includeSources = false) {
@@ -193,6 +197,81 @@ export function useDownloadMovieSubtitles() {
       // it never matched a movie cache entry.
       void client.invalidateQueries({
         queryKey: [QueryKeys.Movies],
+      });
+    },
+  });
+}
+
+export function providerCredentialsKey(providerId: string) {
+  return [
+    QueryKeys.System,
+    QueryKeys.Providers,
+    "credentials",
+    providerId,
+  ] as const;
+}
+
+export function useProviderCredentialPool(
+  providerId: string | null | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: providerCredentialsKey(providerId ?? ""),
+    queryFn: () => api.providers.listCredentials(providerId!),
+    enabled: Boolean(providerId) && enabled,
+  });
+}
+
+export function useCreateProviderCredential(providerId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreateProviderCredentialPayload) =>
+      api.providers.createCredential(providerId, payload),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: providerCredentialsKey(providerId),
+      });
+    },
+  });
+}
+
+export function useUpdateProviderCredential(providerId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (param: {
+      entryId: number;
+      payload: UpdateProviderCredentialPayload;
+    }) =>
+      api.providers.updateCredential(providerId, param.entryId, param.payload),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: providerCredentialsKey(providerId),
+      });
+    },
+  });
+}
+
+export function useDeleteProviderCredential(providerId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (entryId: number) =>
+      api.providers.deleteCredential(providerId, entryId),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: providerCredentialsKey(providerId),
+      });
+    },
+  });
+}
+
+export function useTestProviderCredential(providerId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (entryId: number) =>
+      api.providers.testCredential(providerId, entryId),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: providerCredentialsKey(providerId),
       });
     },
   });

@@ -1,6 +1,58 @@
 import type { QueuedSearch } from "@/utilities/jobs";
 import BaseApi from "./base";
 
+export type ProviderCredentialState =
+  | "active"
+  | "throttled"
+  | "exhausted"
+  | "auth_failed";
+
+export interface ProviderCredentialEntry {
+  id: number;
+  provider_id: string;
+  label: string;
+  enabled: boolean;
+  priority: number;
+  secrets_configured: Record<string, boolean>;
+  non_secret_overrides: Record<string, string | number | boolean | null>;
+  state: ProviderCredentialState;
+  cooldown_until: string | null;
+  cooldown_remaining_seconds: number;
+  daily_limit_observed: number | null;
+  daily_used: number;
+  daily_reset_at: string | null;
+  rate_limit_remaining: number | null;
+  rate_limit_reset_at: string | null;
+  last_used_at: string | null;
+  last_error_code: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreateProviderCredentialPayload {
+  label: string;
+  priority?: number;
+  enabled?: boolean;
+  secrets?: Record<string, string>;
+  non_secret_overrides?: Record<string, string | number | boolean | null>;
+}
+
+export interface UpdateProviderCredentialPayload {
+  label?: string;
+  priority?: number;
+  enabled?: boolean;
+  secrets?: Record<string, string>;
+  clear_secrets?: string[];
+  non_secret_overrides?: Record<string, string | number | boolean | null>;
+  reset_cooldown?: boolean;
+}
+
+export interface TestProviderCredentialResult {
+  ok: boolean;
+  message: string;
+  entry: ProviderCredentialEntry | null;
+}
+
 class ProviderApi extends BaseApi {
   constructor() {
     super("/providers");
@@ -92,6 +144,54 @@ class ProviderApi extends BaseApi {
         episodeid,
         arr_instance_id: arrInstanceId,
       },
+    );
+    return response.data;
+  }
+
+  async listCredentials(
+    providerId: string,
+  ): Promise<ProviderCredentialEntry[]> {
+    const response = await this.get<DataWrapper<ProviderCredentialEntry[]>>(
+      `/${encodeURIComponent(providerId)}/credentials`,
+    );
+    return response.data;
+  }
+
+  async createCredential(
+    providerId: string,
+    payload: CreateProviderCredentialPayload,
+  ): Promise<ProviderCredentialEntry> {
+    const response = await this.postRaw<DataWrapper<ProviderCredentialEntry>>(
+      `/${encodeURIComponent(providerId)}/credentials`,
+      payload,
+    );
+    return response.data.data;
+  }
+
+  async updateCredential(
+    providerId: string,
+    entryId: number,
+    payload: UpdateProviderCredentialPayload,
+  ): Promise<ProviderCredentialEntry> {
+    const response = await this.patchRaw<DataWrapper<ProviderCredentialEntry>>(
+      `/${encodeURIComponent(providerId)}/credentials/${entryId}`,
+      payload,
+    );
+    return response.data.data;
+  }
+
+  async deleteCredential(providerId: string, entryId: number): Promise<void> {
+    await this.delete(
+      `/${encodeURIComponent(providerId)}/credentials/${entryId}`,
+    );
+  }
+
+  async testCredential(
+    providerId: string,
+    entryId: number,
+  ): Promise<TestProviderCredentialResult> {
+    const response = await this.postRaw<TestProviderCredentialResult>(
+      `/${encodeURIComponent(providerId)}/credentials/${entryId}/test`,
     );
     return response.data;
   }
